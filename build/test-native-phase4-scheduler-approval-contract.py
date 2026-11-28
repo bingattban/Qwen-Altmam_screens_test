@@ -177,6 +177,25 @@ def problems(contents):
         errors.append("Native settings overview retains obsolete pre-scheduler warning")
     need("monthly_view","MonthlyExportSchedule.ConfirmCommand")
     need("monthly_tests","Unverified_receipt_blocks_repeat_and_success_message")
+    for key,test_key,method,test_name in (
+        ("monthly_review","monthly_tests","SaveMonthlyExportScheduleAsync","MonthlyExportSchedule"),
+        ("attendance_clock_review","attendance_clock_tests","SaveAttendanceClockAsync","AttendanceClock"),
+        ("default_status_review","default_status_tests","SaveDefaultStatusAsync","DefaultStatus"),
+    ):
+        need(test_key,test_name+"_never_dispatches_after_observer_invalidates_review")
+        confirm=contents[key].split("public async Task ConfirmAsync(",1)
+        if len(confirm)!=2:
+            errors.append("Missing reviewed settings confirmation: "+key)
+            continue
+        body=confirm[1].split("public bool Close()",1)[0]
+        tokens=("long generation=++_generation;", "_busy=_attempted=_uncertain=true;",
+                "try\n        {\n            Notify();", "if (generation!=_generation)return;",
+                "if (pending.IsCancellationRequested || !ContextValid)",
+                "_prepared=null;_uncertain=false;_reload=true;",
+                "await backend."+method+"(actor,intent,pending.Token)")
+        positions=[body.find(token) for token in tokens]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append("Reviewed settings must recheck admission before dispatch: "+key)
     need("monthly_sql_tests","Reviewed_configuration_rejects_stale_settings_and_preserves_legacy_writes")
     need("settings_shell","(screen == NativeScreen.Administration ||\n            !ReferenceEquals(CurrentPage,Administration) || Administration.CanLeaveForHistoricalReview) &&")
     need("navigation_tests","Administration_review_blocks_all_other_navigation_and_same_page_does_not_reload")
@@ -785,6 +804,12 @@ if __name__=="__main__":
         ("monthly_config","previousDirectory!=expectedDirectory"),
         ("reader",'["expectedConfiguration"]=new JsonObject'),
         ("monthly_review","intent.Matches(result)"),
+        ("monthly_review","if (pending.IsCancellationRequested || !ContextValid)"),
+        ("attendance_clock_review","if (pending.IsCancellationRequested || !ContextValid)"),
+        ("default_status_review","if (pending.IsCancellationRequested || !ContextValid)"),
+        ("monthly_review","_prepared=null;_uncertain=false;_reload=true;"),
+        ("attendance_clock_review","_prepared=null;_uncertain=false;_reload=true;"),
+        ("default_status_review","_prepared=null;_uncertain=false;_reload=true;"),
         ("settings_vm","MonthlyExportSchedule.ForceClear();"),
         ("settings_shell","(screen == NativeScreen.Settings || !Settings.IsReviewOpen) &&"),
         ("settings_vm","|| MonthlyExportSchedule.IsOpen;"),

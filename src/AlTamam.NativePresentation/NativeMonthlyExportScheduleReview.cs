@@ -89,9 +89,18 @@ public sealed class NativeMonthlyExportScheduleReview:INotifyPropertyChanged
             _prepared is not {} intent || ct.IsCancellationRequested)return;
         long generation=++_generation;
         using var pending=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _pending=pending;_busy=_attempted=_uncertain=true;_error="";Notify();
+        _pending=pending;_busy=_attempted=_uncertain=true;_error="";
         try
         {
+            Notify();
+            if (generation!=_generation)return;
+            // Before dispatch there is no possible commit to reconcile.
+            if (pending.IsCancellationRequested || !ContextValid)
+            {
+                _prepared=null;_uncertain=false;_reload=true;
+                _error="لم يرسل طلب الحفظ. أغلق المراجعة وحدّث الإعدادات.";
+                return;
+            }
             var result=await backend.SaveMonthlyExportScheduleAsync(actor,intent,pending.Token);
             if(generation!=_generation || !ContextValid)return;
             if(result is null || !intent.Matches(result) || pending.IsCancellationRequested)
