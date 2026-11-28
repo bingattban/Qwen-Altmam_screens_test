@@ -126,9 +126,10 @@ public sealed class NativeHistoricalPeriodReview : INotifyPropertyChanged
         int generation=++_generation;
         _pending=linked;
         _busy=true;
-        Notify();
         try
         {
+            Notify();
+            if (generation!=_generation || linked.IsCancellationRequested || !ContextValid() || _scopeLocked?.Invoke()==true) return;
             var rows=await _reader.SearchHistoricalPeopleAsync(_actor!,term,linked.Token);
             if (generation!=_generation || linked.IsCancellationRequested || !ContextValid()) return;
             if (rows is null || rows.Count>50 || rows.Any(x=>x is null || !x.IsValid) ||
@@ -163,9 +164,10 @@ public sealed class NativeHistoricalPeriodReview : INotifyPropertyChanged
         int generation=++_generation;
         _pending=linked;
         _busy=true;
-        Notify();
         try
         {
+            Notify();
+            if (generation!=_generation || linked.IsCancellationRequested || !ContextValid() || _scopeLocked?.Invoke()==true) return;
             var response=await _reader.ReadHistoricalPeriodAsync(_actor!,request,linked.Token);
             if (generation!=_generation || linked.IsCancellationRequested || !ContextValid() ||
                 !ReferenceEquals(_selected,selected)) return;

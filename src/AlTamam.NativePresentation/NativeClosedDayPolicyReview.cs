@@ -111,10 +111,19 @@ public sealed class NativeClosedDayPolicyReview : INotifyPropertyChanged
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct);
         int generation=++_generation;
         _pending=linked;
+        bool retry=_uncertain;
         _busy=_uncertain=true;
-        Notify();
         try
         {
+            Notify();
+            if (generation != _generation) return;
+            if (!ContextValid()) { ForceClear(); return; }
+            if (linked.IsCancellationRequested)
+            {
+                if (!retry) { _uncertain=false; RevokeIntent(); }
+                Error="لم يرسل طلب تغيير الإذن.";
+                return;
+            }
             var result=await _backend.SetClosedDayPolicyAsync(_actor!,approved,_operationId,linked.Token);
             if (generation != _generation || !ContextValid()) return;
             if (result.Enabled != approved.Enabled)
@@ -130,7 +139,7 @@ public sealed class NativeClosedDayPolicyReview : INotifyPropertyChanged
             {
                 _pending=null;
                 _busy=false;
-                Notify();
+                if (!ContextValid()) ForceClear(); else Notify();
             }
         }
     }

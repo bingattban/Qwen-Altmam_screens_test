@@ -36,6 +36,11 @@ FILES={
  "recovery_intent":"src/AlTamam.NativePresentation/NativeRecoveryExportIntent.cs",
  "recovery_tests":"tests/AlTamam.UnitTests/NativeRecoveryExportPhase12Tests.cs",
  "settings_vm":"src/AlTamam.NativePresentation/NativePageViewModels.cs",
+ "catchup_admission":"src/AlTamam.NativePresentation/NativeAdministrativeCatchUpReview.cs",
+ "policy_admission":"src/AlTamam.NativePresentation/NativeClosedDayPolicyReview.cs",
+ "historical_admission":"src/AlTamam.NativePresentation/NativeHistoricalPeriodReview.cs",
+ "catchup_admission_tests":"tests/AlTamam.UnitTests/NativeAdministrativeCatchUpPhase10Tests.cs",
+ "historical_admission_tests":"tests/AlTamam.UnitTests/NativeHistoricalSettingsPhase10Tests.cs",
  "theme_vm":"src/AlTamam.NativePresentation/NativeSettingsOverview.cs",
  "overview_tests":"tests/AlTamam.UnitTests/NativeSettingsOverviewPhase12Tests.cs",
  "monthly_config":"src/AlTamam.Application/Scheduling/AutomaticMonthlyExcelService.cs",
@@ -97,6 +102,28 @@ def problems(contents):
         if token not in contents[key]:
             errors.append(f"Missing {key} invariant: {token}")
     need("settings_shell","if (CurrentPage.Screen == screen) return;")
+    for key,method,gate,dispatch in (
+        ("catchup_admission","PreviewAsync(CancellationToken","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;","await _backend.PreviewCatchUpAsync"),
+        ("catchup_admission","ConfirmAsync(CancellationToken","if (!ContextValid()) { ForceClear(); return; }","await _backend.CommitCatchUpAsync"),
+        ("policy_admission","ConfirmAsync(CancellationToken","if (!ContextValid()) { ForceClear(); return; }","await _backend.SetClosedDayPolicyAsync"),
+        ("historical_admission","SearchAsync(CancellationToken","if (generation!=_generation || linked.IsCancellationRequested || !ContextValid() || _scopeLocked?.Invoke()==true) return;","await _reader.SearchHistoricalPeopleAsync"),
+        ("historical_admission","ReadAsync(CancellationToken","if (generation!=_generation || linked.IsCancellationRequested || !ContextValid() || _scopeLocked?.Invoke()==true) return;","await _reader.ReadHistoricalPeriodAsync"),
+    ):
+        part=contents[key].split(method,1)
+        if len(part)!=2:
+            errors.append("Missing historical admission method: "+key)
+            continue
+        body=part[1].split("public async Task ",1)[0]
+        tokens=("try\n        {\n            Notify();",gate,dispatch)
+        positions=[body.find(token) for token in tokens]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append("Historical operation must recheck admission before dispatch: "+key)
+    need("catchup_admission","if (!retry) { _uncertain = false; RevokePreview(); }")
+    need("policy_admission","if (!retry) { _uncertain=false; RevokeIntent(); }")
+    for token in ("CatchUp_never_dispatches_after_observer_invalidation","Policy_never_dispatches_after_observer_invalidation",
+                  "Cancelled_retry_retains_prior_uncertain_operation_for_both_reviews"):
+        need("catchup_admission_tests",token)
+    need("historical_admission_tests","Historical_read_never_dispatches_after_observer_invalidation")
     for key,method,admission,dispatch in (
         ("manual_backup_review","public async Task ConfirmAsync(","if (ct.IsCancellationRequested || !ContextValid())","await _backend.SaveBackupDirectoryAsync("),
         ("backup_schedule_review","public async Task ConfirmAsync(","if (ct.IsCancellationRequested || !ContextValid())","await _backend.SaveBackupScheduleAsync("),
@@ -830,6 +857,11 @@ if __name__=="__main__":
         ("monthly_config","previousDirectory!=expectedDirectory"),
         ("reader",'["expectedConfiguration"]=new JsonObject'),
         ("monthly_review","intent.Matches(result)"),
+        ("catchup_admission","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;"),
+        ("catchup_admission","if (!retry) { _uncertain = false; RevokePreview(); }"),
+        ("policy_admission","if (!retry) { _uncertain=false; RevokeIntent(); }"),
+        ("historical_admission","if (generation!=_generation || linked.IsCancellationRequested || !ContextValid() || _scopeLocked?.Invoke()==true) return;"),
+        ("historical_admission_tests","Historical_read_never_dispatches_after_observer_invalidation"),
         ("manual_backup_review","if (ct.IsCancellationRequested || !ContextValid())"),
         ("backup_schedule_review","if (ct.IsCancellationRequested || !ContextValid())"),
         ("restore_review","if (pending.IsCancellationRequested || !IsOpen)"),
