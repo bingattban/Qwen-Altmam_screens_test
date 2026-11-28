@@ -79,6 +79,7 @@ FILES={
  "review_backend":"src/AlTamam.NativeDesktop/Dashboard/NativeSqlCipherAttendanceReviewBackend.cs",
  "review_tests":"tests/AlTamam.UnitTests/NativeAttendanceReviewPhase4Tests.cs",
  "closed_vm":"src/AlTamam.NativePresentation/NativeClosedDayCorrectionReview.cs",
+ "range_admission":"src/AlTamam.NativePresentation/NativeHistoricalRangeReview.cs",
  "closed_tests":"tests/AlTamam.UnitTests/NativeClosedDayCorrectionPhase10Tests.cs",
  "closed_service":"src/AlTamam.Application/Bridge/ClosedDayCorrectionService.cs",
  "range_contract":"src/AlTamam.NativePresentation/NativeHistoricalRangeContracts.cs",
@@ -124,6 +125,26 @@ def problems(contents):
                   "Cancelled_retry_retains_prior_uncertain_operation_for_both_reviews"):
         need("catchup_admission_tests",token)
     need("historical_admission_tests","Historical_read_never_dispatches_after_observer_invalidation")
+    need("historical_admission_tests","Historical_correction_never_dispatches_after_observer_invalidation")
+    for key,method,notification,gate,dispatch in (
+        ("range_admission","LoadChoicesAsync(CancellationToken","Notify();","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;","await _catalogue.ReadCorrectionChoicesAsync"),
+        ("range_admission","PreviewAsync(CancellationToken","Notify();","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;","await _backend.PreviewRangeAsync"),
+        ("range_admission","ConfirmAsync(CancellationToken","Notify();","if (linked.IsCancellationRequested || !ContextValid())","await _backend.CommitRangeAsync"),
+        ("closed_vm","LoadChoicesAsync(CancellationToken","RevokePreview();","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;","await _backend.ReadCorrectionChoicesAsync"),
+        ("closed_vm","PreviewAsync(string statusId","Notify();","if (generation != _generation || ct.IsCancellationRequested || !ContextValid()) return;","await _backend.PreviewAsync"),
+        ("closed_vm","ConfirmAsync(CancellationToken","Notify();","if (ct.IsCancellationRequested || !ContextValid())","await _backend.CommitAsync"),
+    ):
+        part=contents[key].split(method,1)
+        if len(part)!=2:
+            errors.append("Missing correction admission method: "+key)
+            continue
+        body=part[1].split("public async Task ",1)[0]
+        tokens=("try\n        {\n            "+notification,gate,dispatch)
+        positions=[body.find(token) for token in tokens]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append("Correction must recheck admission before dispatch: "+key)
+    need("range_admission","if (!retry)\n                {\n                    _uncertain = false;\n                    RevokePreview();")
+    need("closed_vm","if (!retry)\n                {\n                    _uncertain = false;\n                    Preview = null;")
     for key,method,admission,dispatch in (
         ("manual_backup_review","public async Task ConfirmAsync(","if (ct.IsCancellationRequested || !ContextValid())","await _backend.SaveBackupDirectoryAsync("),
         ("backup_schedule_review","public async Task ConfirmAsync(","if (ct.IsCancellationRequested || !ContextValid())","await _backend.SaveBackupScheduleAsync("),
@@ -923,6 +944,9 @@ if __name__=="__main__":
         ("review_backend",'revise ? "ReviseTodayAttendance" : "SubmitAttendance"'),
         ("review_vm","draft.IsInitial != _initial"),
         ("closed_vm","response.Request != request"),
+        ("range_admission","if (linked.IsCancellationRequested || !ContextValid())"),
+        ("closed_vm","if (ct.IsCancellationRequested || !ContextValid())"),
+        ("historical_admission_tests","Historical_correction_never_dispatches_after_observer_invalidation"),
         ("closed_service","verifiedDays.Add(live);"),
         ("range_contract","SpanDays is >= 1 and <= 62 && To <= today"),
         ("range_contract","day.BusinessDate <= previous"),
