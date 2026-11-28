@@ -46,6 +46,7 @@ FILES={
  "monthly_config":"src/AlTamam.Application/Scheduling/AutomaticMonthlyExcelService.cs",
  "monthly_review":"src/AlTamam.NativePresentation/NativeMonthlyExportScheduleReview.cs",
  "monthly_view":"src/AlTamam.NativeDesktop/Views/NativeMonthlyExportScheduleView.xaml",
+ "monthly_picker":"src/AlTamam.NativeDesktop/Views/NativeMonthlyExportScheduleView.xaml.cs",
  "monthly_tests":"tests/AlTamam.UnitTests/NativeMonthlyExportSchedulePhase12Tests.cs",
  "monthly_sql_tests":"tests/AlTamam.Tests/Bridge/AutomaticMonthlyExcelTests.cs",
  "attendance_clock_review":"src/AlTamam.NativePresentation/NativeAttendanceClockReview.cs",
@@ -103,6 +104,23 @@ def problems(contents):
         if token not in contents[key]:
             errors.append(f"Missing {key} invariant: {token}")
     need("settings_shell","if (CurrentPage.Screen == screen) return;")
+    for token in ("CaptureInspectionSelection()", "CaptureBackupFolderSelection()", "++_selectionGeneration;",
+                  "generation==_selectionGeneration && _inspectionActor?.Invoke()==actor",
+                  "generation==_selectionGeneration && _backupActor?.Invoke()==actor",
+                  "ReferenceEquals(Overview.Snapshot,snapshot) && OpenInspection(path)",
+                  "ReferenceEquals(Overview.Snapshot,snapshot) && OpenBackupReview(directory)"):
+        need("settings_vm",token)
+    for token in ("settings.CaptureInspectionSelection()", "settings.CaptureBackupFolderSelection()",
+                  "IsLoaded && ReferenceEquals(DataContext,settings)", "apply(picker.FileName)", "apply(picker.FolderName)"):
+        need("restore_code",token)
+    need("monthly_review","generation!=_generation || _actor!=actor || !CanEdit")
+    need("monthly_review","!ReferenceEquals(_prepared,prepared)")
+    need("monthly_picker","CaptureDirectorySelection()")
+    need("monthly_picker","IsLoaded && ReferenceEquals(DataContext,settings)")
+    need("settings_templates","Overview.Snapshot.DirectoryRecoveryNotice")
+    need("overview_tests","Settings_picker_result_is_single_use_and_bound_to_original_session_and_snapshot")
+    need("overview_tests","Unavailable_output_directory_blocks_manual_backup_but_allows_explicit_recovery")
+    need("monthly_tests","Monthly_folder_picker_rejects_stale_review_and_is_single_use")
     for key,method,gate,dispatch in (
         ("catchup_admission","PreviewAsync(CancellationToken","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;","await _backend.PreviewCatchUpAsync"),
         ("catchup_admission","ConfirmAsync(CancellationToken","if (!ContextValid()) { ForceClear(); return; }","await _backend.CommitCatchUpAsync"),
@@ -878,6 +896,11 @@ if __name__=="__main__":
         ("monthly_config","previousDirectory!=expectedDirectory"),
         ("reader",'["expectedConfiguration"]=new JsonObject'),
         ("monthly_review","intent.Matches(result)"),
+        ("settings_vm","generation==_selectionGeneration && _inspectionActor?.Invoke()==actor"),
+        ("settings_vm","generation==_selectionGeneration && _backupActor?.Invoke()==actor"),
+        ("monthly_review","generation!=_generation || _actor!=actor || !CanEdit"),
+        ("monthly_picker","IsLoaded && ReferenceEquals(DataContext,settings)"),
+        ("settings_templates","Overview.Snapshot.DirectoryRecoveryNotice"),
         ("catchup_admission","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;"),
         ("catchup_admission","if (!retry) { _uncertain = false; RevokePreview(); }"),
         ("policy_admission","if (!retry) { _uncertain=false; RevokeIntent(); }"),
