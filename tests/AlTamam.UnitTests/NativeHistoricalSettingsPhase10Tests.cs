@@ -237,6 +237,42 @@ public sealed class NativeHistoricalSettingsPhase10Tests
         if(!logout)Assert.True(shell.Settings.Historical.Close());
     }
 
+    [Theory]
+    [InlineData(false,"clear")]
+    [InlineData(false,"session")]
+    [InlineData(false,"cancel")]
+    [InlineData(false,"scope")]
+    [InlineData(true,"clear")]
+    [InlineData(true,"session")]
+    [InlineData(true,"cancel")]
+    [InlineData(true,"scope")]
+    public async Task Historical_read_never_dispatches_after_observer_invalidation(bool read,string change)
+    {
+        var fake=new Fake();var vm=new NativeHistoricalPeriodReview();
+        NativeIdentity? actor=Admin;bool locked=false;
+        using var cancellation=new CancellationTokenSource();
+        Assert.True(vm.Open(fake,()=>actor,()=>locked));vm.SearchText="123";
+        if(read)
+        {
+            await vm.SearchAsync();vm.SelectedPerson=Assert.Single(vm.Candidates);
+        }
+        var searches=fake.Searches;
+        bool observed=false;
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(!vm.IsBusy || observed)return;
+            observed=true;
+            if(change=="clear")vm.ForceClear();
+            else if(change=="session")actor=Admin with {SessionNonce="B"};
+            else if(change=="scope")locked=true;
+            else cancellation.Cancel();
+        };
+        if(read)await vm.ReadAsync(cancellation.Token);
+        else await vm.SearchAsync(cancellation.Token);
+        Assert.True(observed);Assert.Equal(searches,fake.Searches);
+        Assert.Equal(0,fake.Reads);Assert.Null(vm.Evidence);Assert.False(vm.IsBusy);
+    }
+
     private sealed class OverviewProbe(Task<NativeSettingsOverview> pending):INativeSettingsOverviewReader
     {
         public Task<NativeSettingsOverview> ReadSettingsOverviewAsync(NativeIdentity actor,CancellationToken ct=default)=>pending;
@@ -251,12 +287,15 @@ public sealed class NativeHistoricalSettingsPhase10Tests
         public Task<NativeIdentity?> ResolveSessionAsync(string nonce,CancellationToken ct=default)=>Task.FromResult<NativeIdentity?>(Principal);
         public Task RefreshIdleDeadlineAsync(string nonce,CancellationToken ct=default)=>Task.CompletedTask;
         public Task RevokeSessionAsync(string nonce,CancellationToken ct=default)=>Task.CompletedTask;
-        public int Reads;
+        public int Reads,Searches;
         public bool Lose,Stale;
         public List<string> Commits=[];
         public List<string> SingleCommits=[];
         public Task<IReadOnlyList<NativeHistoricalPersonCandidate>> SearchHistoricalPeopleAsync(NativeIdentity actor,string term,CancellationToken ct=default)
-            => Task.FromResult<IReadOnlyList<NativeHistoricalPersonCandidate>>([new("P-1","أحمد","123","المركز",3)]);
+        {
+            Searches++;
+            return Task.FromResult<IReadOnlyList<NativeHistoricalPersonCandidate>>([new("P-1","أحمد","123","المركز",3)]);
+        }
         public Task<NativeHistoricalPeriodEvidence> ReadHistoricalPeriodAsync(NativeIdentity actor,NativeHistoricalPeriodRequest request,CancellationToken ct=default)
         {
             Reads++;
