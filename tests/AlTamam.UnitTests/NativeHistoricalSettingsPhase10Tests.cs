@@ -273,6 +273,85 @@ public sealed class NativeHistoricalSettingsPhase10Tests
         Assert.Equal(0,fake.Reads);Assert.Null(vm.Evidence);Assert.False(vm.IsBusy);
     }
 
+    [Theory]
+    [InlineData(false,"choices","clear")]
+    [InlineData(false,"choices","cancel")]
+    [InlineData(false,"choices","session")]
+    [InlineData(false,"preview","clear")]
+    [InlineData(false,"preview","cancel")]
+    [InlineData(false,"preview","session")]
+    [InlineData(false,"commit","clear")]
+    [InlineData(false,"commit","cancel")]
+    [InlineData(false,"commit","session")]
+    [InlineData(true,"choices","clear")]
+    [InlineData(true,"choices","cancel")]
+    [InlineData(true,"choices","session")]
+    [InlineData(true,"preview","clear")]
+    [InlineData(true,"preview","cancel")]
+    [InlineData(true,"preview","session")]
+    [InlineData(true,"commit","clear")]
+    [InlineData(true,"commit","cancel")]
+    [InlineData(true,"commit","session")]
+    public async Task Historical_correction_never_dispatches_after_observer_invalidation(bool single,string stage,string change)
+    {
+        var fake=new Fake();
+        NativeIdentity? actor=Admin;
+        var request=new NativeHistoricalPeriodRequest("P-1",Day,single?Day:Day.AddDays(1));
+        var evidence=new NativeHistoricalPeriodEvidence(request,"أحمد","123",single?
+            [new(Day,true,"موجود","الموقع الثاني",7)]:
+            [new(Day,false,"لا يوجد سجل تحضير","",0),new(Day.AddDays(1),true,"موجود","الموقع الثاني",7)]);
+        var range=new NativeHistoricalRangeReview();
+        var day=new NativeClosedDayCorrectionReview();
+        if(single)Assert.True(day.OpenForPeriod(fake,()=>actor,()=>evidence,evidence));
+        else Assert.True(range.OpenForPeriod(fake,fake,()=>actor,()=>evidence,evidence));
+        if(stage!="choices")
+        {
+            if(single)
+            {
+                await day.LoadChoicesAsync();day.SelectedStatusId="STS-ABSENT";
+                day.Reason="تصحيح معتمد للسجل التاريخي";
+                if(stage=="commit"){await day.PreviewSelectedAsync();Assert.NotNull(day.Preview);}
+            }
+            else
+            {
+                await range.LoadChoicesAsync();range.SelectedStatusId="STS-ABSENT";
+                range.Reason="تصحيح معتمد للسجل التاريخي";
+                if(stage=="commit"){await range.PreviewAsync();Assert.NotNull(range.Preview);}
+            }
+        }
+        var choices=fake.ChoiceReads;var previews=fake.PreviewCalls;
+        using var cancellation=new CancellationTokenSource();
+        bool observed=false;
+        void Observe()
+        {
+            if(!(single?day.IsBusy:range.IsBusy) || observed)return;
+            observed=true;
+            if(change=="clear"){if(single)day.ForceClear();else range.ForceClear();}
+            else if(change=="session")actor=Admin with {SessionNonce="B"};
+            else cancellation.Cancel();
+        }
+        if(single)day.PropertyChanged+=(_,_)=>Observe();
+        else range.PropertyChanged+=(_,_)=>Observe();
+        if(single)
+        {
+            if(stage=="choices")await day.LoadChoicesAsync(cancellation.Token);
+            else if(stage=="preview")await day.PreviewSelectedAsync(cancellation.Token);
+            else await day.ConfirmAsync(cancellation.Token);
+            Assert.False(day.IsBusy);Assert.False(day.HasUnverifiedCommit);
+            Assert.Null(day.Preview);Assert.Null(day.Receipt);
+        }
+        else
+        {
+            if(stage=="choices")await range.LoadChoicesAsync(cancellation.Token);
+            else if(stage=="preview")await range.PreviewAsync(cancellation.Token);
+            else await range.ConfirmAsync(cancellation.Token);
+            Assert.False(range.IsBusy);Assert.False(range.HasUnverifiedCommit);
+            Assert.Null(range.Preview);Assert.Null(range.Receipt);
+        }
+        Assert.True(observed);Assert.Equal(choices,fake.ChoiceReads);
+        Assert.Equal(previews,fake.PreviewCalls);Assert.Empty(fake.Commits);Assert.Empty(fake.SingleCommits);
+    }
+
     private sealed class OverviewProbe(Task<NativeSettingsOverview> pending):INativeSettingsOverviewReader
     {
         public Task<NativeSettingsOverview> ReadSettingsOverviewAsync(NativeIdentity actor,CancellationToken ct=default)=>pending;
@@ -287,7 +366,7 @@ public sealed class NativeHistoricalSettingsPhase10Tests
         public Task<NativeIdentity?> ResolveSessionAsync(string nonce,CancellationToken ct=default)=>Task.FromResult<NativeIdentity?>(Principal);
         public Task RefreshIdleDeadlineAsync(string nonce,CancellationToken ct=default)=>Task.CompletedTask;
         public Task RevokeSessionAsync(string nonce,CancellationToken ct=default)=>Task.CompletedTask;
-        public int Reads,Searches;
+        public int Reads,Searches,ChoiceReads,PreviewCalls;
         public bool Lose,Stale;
         public List<string> Commits=[];
         public List<string> SingleCommits=[];
@@ -305,11 +384,17 @@ public sealed class NativeHistoricalSettingsPhase10Tests
                     : new NativeHistoricalPeriodDay(request.From.AddDays(i),false,"لا يوجد سجل تحضير","",0)).ToArray()));
         }
         public Task<IReadOnlyList<NativeAttendanceStatusChoice>> ReadCorrectionChoicesAsync(NativeIdentity actor,CancellationToken ct=default)
-            => Task.FromResult<IReadOnlyList<NativeAttendanceStatusChoice>>([new("STS-ABSENT","غياب")]);
+        {
+            ChoiceReads++;
+            return Task.FromResult<IReadOnlyList<NativeAttendanceStatusChoice>>([new("STS-ABSENT","غياب")]);
+        }
         public Task<NativeHistoricalRangePreview> PreviewRangeAsync(NativeIdentity actor,NativeHistoricalRangeRequest request,CancellationToken ct=default)
-            => Task.FromResult(new NativeHistoricalRangePreview(request,new string('a',64),"أحمد","123",
+        {
+            PreviewCalls++;
+            return Task.FromResult(new NativeHistoricalRangePreview(request,new string('a',64),"أحمد","123",
                 [new(request.From,false,0,"A-1","SITE-1","المركز","__UNPREPARED__","غير محضر","غياب","غ","#FF0000"),
                  new(request.To,true,7,"A-2","SITE-2","الموقع الثاني","STS-PRESENT","موجود","غياب","غ","#FF0000")],true));
+        }
         public Task<NativeHistoricalRangeReceipt> CommitRangeAsync(NativeIdentity actor,NativeHistoricalRangePreview approved,string operationId,CancellationToken ct=default)
         {
             Commits.Add(operationId);
@@ -317,8 +402,11 @@ public sealed class NativeHistoricalSettingsPhase10Tests
             return Task.FromResult(new NativeHistoricalRangeReceipt(approved.Request.PersonId,approved.Request.From,8));
         }
         public Task<NativeClosedDayCorrectionPreview> PreviewAsync(NativeIdentity actor,NativeClosedDayCorrectionRequest request,CancellationToken ct=default)
-            => Task.FromResult(new NativeClosedDayCorrectionPreview(request,new string('b',64),7,"أحمد","123","الموقع الثاني",
+        {
+            PreviewCalls++;
+            return Task.FromResult(new NativeClosedDayCorrectionPreview(request,new string('b',64),7,"أحمد","123","الموقع الثاني",
                 "STS-PRESENT","موجود","غياب",true));
+        }
         public Task<NativeClosedDayCorrectionReceipt> CommitAsync(NativeIdentity actor,string token,string operationId,CancellationToken ct=default)
         {
             SingleCommits.Add(operationId);
