@@ -111,6 +111,58 @@ public sealed class NativeBackupSchedulePhase12Tests
         Assert.Null(vm.Prepared);
     }
 
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("cancel")]
+    [InlineData("snapshot")]
+    public async Task Schedule_never_dispatches_after_observer_invalidates_review(string change)
+    {
+        var backend=new Backend();var vm=new NativeBackupScheduleReview();
+        var snapshot=Snapshot(Admin);var current=snapshot;NativeIdentity? actor=Admin;
+        using var cancellation=new CancellationTokenSource();
+        Assert.True(vm.Open(backend,Admin,snapshot,()=>actor,()=>current));
+        vm.Time="17:00";vm.Preview();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(!vm.IsBusy || observed)return;
+            observed=true;
+            if(change=="clear")vm.ForceClear();
+            else if(change=="session")actor=Admin with {SessionNonce="NONCE-B"};
+            else if(change=="cancel")cancellation.Cancel();
+            else current=snapshot with {Theme="dark"};
+        };
+        await vm.ConfirmAsync(cancellation.Token);
+        Assert.True(observed);Assert.Empty(backend.Intents);
+        Assert.False(vm.IsBusy);Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Receipt);Assert.Null(vm.Prepared);Assert.False(vm.CanConfirm);
+        if(change=="cancel" || change=="snapshot")
+        {
+            Assert.True(vm.NeedsReload);Assert.True(vm.Close());
+        }
+        else Assert.False(vm.IsOpen);
+    }
+
+    [Fact]
+    public async Task Schedule_cancelled_retry_preserves_prior_uncertain_intent()
+    {
+        var backend=new Backend {Fail=true};var vm=new NativeBackupScheduleReview();
+        var snapshot=Snapshot(Admin);
+        Assert.True(vm.Open(backend,Admin,snapshot,()=>Admin,()=>snapshot));
+        vm.Time="17:00";vm.Preview();await vm.ConfirmAsync();
+        var first=Assert.Single(backend.Intents);
+        using var cancellation=new CancellationTokenSource();
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(vm.IsBusy)cancellation.Cancel();
+        };
+        await vm.ConfirmAsync(cancellation.Token);
+        Assert.Single(backend.Intents);Assert.True(vm.HasUnverifiedCommit);
+        Assert.Same(first,vm.Prepared);Assert.False(vm.CanClose);
+        Assert.False(vm.IsBusy);
+    }
+
     private sealed class Backend:INativeBackupScheduleBackend
     {
         public List<NativeBackupScheduleIntent> Intents=[];
