@@ -390,6 +390,7 @@
                         <TextBlock Text="مجلد النسخ الاحتياطي المحفوظ" FontWeight="SemiBold" Margin="0,8,0,3"/>
                         <TextBlock Text="{Binding Overview.Snapshot.BackupDirectory}" TextWrapping="Wrap" FlowDirection="LeftToRight"/>
                         <TextBlock Text="{Binding Overview.Snapshot.DirectoryLabel}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding Overview.Snapshot.DirectoryRecoveryNotice}" Foreground="{DynamicResource NativeWarningText}" TextWrapping="Wrap"/>
                         <TextBlock Text="موعد النسخ التلقائي المحفوظ" FontWeight="SemiBold" Margin="0,8,0,3"/>
                         <TextBlock Text="{Binding Overview.Snapshot.BackupTime}" FlowDirection="LeftToRight" HorizontalAlignment="Right"/>
                         <TextBlock Text="{Binding Overview.Snapshot.BackupEnabledLabel}"/>
