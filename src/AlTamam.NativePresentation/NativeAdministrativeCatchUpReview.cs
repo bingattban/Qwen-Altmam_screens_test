@@ -97,9 +97,10 @@ public sealed class NativeAdministrativeCatchUpReview : INotifyPropertyChanged
         int generation = ++_generation;
         _pending = linked;
         _busy = true;
-        Notify();
         try
         {
+            Notify();
+            if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;
             var answer = await _backend.PreviewCatchUpAsync(_actor!,request,linked.Token);
             if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;
             if (!answer.Matches(request,Today)) throw new InvalidDataException("Mismatched catch-up preview.");
@@ -130,10 +131,19 @@ public sealed class NativeAdministrativeCatchUpReview : INotifyPropertyChanged
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         int generation = ++_generation;
         _pending = linked;
+        bool retry = _uncertain;
         _busy = _uncertain = true;
-        Notify();
         try
         {
+            Notify();
+            if (generation != _generation) return;
+            if (!ContextValid()) { ForceClear(); return; }
+            if (linked.IsCancellationRequested)
+            {
+                if (!retry) { _uncertain = false; RevokePreview(); }
+                Error = "لم يرسل طلب الاعتماد.";
+                return;
+            }
             var result = await _backend.CommitCatchUpAsync(_actor!,approved,_operationId,linked.Token);
             if (generation != _generation || !ContextValid()) return;
             if (!approved.MatchesReceipt(result)) throw new InvalidDataException("Mismatched catch-up receipt.");
@@ -150,6 +160,7 @@ public sealed class NativeAdministrativeCatchUpReview : INotifyPropertyChanged
         if (generation != _generation) return;
         _pending = null;
         _busy = false;
+        if (!ContextValid()) { ForceClear(); return; }
         Notify();
     }
 
