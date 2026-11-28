@@ -122,9 +122,10 @@ public sealed class NativeHistoricalRangeReview : INotifyPropertyChanged
         _choices = [];
         _status = "";
         RevokePreview();
-        Notify();
         try
         {
+            Notify();
+            if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;
             var choices = await _catalogue.ReadCorrectionChoicesAsync(_actor!, linked.Token);
             if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;
             if (choices is null || choices.Count > 300 ||
@@ -168,9 +169,10 @@ public sealed class NativeHistoricalRangeReview : INotifyPropertyChanged
         int generation = ++_generation;
         _pending = linked;
         _busy = true;
-        Notify();
         try
         {
+            Notify();
+            if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;
             var response = await _backend.PreviewRangeAsync(_actor!, request, linked.Token);
             if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;
             if (!response.Matches(request, Today))
@@ -203,11 +205,24 @@ public sealed class NativeHistoricalRangeReview : INotifyPropertyChanged
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         int generation = ++_generation;
         _pending = linked;
+        bool retry = _uncertain;
         _busy = true;
         _uncertain = true;
-        Notify();
         try
         {
+            Notify();
+            if (generation != _generation) return;
+            if (linked.IsCancellationRequested || !ContextValid())
+            {
+                if (!retry)
+                {
+                    _uncertain = false;
+                    RevokePreview();
+                    NeedsPeriodReload = true;
+                }
+                Error = "لم يرسل طلب الاعتماد؛ تحقق من السجل.";
+                return;
+            }
             var result = await _backend.CommitRangeAsync(_actor!, approved, _operationId, linked.Token);
             if (generation != _generation || !ContextValid()) return;
             if (!approved.MatchesReceipt(result))
