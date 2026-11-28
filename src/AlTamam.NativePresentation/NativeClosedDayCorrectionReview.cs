@@ -85,9 +85,10 @@ public sealed class NativeClosedDayCorrectionReview : INotifyPropertyChanged
         _choicesPending = linked;
         _busy = true;
         _choices = [];
-        RevokePreview();
         try
         {
+            RevokePreview();
+            if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;
             var choices = await _backend.ReadCorrectionChoicesAsync(_actor!, linked.Token);
             if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;
             if (choices is null || choices.Count > 300 || choices.Any(x => x is null || !ValidId(x.StatusId) || string.IsNullOrWhiteSpace(x.DisplayName)) ||
@@ -186,9 +187,10 @@ public sealed class NativeClosedDayCorrectionReview : INotifyPropertyChanged
             detail?.BusinessDate ?? _period!.Request.From, statusId, reason);
         int generation = ++_generation;
         _busy = true;
-        Notify();
         try
         {
+            Notify();
+            if (generation != _generation || ct.IsCancellationRequested || !ContextValid()) return;
             var response = await _backend.PreviewAsync(_actor!, request, ct);
             if (generation != _generation || !ContextValid()) return;
             ct.ThrowIfCancellationRequested();
@@ -248,11 +250,25 @@ public sealed class NativeClosedDayCorrectionReview : INotifyPropertyChanged
         }
         if (ct.IsCancellationRequested) return;
         int generation = ++_generation;
+        bool retry = _uncertain;
         _busy = true;
         _uncertain = true;
-        Notify();
         try
         {
+            Notify();
+            if (generation != _generation) return;
+            if (ct.IsCancellationRequested || !ContextValid())
+            {
+                if (!retry)
+                {
+                    _uncertain = false;
+                    Preview = null;
+                    _operationId = "";
+                    NeedsPeriodReload = true;
+                }
+                Error = "لم يرسل طلب التصحيح؛ تحقق من السجل.";
+                return;
+            }
             var result = await _backend.CommitAsync(_actor!, preview.Token, _operationId, ct);
             if (generation != _generation || !ContextValid()) return;
             if (result.PersonId != preview.Request.PersonId ||
