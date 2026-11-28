@@ -43,6 +43,44 @@ public sealed class NativeMonthlyExportSchedulePhase12Tests
         Assert.True(vm.HasUnverifiedCommit);Assert.Empty(vm.CompletionMessage);Assert.False(vm.CanClose);
         await vm.ConfirmAsync();Assert.Equal(1,backend.Writes);vm.ForceClear();
     }
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("cancel")]
+    [InlineData("snapshot")]
+    public async Task MonthlyExportSchedule_never_dispatches_after_observer_invalidates_review(string change)
+    {
+        var backend=new Probe();var vm=new NativeMonthlyExportScheduleReview();
+        var original=Data(Actor);var current=original;
+        NativeIdentity? live=Actor;
+        using var cancellation=new CancellationTokenSource();
+        Assert.True(vm.Open(backend,Actor,original,()=>live,()=>current));
+        vm.Enabled=true;vm.Directory=Folder;vm.Preview();Assert.True(vm.CanConfirm);
+        bool observed=false;
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(!vm.IsBusy || observed)return;
+            observed=true;
+            if(change=="clear")vm.ForceClear();
+            else if(change=="session")live=Actor with {SessionNonce="NONCE-B"};
+            else if(change=="cancel")cancellation.Cancel();
+            else current=original with {Theme="dark"};
+        };
+        await vm.ConfirmAsync(cancellation.Token);
+        Assert.True(observed);
+        Assert.Equal(0,backend.Writes);
+        Assert.False(vm.IsBusy);
+        Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Receipt);
+        Assert.False(vm.CanConfirm);
+        if(change=="cancel" || change=="snapshot")
+        {
+            Assert.True(vm.NeedsReload);
+            Assert.True(vm.Close());
+        }
+        else Assert.False(vm.IsOpen);
+    }
+
     private sealed class Probe:INativeMonthlyExportScheduleBackend
     {
         public int Writes;public bool Forged;
