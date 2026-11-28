@@ -68,6 +68,7 @@ public sealed record NativeSettingsOverview(string Username,UserRole Role,string
         Theme is "light" or "dark";
     public string RoleLabel=>Role.ToArabicLabel();
     public string DirectoryLabel=>DirectoryAvailable?"متاح وفق فحص المسار الحالي":"غير متاح";
+    public string DirectoryRecoveryNotice=>DirectoryAvailable?"":"مجلد النسخ والتصدير غير متاح. اختر مجلدا محليا قابلا للكتابة من «اختيار مجلد الحفظ»؛ لن يتم إنشاء نسخة يدوية في المجلد غير المتاح.";
     public string BackupEnabledLabel=>BackupEnabled?"مفعّل في الإعدادات":"متوقف في الإعدادات";
     public string RetentionLabel=>RetentionCount==0?"الاحتفاظ بجميع النسخ التلقائية":$"{RetentionCount} نسخة تلقائية";
     public string LastBackupLabel=>LastBackupDate??"لا توجد نسخة تلقائية ناجحة مسجلة";
