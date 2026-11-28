@@ -138,6 +138,38 @@ public sealed class NativeBackupInspectionPhase12Tests
         Assert.Null(review.GetRestoreIntent());
     }
 
+    [Theory]
+    [InlineData(false,"clear")]
+    [InlineData(false,"session")]
+    [InlineData(false,"cancel")]
+    [InlineData(true,"clear")]
+    [InlineData(true,"session")]
+    [InlineData(true,"cancel")]
+    public async Task Inspection_never_dispatches_after_observer_invalidates_review(bool preview,string change)
+    {
+        var backend=new Probe();var review=new NativeBackupInspectionReview();
+        NativeIdentity? actor=Admin;
+        using var cancellation=new CancellationTokenSource();
+        Assert.True(review.Open(backend,Admin,()=>actor,FilePath));
+        if(preview)await review.InspectAsync();
+        var inspections=backend.Inspections;
+        bool observed=false;
+        review.PropertyChanged+=(_,_)=>
+        {
+            if(!review.IsBusy || observed)return;
+            observed=true;
+            if(change=="clear")review.ForceClear();
+            else if(change=="session")actor=Admin with {SessionNonce="NONCE-B"};
+            else cancellation.Cancel();
+        };
+        if(preview)await review.PreviewAsync(cancellation.Token);
+        else await review.InspectAsync(cancellation.Token);
+        Assert.True(observed);Assert.Equal(inspections,backend.Inspections);
+        Assert.Equal(0,backend.Previews);Assert.False(review.IsBusy);
+        Assert.Null(review.Evidence);Assert.Null(review.Comparison);
+        Assert.False(review.CanRequestRestore);
+    }
+
     private sealed class Probe:INativeBackupInspectionBackend
     {
         public int Inspections,Previews;
