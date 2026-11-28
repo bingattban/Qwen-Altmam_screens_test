@@ -28,6 +28,10 @@ FILES={
  "operation_gate":"src/AlTamam.NativePresentation/NativeOperationDrainGate.cs",
  "operation_tests":"tests/AlTamam.UnitTests/NativeOperationDrainPhase12Tests.cs",
  "restore_review":"src/AlTamam.NativePresentation/NativeBackupInspectionReview.cs",
+ "manual_backup_review":"src/AlTamam.NativePresentation/NativeManualBackupReview.cs",
+ "backup_schedule_review":"src/AlTamam.NativePresentation/NativeBackupScheduleReview.cs",
+ "manual_backup_ui_tests":"tests/AlTamam.UnitTests/NativeManualBackupPhase12Tests.cs",
+ "backup_schedule_ui_tests":"tests/AlTamam.UnitTests/NativeBackupSchedulePhase12Tests.cs",
  "restore_view":"src/AlTamam.NativeDesktop/Views/NativeManualBackupView.xaml",
  "recovery_intent":"src/AlTamam.NativePresentation/NativeRecoveryExportIntent.cs",
  "recovery_tests":"tests/AlTamam.UnitTests/NativeRecoveryExportPhase12Tests.cs",
@@ -93,6 +97,28 @@ def problems(contents):
         if token not in contents[key]:
             errors.append(f"Missing {key} invariant: {token}")
     need("settings_shell","if (CurrentPage.Screen == screen) return;")
+    for key,method,admission,dispatch in (
+        ("manual_backup_review","public async Task ConfirmAsync(","if (ct.IsCancellationRequested || !ContextValid())","await _backend.SaveBackupDirectoryAsync("),
+        ("backup_schedule_review","public async Task ConfirmAsync(","if (ct.IsCancellationRequested || !ContextValid())","await _backend.SaveBackupScheduleAsync("),
+        ("restore_review","private async Task RunAsync(","if (pending.IsCancellationRequested || !IsOpen)","await inspect(pending.Token)"),
+    ):
+        part=contents[key].split(method,1)
+        if len(part)!=2:
+            errors.append("Missing backup admission method: "+key)
+            continue
+        body=part[1].split("public bool Close()",1)[0]
+        tokens=("long generation=++_generation;","try\n        {\n            Notify();",
+                "if (generation!=_generation)return;",admission,dispatch)
+        positions=[body.find(token) for token in tokens]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append("Backup must recheck admission before dispatch: "+key)
+    need("backup_schedule_review","if(!retry)\n                {\n                    NeedsReload=true; Prepared=null; _uncertain=false;")
+    need("manual_backup_review","_uncertain=false; NeedsReload=true;")
+    need("restore_review","Evidence=null; Comparison=null;\n                return;")
+    need("manual_backup_ui_tests","Backup_never_dispatches_after_observer_invalidates_review")
+    need("backup_schedule_ui_tests","Schedule_never_dispatches_after_observer_invalidates_review")
+    need("backup_schedule_ui_tests","Schedule_cancelled_retry_preserves_prior_uncertain_intent")
+    need("restore_tests","Inspection_never_dispatches_after_observer_invalidates_review")
     for token in ('RequireObject(data["autoMonthlyExcel"])', 'MonthlyExport=new NativeAutomaticMonthlyExcelState(',
                   'RequiredText(monthly,"lastSuccessDate")', 'RequiredText(monthly,"lastFailure")'):
         need("reader",token)
@@ -804,6 +830,11 @@ if __name__=="__main__":
         ("monthly_config","previousDirectory!=expectedDirectory"),
         ("reader",'["expectedConfiguration"]=new JsonObject'),
         ("monthly_review","intent.Matches(result)"),
+        ("manual_backup_review","if (ct.IsCancellationRequested || !ContextValid())"),
+        ("backup_schedule_review","if (ct.IsCancellationRequested || !ContextValid())"),
+        ("restore_review","if (pending.IsCancellationRequested || !IsOpen)"),
+        ("backup_schedule_review","if(!retry)\n                {\n                    NeedsReload=true; Prepared=null; _uncertain=false;"),
+        ("backup_schedule_ui_tests","Schedule_cancelled_retry_preserves_prior_uncertain_intent"),
         ("monthly_review","if (pending.IsCancellationRequested || !ContextValid)"),
         ("attendance_clock_review","if (pending.IsCancellationRequested || !ContextValid)"),
         ("default_status_review","if (pending.IsCancellationRequested || !ContextValid)"),
