@@ -111,9 +111,22 @@ public sealed class NativeBackupScheduleReview:INotifyPropertyChanged
         if(!CanConfirm || _backend is null || _actor is not { } actor || Prepared is not { } intent || ct.IsCancellationRequested) return;
         bool retry=_uncertain;
         long generation=++_generation;
-        _busy=true; _uncertain=true; Error=""; Notify();
+        _busy=true; _uncertain=true; Error="";
         try
         {
+            Notify();
+            if (generation!=_generation)return;
+            if (ct.IsCancellationRequested || !ContextValid())
+            {
+                // An earlier dispatched attempt may still have committed.
+                if(!retry)
+                {
+                    NeedsReload=true; Prepared=null; _uncertain=false;
+                    Error="لم يرسل طلب الحفظ. أغلق المراجعة وحدّث الإعدادات.";
+                }
+                else Error="لم ترسل إعادة التأكيد. نتيجة المحاولة السابقة غير مؤكدة.";
+                return;
+            }
             var receipt=await _backend.SaveBackupScheduleAsync(actor,intent,ct);
             if(generation!=_generation || !ContextValid()) return;
             if(receipt is null || !receipt.Matches(intent))
