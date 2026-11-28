@@ -1,3 +1,4 @@
+using AlTamam.Domain.Enums;
 using AlTamam.NativePresentation;
 using Xunit;
 
@@ -62,5 +63,109 @@ public sealed class NativeAdministrativeCatchUpPhase10Tests
         Assert.True(preview.IsWellFormed);
         Assert.True(preview.MatchesReceipt(new(Request.BusinessDate,5,5,"تم الاستدراك",true)));
         Assert.False((preview with { RequiresExplicitConfirmation = false }).IsWellFormed);
+    }
+
+    [Theory]
+    [InlineData(false,"clear")]
+    [InlineData(false,"session")]
+    [InlineData(false,"cancel")]
+    [InlineData(true,"clear")]
+    [InlineData(true,"session")]
+    [InlineData(true,"cancel")]
+    public async Task CatchUp_never_dispatches_after_observer_invalidation(bool commit,string change)
+    {
+        var backend=new Probe();
+        var vm=new NativeAdministrativeCatchUpReview();
+        NativeIdentity? actor=Admin;
+        using var cancellation=new CancellationTokenSource();
+        Assert.True(vm.Open(backend,()=>actor));
+        vm.Reason="استدراك موثق للتحضير الناقص";
+        if(commit)await vm.PreviewAsync();
+        var previews=backend.Previews;
+        bool observed=false;
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(!vm.IsBusy || observed)return;
+            observed=true;
+            if(change=="clear")vm.ForceClear();
+            else if(change=="session")actor=Admin with {SessionNonce="B"};
+            else cancellation.Cancel();
+        };
+        if(commit)await vm.ConfirmAsync(cancellation.Token);
+        else await vm.PreviewAsync(cancellation.Token);
+        Assert.True(observed);Assert.Equal(previews,backend.Previews);
+        Assert.Empty(backend.Operations);Assert.False(vm.IsBusy);
+        Assert.False(vm.HasUnverifiedCommit);Assert.Null(vm.Preview);Assert.Null(vm.Receipt);
+    }
+
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("cancel")]
+    public async Task Policy_never_dispatches_after_observer_invalidation(string change)
+    {
+        var backend=new Probe();var vm=new NativeClosedDayPolicyReview();
+        NativeIdentity? actor=Admin;
+        using var cancellation=new CancellationTokenSource();
+        Assert.True(vm.Open(backend,()=>actor,true));vm.Prepare();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(!vm.IsBusy || observed)return;
+            observed=true;
+            if(change=="clear")vm.ForceClear();
+            else if(change=="session")actor=Admin with {SessionNonce="B"};
+            else cancellation.Cancel();
+        };
+        await vm.ConfirmAsync(cancellation.Token);
+        Assert.True(observed);Assert.Empty(backend.Operations);
+        Assert.False(vm.IsBusy);Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Approved);Assert.Null(vm.Receipt);
+    }
+
+    [Fact]
+    public async Task Cancelled_retry_retains_prior_uncertain_operation_for_both_reviews()
+    {
+        var backend=new Probe {Lose=true};
+        var catchUp=new NativeAdministrativeCatchUpReview();
+        Assert.True(catchUp.Open(backend,()=>Admin));
+        catchUp.Reason="استدراك موثق للتحضير الناقص";await catchUp.PreviewAsync();
+        await catchUp.ConfirmAsync();Assert.True(catchUp.HasUnverifiedCommit);
+        var preview=catchUp.Preview;
+        using var catchCancellation=new CancellationTokenSource();
+        catchUp.PropertyChanged+=(_,_)=>{if(catchUp.IsBusy)catchCancellation.Cancel();};
+        await catchUp.ConfirmAsync(catchCancellation.Token);
+        Assert.Single(backend.Operations);Assert.Same(preview,catchUp.Preview);
+        Assert.True(catchUp.HasUnverifiedCommit);Assert.False(catchUp.CanClose);
+        var policy=new NativeClosedDayPolicyReview();
+        Assert.True(policy.Open(backend,()=>Admin,true));policy.Prepare();await policy.ConfirmAsync();
+        Assert.True(policy.HasUnverifiedCommit);var approved=policy.Approved;
+        using var policyCancellation=new CancellationTokenSource();
+        policy.PropertyChanged+=(_,_)=>{if(policy.IsBusy)policyCancellation.Cancel();};
+        await policy.ConfirmAsync(policyCancellation.Token);
+        Assert.Equal(2,backend.Operations.Count);Assert.Same(approved,policy.Approved);
+        Assert.True(policy.HasUnverifiedCommit);Assert.False(policy.CanClose);
+    }
+
+    private static readonly NativeIdentity Admin=new("USR-1","owner",UserRole.GeneralAdministration,"A");
+    private sealed class Probe:INativeAdministrativeCatchUpBackend,INativeClosedDayPolicyBackend
+    {
+        public int Previews;
+        public bool Lose;
+        public List<string> Operations=[];
+        public Task<NativeAdministrativeCatchUpPreview> PreviewCatchUpAsync(NativeIdentity actor,NativeAdministrativeCatchUpRequest request,CancellationToken ct=default)
+        {
+            Previews++;return Task.FromResult(new NativeAdministrativeCatchUpPreview(request,new string('a',64),new string('b',64),5,12,true));
+        }
+        public Task<NativeAdministrativeCatchUpReceipt> CommitCatchUpAsync(NativeIdentity actor,NativeAdministrativeCatchUpPreview approved,string operationId,CancellationToken ct=default)
+        {
+            Operations.Add(operationId);if(Lose)throw new System.IO.IOException("Lost reply");
+            return Task.FromResult(new NativeAdministrativeCatchUpReceipt(approved.Request.BusinessDate,5,5,"تم الاستدراك",true));
+        }
+        public Task<NativeClosedDayPolicyReceipt> SetClosedDayPolicyAsync(NativeIdentity actor,NativeClosedDayPolicyRequest approved,string operationId,CancellationToken ct=default)
+        {
+            Operations.Add(operationId);if(Lose)throw new System.IO.IOException("Lost reply");
+            return Task.FromResult(new NativeClosedDayPolicyReceipt(approved.Enabled));
+        }
     }
 }
