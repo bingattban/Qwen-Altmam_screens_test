@@ -141,9 +141,15 @@ public sealed class NativeBackupInspectionReview:INotifyPropertyChanged
         using var pending=CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending=pending; _busy=true; Error=""; Comparison=null;
         if(inspect is not null) Evidence=null;
-        Notify();
         try
         {
+            Notify();
+            if (generation!=_generation)return;
+            if (pending.IsCancellationRequested || !IsOpen)
+            {
+                Evidence=null; Comparison=null;
+                return;
+            }
             if(inspect is not null)
             {
                 var evidence=await inspect(pending.Token);

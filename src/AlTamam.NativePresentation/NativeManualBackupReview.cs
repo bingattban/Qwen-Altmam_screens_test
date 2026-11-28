@@ -90,9 +90,17 @@ public sealed class NativeManualBackupReview : INotifyPropertyChanged
     {
         if(!CanConfirm || _backend is null || _actor is not { } actor || ct.IsCancellationRequested) return;
         long generation=++_generation;
-        _busy=true; _uncertain=true; Error=""; Notify();
+        _busy=true; _uncertain=true; Error="";
         try
         {
+            Notify();
+            if (generation!=_generation)return;
+            if (ct.IsCancellationRequested || !ContextValid())
+            {
+                _uncertain=false; NeedsReload=true;
+                Error="لم يرسل الطلب. أغلق المراجعة وحدّث الإعدادات.";
+                return;
+            }
             if(IsFolderChange)
             {
                 string saved=await _backend.SaveBackupDirectoryAsync(actor,Directory,ct);
