@@ -113,6 +113,44 @@ public sealed class NativeManualBackupPhase12Tests
         Assert.False(review.IsOpen);
     }
 
+    [Theory]
+    [InlineData(false,"clear")]
+    [InlineData(false,"session")]
+    [InlineData(false,"cancel")]
+    [InlineData(false,"snapshot")]
+    [InlineData(true,"clear")]
+    [InlineData(true,"session")]
+    [InlineData(true,"cancel")]
+    [InlineData(true,"snapshot")]
+    public async Task Backup_never_dispatches_after_observer_invalidates_review(bool folderChange,string change)
+    {
+        var backend=new Backend();var review=new NativeManualBackupReview();
+        NativeIdentity? actor=Actor;var current=Snapshot;
+        using var cancellation=new CancellationTokenSource();
+        Assert.True(review.Open(backend,Actor,Snapshot,()=>actor,()=>current,
+            folderChange?Path.Combine(Folder,"new"):null));
+        bool observed=false;
+        review.PropertyChanged+=(_,_)=>
+        {
+            if(!review.IsBusy || observed)return;
+            observed=true;
+            if(change=="clear")review.ForceClear();
+            else if(change=="session")actor=Actor with {SessionNonce="NONCE-B"};
+            else if(change=="cancel")cancellation.Cancel();
+            else current=Snapshot with {Theme="dark"};
+        };
+        await review.ConfirmAsync(cancellation.Token);
+        Assert.True(observed);Assert.Equal(0,backend.Calls);
+        Assert.False(review.IsBusy);Assert.False(review.HasUnverifiedResult);
+        Assert.Null(review.Receipt);Assert.Null(review.SavedDirectory);
+        Assert.False(review.CanConfirm);
+        if(change=="cancel" || change=="snapshot")
+        {
+            Assert.True(review.NeedsReload);Assert.True(review.Close());
+        }
+        else Assert.False(review.IsOpen);
+    }
+
     private sealed class Backend:INativeManualBackupBackend
     {
         public int Calls;
