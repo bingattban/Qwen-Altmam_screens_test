@@ -12,7 +12,7 @@ public partial class NativeManualBackupView : UserControl
 
     private void OnChooseBackup(object sender,RoutedEventArgs e)
     {
-        if(DataContext is not SettingsPageViewModel settings || !settings.CanOpenInspection) return;
+        if(DataContext is not SettingsPageViewModel settings || settings.CaptureInspectionSelection() is not {} apply) return;
         var picker=new OpenFileDialog
         {
             Title="اختيار نسخة احتياطية مشفرة للفحص",
@@ -24,8 +24,8 @@ public partial class NativeManualBackupView : UserControl
             picker.InitialDirectory=current;
         var owner=Window.GetWindow(this);
         bool? selected=owner is null?picker.ShowDialog():picker.ShowDialog(owner);
-        if(selected==true && settings.CanOpenInspection)
-            settings.OpenInspection(picker.FileName);
+        if(selected==true && IsLoaded && ReferenceEquals(DataContext,settings))
+            apply(picker.FileName);
     }
 
     private async void OnBackupUpgradeClick(object sender,RoutedEventArgs e)
@@ -58,14 +58,14 @@ public partial class NativeManualBackupView : UserControl
 
     private void OnChooseFolder(object sender,RoutedEventArgs e)
     {
-        if(DataContext is not SettingsPageViewModel settings || !settings.CanOpenBackup) return;
+        if(DataContext is not SettingsPageViewModel settings || settings.CaptureBackupFolderSelection() is not {} apply) return;
         var picker=new OpenFolderDialog { Title="اختيار مجلد محلي للنسخ والتصدير",Multiselect=false };
         var current=settings.Overview.Snapshot?.BackupDirectory;
         if(!string.IsNullOrWhiteSpace(current) && Directory.Exists(current))
             picker.InitialDirectory=current;
         var owner=Window.GetWindow(this);
         bool? selected=owner is null?picker.ShowDialog():picker.ShowDialog(owner);
-        if(selected==true && settings.CanOpenBackup)
-            settings.OpenBackupReview(picker.FolderName);
+        if(selected==true && IsLoaded && ReferenceEquals(DataContext,settings))
+            apply(picker.FolderName);
     }
 }
