@@ -19,7 +19,7 @@ public sealed class NativeBulkExternalTransferViewModel : INotifyPropertyChanged
     private Func<NativePersonnelDisplayRow, bool>? _onPage;
     private NativeIdentity? _actor, _uncertainActor;
     private CancellationTokenSource? _pending;
-    private int _generation;
+    private int _generation, _openGeneration;
     private bool _open, _busy, _attempted, _uncertain;
     private bool _identityReviewed, _accountAcknowledged;
     private string _sourceSiteId = "", _sourceSiteName = "";
@@ -153,8 +153,9 @@ public sealed class NativeBulkExternalTransferViewModel : INotifyPropertyChanged
         _sourceSiteName = source[0].Name;
         _open = true;
         // Nobody is silently selected. Operator explicitly opts in per member.
+        int openGeneration = ++_openGeneration;
         _options = rows.Select(row => new NativeBulkTransferOption(
-            row, () => CanEdit, OnSelectionChanged)).ToArray();
+            row, () => openGeneration == _openGeneration && CanEdit, OnSelectionChanged)).ToArray();
         Notify();
     }
 
@@ -175,23 +176,32 @@ public sealed class NativeBulkExternalTransferViewModel : INotifyPropertyChanged
         _identityReviewed = false;
         _accountAcknowledged = false;
         _error = "";
-        Notify();
         try
         {
+            Notify();
+            if (version != _generation) return;
+            if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested) return;
             var preview = await _backend.PreviewExternalBatchAsync(
                 actor, draft, linked.Token);
-            if (version != _generation || linked.IsCancellationRequested) return;
+            if (version != _generation) return;
             if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested) return;
             ValidatePreview(preview, draft);
             _approvedDraft = draft;
             _approvedPeople = draft.Persons.ToArray();
             _preview = preview;
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        {
+            if (version == _generation && !IsOriginalContextValid()) ForceCancel();
+        }
         catch
         {
             if (version == _generation)
             {
+                if (!IsOriginalContextValid()) { ForceCancel(); return; }
+                if (linked.IsCancellationRequested) return;
                 _preview = null;
                 _approvedDraft = null;
                 _approvedPeople = null;
@@ -217,22 +227,30 @@ public sealed class NativeBulkExternalTransferViewModel : INotifyPropertyChanged
         _pending?.Cancel();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending = linked;
-        _attempted = true; // One original SQLCipher COMMIT ONLY.
         _busy = true;
         _error = "";
         string operationId = Guid.NewGuid().ToString("N");
-        Notify();
         try
         {
-            var result = await _backend.CommitExternalBatchAsync(
-                actor, preview, operationId, linked.Token);
-            if (version != _generation || linked.IsCancellationRequested ||
-                !IsOriginalContextValid())
+            Notify();
+            if (version != _generation) return;
+            if (!IsOriginalContextValid() || linked.IsCancellationRequested ||
+                !ReferenceEquals(_preview, preview) || !_identityReviewed || !_accountAcknowledged ||
+                _approvedDraft is null || _approvedPeople is null ||
+                CurrentDraft() is not { } current || !SameDraft(current, _approvedDraft) ||
+                !CurrentPeople().SequenceEqual(_approvedPeople) ||
+                preview.BusinessDate != DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
             {
-                _uncertainActor = actor;
-                _uncertain = true;
+                ForceCancel();
                 return;
             }
+            _attempted = true; // One original atomic commit, only after admission.
+            var result = await _backend.CommitExternalBatchAsync(
+                actor, preview, operationId, linked.Token);
+            if (version != _generation) return;
+            if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested)
+                throw new InvalidDataException("Unverified bulk movement receipt.");
             if (result is null || !result.IsExternal ||
                 result.BusinessDate != preview.BusinessDate ||
                 result.Count != preview.Persons.Count ||
@@ -249,6 +267,7 @@ public sealed class NativeBulkExternalTransferViewModel : INotifyPropertyChanged
         {
             if (version == _generation)
             {
+                if (!_attempted || !IsOriginalContextValid()) { ForceCancel(); return; }
                 _uncertainActor = actor;
                 _uncertain = true;
                 _preview = null;
@@ -289,6 +308,7 @@ public sealed class NativeBulkExternalTransferViewModel : INotifyPropertyChanged
 
     private void Reset()
     {
+        ++_openGeneration;
         ++_generation;
         _pending?.Cancel();
         _pending = null;
