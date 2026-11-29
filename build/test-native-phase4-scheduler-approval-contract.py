@@ -251,7 +251,7 @@ def problems(contents):
                   "Overview.Snapshot.AttendanceSettings.LockTime","Overview.Snapshot.AttendanceSettings.DefaultLabel"):
         need("settings_templates",token)
     need("overview_tests","Attendance_policy_read_is_session_bound_and_rejects_malformed_evidence")
-    for token in ("NativeAttendanceClockKind.Due","NativeAttendanceClockKind.Lock","_busy=_attempted=_uncertain=true",
+    for token in ("NativeAttendanceClockKind.Due","NativeAttendanceClockKind.Lock","_pending=pending;_busy=true;","_attempted=_uncertain=true;dispatched=true;",
                   "ReferenceEquals(_current?.Invoke(),_snapshot)","intent.Matches(result)"):
         need("attendance_clock_review",token)
     for token in ('payload?.ContainsKey("expectedValue")==true','if(expected is not null &&','BridgeErrorCodes.ConflictStale'):
@@ -265,7 +265,7 @@ def problems(contents):
     need("settings_templates","AttendanceClock.ConfirmCommand")
     need("attendance_clock_tests","Clock_requires_exact_review_and_never_repeats_write")
     need("attendance_clock_sql","Reviewed_clock_rejects_stale_value_and_preserves_other_clock_and_legacy_writes")
-    for token in ("ReferenceEquals(choice,value)","Choice.Id!=Before.DefaultStatusId","_busy=_attempted=_uncertain=true","intent.Matches(result)"):
+    for token in ("ReferenceEquals(choice,value)","Choice.Id!=Before.DefaultStatusId","_pending=pending;_busy=true;","_attempted=_uncertain=true;dispatched=true;","intent.Matches(result)"):
         need("default_status_review",token)
     need("attendance_clock_service","if(reviewed && (previous!=expectedStatus || name!=expectedName))")
     for token in ('"GetActiveAttendanceStatuses(settings)"','Where(choice=>choice.Id is not ("STS-LEAVE" or "STS-PERMISSION"))',
@@ -318,7 +318,7 @@ def problems(contents):
     for token in ("SaveMonthlyExportScheduleAsync(","service.ConfigureAsync(new JsonObject",
                   '["expectedConfiguration"]=new JsonObject','!intent.Matches(receipt) || !intent.Matches(current)'):
         need("reader",token)
-    for token in ("ReferenceEquals(_current?.Invoke(),_snapshot)","_busy=_attempted=_uncertain=true",
+    for token in ("ReferenceEquals(_current?.Invoke(),_snapshot)","_pending=pending;_busy=true;","_attempted=_uncertain=true;dispatched=true;",
                   "intent.Matches(result)","RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role)"):
         need("monthly_review",token)
     need("settings_vm","MonthlyExportSchedule.ForceClear();")
