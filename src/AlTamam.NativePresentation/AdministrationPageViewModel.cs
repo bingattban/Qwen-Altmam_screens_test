@@ -47,6 +47,10 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
             argument => argument is NativePersonnelDisplayRow row && CanOpenProfile(row));
         CloseProfileCommand = new NativeCommand(_ => CloseProfile(), _ => _profileOpen);
         Mutation = new NativePersonnelMutationViewModel();
+        CustomValues = new NativeCustomFieldValueViewModel();
+        OpenCustomValuesCommand=new NativeCommand(
+            row=>{if(row is NativePersonnelDisplayRow person && CanOpenCustomValues(person))_ = CustomValues.OpenAsync(person);},
+            row=>row is NativePersonnelDisplayRow person && CanOpenCustomValues(person));
         Movement = new NativePersonnelTransferViewModel();
         BulkMovement = new NativeBulkInternalTransferViewModel();
         Removal = new NativeRosterRemovalViewModel();
@@ -156,6 +160,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
             row => row is NativePersonnelDisplayRow person && CanOpenEdit(person));
 
         Removal.PropertyChanged+=(_,_)=>UpdateCommands();
+        CustomValues.PropertyChanged+=(_,_)=>UpdateCommands();
         foreach (var review in new object[] { Mutation, Movement, BulkMovement,
             BulkExternalMovement, Archive, Separation, SeparationArchive, Return,
             SiteCatalog, StatusCatalog, ExcelImport, ImportHistory, ReportHistory, GroupReport }
@@ -169,10 +174,10 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         !BulkMovement.IsOpen && !BulkExternalMovement.IsOpen && !Archive.IsOpen &&
         !Separation.IsOpen && !SeparationArchive.IsOpen && !Return.IsOpen &&
         !SiteCatalog.IsOpen && !StatusCatalog.IsOpen && !ColumnLayout.IsOpen && !ExcelImport.IsOpen &&
-        !ImportHistory.IsOpen && !ReportHistory.IsOpen && !GroupReport.IsOpen;
+        !ImportHistory.IsOpen && !ReportHistory.IsOpen && !GroupReport.IsOpen && !CustomValues.IsOpen;
 
     private bool CanRead =>
-        !Removal.IsOpen && !ColumnLayout.IsOpen && _reader is not null && _liveActor?.Invoke() is { } actor &&
+        !Removal.IsOpen && !ColumnLayout.IsOpen && !CustomValues.IsOpen && _reader is not null && _liveActor?.Invoke() is { } actor &&
         RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role);
     public override bool IsDataConnected => _connected;
     public override string StatusMessage => _loading
@@ -207,6 +212,8 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
     public string ProfileError => _profileError;
     public NativePersonnelProfile? SelectedProfile => _profile;
     public NativePersonnelMutationViewModel Mutation { get; }
+    public NativeCustomFieldValueViewModel CustomValues {get;}
+    public ICommand OpenCustomValuesCommand {get;}
     public NativePersonnelTransferViewModel Movement { get; }
     public NativeBulkInternalTransferViewModel BulkMovement { get; }
     public NativeRosterRemovalViewModel Removal {get;}
@@ -255,6 +262,13 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         if (_reader is not null) throw new InvalidOperationException("Personnel reader already attached.");
         _reader = reader ?? throw new ArgumentNullException(nameof(reader));
         _liveActor = liveActor ?? throw new ArgumentNullException(nameof(liveActor));
+        if(reader is INativeCustomFieldValueReader valueReader && reader is INativeCustomFieldValueWriter valueWriter)
+        {
+            CustomValues.Attach(valueReader,valueWriter,()=>_liveActor?.Invoke(),
+                row=>_connected && !_loading && !_profileOpen && _boundActor is {} actor &&
+                    _liveActor?.Invoke()==actor && _rows.Any(current=>ReferenceEquals(current,row)));
+            CustomValues.CommittedAndClosed+=()=>_ = RefreshAsync();
+        }
         if (reader is INativePersonnelMutationBackend mutationBackend)
         {
             Mutation.AttachBackend(mutationBackend, () => _liveActor?.Invoke(),
@@ -383,6 +397,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         _columns = [];
         CloseProfile();
         Mutation.ForceCancel();
+        CustomValues.ForceCancel();
         Movement.ForceCancel();
         Removal.ForceCancel();
         BulkMovement.ForceCancel();
@@ -406,6 +421,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
 
     public async Task RefreshAsync(CancellationToken ct = default)
     {
+        if(CustomValues.IsOpen)return;
         if(ColumnLayout.IsOpen || Removal.IsOpen)return;
         // HideRows invalidates native report row references before notifying.
         var actor = _liveActor?.Invoke();
@@ -505,6 +521,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
 
     public async Task SearchAsync(string? term, CancellationToken ct = default)
     {
+        if(CustomValues.IsOpen)return;
         if(Removal.IsOpen)return;
         string normalized = (term ?? "").Trim();
         if (normalized.Length > 100 || normalized.Any(char.IsControl))
@@ -521,6 +538,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
 
     public async Task SelectSiteAsync(string? siteId, CancellationToken ct = default)
     {
+        if(CustomValues.IsOpen)return;
         if(Removal.IsOpen)return;
         siteId ??= "";
         if (siteId.Length > 0 && !_sites.Any(x => x.SiteId == siteId))
@@ -537,6 +555,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
 
     public async Task SelectStatusAsync(int status, CancellationToken ct = default)
     {
+        if(CustomValues.IsOpen)return;
         if(Removal.IsOpen)return;
         if (status is < 0 or > 4)
         {
@@ -552,6 +571,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
 
     public async Task NextPageAsync(CancellationToken ct = default)
     {
+        if(CustomValues.IsOpen)return;
         if(Removal.IsOpen)return;
         if (_loading || !_hasNext || _page >= 100000) return;
         ++_page;
@@ -561,6 +581,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
 
     public async Task PreviousPageAsync(CancellationToken ct = default)
     {
+        if(CustomValues.IsOpen)return;
         if(Removal.IsOpen)return;
         if (_loading || _page <= 1) return;
         --_page;
@@ -573,7 +594,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         row.StatusName is ("منقول خارجيا" or "مفصول" or "مؤرشف") &&
         row.Revision >= 1 &&
         _status is 0 or 2 or 3 or 4 &&
-        !Removal.IsOpen && _connected && !_loading && !_profileOpen &&
+        !Removal.IsOpen && _connected && !_loading && !_profileOpen && !CustomValues.IsOpen &&
         !Mutation.IsOpen && !Movement.IsOpen && !Archive.IsOpen &&
         !Separation.IsOpen && !SeparationArchive.IsOpen && !Return.IsOpen && !SiteCatalog.IsOpen && !StatusCatalog.IsOpen && !ColumnLayout.IsOpen && !BulkMovement.IsOpen && !BulkExternalMovement.IsOpen && !ExcelImport.IsOpen && !ImportHistory.IsOpen &&
         _reader is INativeArchivedReturnBackend &&
@@ -585,7 +606,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         row is not null && row.Active && row.StatusName == "على القوة" &&
         row.Revision >= 1 && _status == 1 && _site.Length > 0 &&
         _sites.Count(site => site.SiteId == _site && site.Name == row.SiteName) == 1 &&
-        !Removal.IsOpen && _connected && !_loading && !_profileOpen &&
+        !Removal.IsOpen && _connected && !_loading && !_profileOpen && !CustomValues.IsOpen &&
         !Mutation.IsOpen && !Movement.IsOpen && !Archive.IsOpen && !Separation.IsOpen && !SeparationArchive.IsOpen && !Return.IsOpen && !SiteCatalog.IsOpen && !StatusCatalog.IsOpen && !ColumnLayout.IsOpen && !BulkMovement.IsOpen && !BulkExternalMovement.IsOpen && !ExcelImport.IsOpen && !ImportHistory.IsOpen &&
         _reader is INativePersonnelSeparationBackend &&
         _rows.Any(current => ReferenceEquals(current, row)) &&
@@ -593,7 +614,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role);
 
     private bool CanOpenGroupReport() =>
-        !Removal.IsOpen && _connected && !_loading && !_profileOpen &&
+        !Removal.IsOpen && _connected && !_loading && !_profileOpen && !CustomValues.IsOpen &&
         _rows.Count is >= 1 and <= 100 &&
         _reader is INativePersonnelGroupReportReader &&
         !Mutation.IsOpen && !Movement.IsOpen && !Archive.IsOpen &&
@@ -607,7 +628,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
 
     private bool CanOpenPersonnelReport(NativePersonnelDisplayRow? row) =>
         row is not null && row.PersonId is { Length: >= 3 and <= 128 } &&
-        !Removal.IsOpen && _connected && !_loading && !_profileOpen &&
+        !Removal.IsOpen && _connected && !_loading && !_profileOpen && !CustomValues.IsOpen &&
         _reader is INativePersonnelReportReader &&
         _rows.Any(current => ReferenceEquals(current, row)) &&
         !Mutation.IsOpen && !Movement.IsOpen && !Archive.IsOpen &&
@@ -620,7 +641,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role);
 
     private bool CanOpenImportHistory() =>
-        !Removal.IsOpen && _connected && !_loading && !_profileOpen &&
+        !Removal.IsOpen && _connected && !_loading && !_profileOpen && !CustomValues.IsOpen &&
         _reader is INativeImportOutcomeHistoryBackend &&
         !Mutation.IsOpen && !Movement.IsOpen && !Archive.IsOpen &&
         !Separation.IsOpen && !SeparationArchive.IsOpen && !Return.IsOpen &&
@@ -631,7 +652,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role);
 
     private bool CanOpenExcelImport() =>
-        !Removal.IsOpen && _connected && !_loading && !_profileOpen &&
+        !Removal.IsOpen && _connected && !_loading && !_profileOpen && !CustomValues.IsOpen &&
         _reader is INativeExcelPersonnelImportBackend &&
         !Mutation.IsOpen && !Movement.IsOpen &&
         !BulkMovement.IsOpen && !BulkExternalMovement.IsOpen && !ExcelImport.IsOpen && !ImportHistory.IsOpen &&
@@ -642,7 +663,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role);
 
     private bool CanOpenBulkExternalTransfer() =>
-        !Removal.IsOpen && _connected && !_loading && !_profileOpen &&
+        !Removal.IsOpen && _connected && !_loading && !_profileOpen && !CustomValues.IsOpen &&
         _status == 1 && _site.Length > 0 &&
         _rows.Count is >= 1 and <= 100 &&
         _rows.All(row => row.Active && row.StatusName == "على القوة" &&
@@ -662,7 +683,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         _rows.All(row=>row.Active && row.StatusName=="على القوة");
 
     private bool CanOpenBulkInternalTransfer() =>
-        !Removal.IsOpen && _connected && !_loading && !_profileOpen &&
+        !Removal.IsOpen && _connected && !_loading && !_profileOpen && !CustomValues.IsOpen &&
         _status == 1 && _site.Length > 0 &&
         _rows.Count is >= 1 and <= 100 &&
         _rows.All(row => row.Active && row.StatusName == "على القوة" &&
@@ -682,16 +703,19 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         _status == 1 && _site.Length > 0 &&
         _sites.Count(site => site.SiteId == _site &&
                              site.Name == row.SiteName) == 1 &&
-        !Removal.IsOpen && _connected && !_loading && !_profileOpen &&
+        !Removal.IsOpen && _connected && !_loading && !_profileOpen && !CustomValues.IsOpen &&
         !Mutation.IsOpen && !Movement.IsOpen && !Archive.IsOpen && !Separation.IsOpen && !SeparationArchive.IsOpen && !Return.IsOpen && !SiteCatalog.IsOpen && !StatusCatalog.IsOpen && !ColumnLayout.IsOpen && !BulkMovement.IsOpen && !BulkExternalMovement.IsOpen && !ExcelImport.IsOpen && !ImportHistory.IsOpen &&
         _reader is INativePersonnelMovementBackend &&
         _rows.Any(current => ReferenceEquals(current, row)) &&
         _boundActor is { } actor && _liveActor?.Invoke() == actor &&
         RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role);
 
+    private bool CanOpenCustomValues(NativePersonnelDisplayRow row)=>
+        CanRead && _connected && CanLeaveForHistoricalReview && CustomValues.CanOpen(row);
+
     private bool CanOpenEdit(NativePersonnelDisplayRow? row) =>
         row is not null && row.Active && row.Revision >= 1 &&
-        !Removal.IsOpen && _connected && !_loading && !_profileOpen &&
+        !Removal.IsOpen && _connected && !_loading && !_profileOpen && !CustomValues.IsOpen &&
         !Mutation.IsOpen && !Movement.IsOpen && !Archive.IsOpen && !Separation.IsOpen && !SeparationArchive.IsOpen && !Return.IsOpen && !SiteCatalog.IsOpen && !StatusCatalog.IsOpen && !ColumnLayout.IsOpen && !BulkMovement.IsOpen && !BulkExternalMovement.IsOpen && !ExcelImport.IsOpen && !ImportHistory.IsOpen &&
         _reader is INativePersonnelMutationBackend &&
         _rows.Any(current => ReferenceEquals(current, row)) &&
@@ -699,7 +723,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role);
 
     private bool CanOpenProfile(NativePersonnelDisplayRow? row) =>
-        !Removal.IsOpen && _connected && !_loading && !_profileOpen &&
+        !Removal.IsOpen && _connected && !_loading && !_profileOpen && !CustomValues.IsOpen &&
         !Mutation.IsOpen && !Movement.IsOpen && !Archive.IsOpen && !Separation.IsOpen && !SeparationArchive.IsOpen && !Return.IsOpen && !SiteCatalog.IsOpen && !StatusCatalog.IsOpen && !ColumnLayout.IsOpen && !BulkMovement.IsOpen && !BulkExternalMovement.IsOpen && !ExcelImport.IsOpen && !ImportHistory.IsOpen &&
         _reader is not null && row is not null &&
         _rows.Any(current => ReferenceEquals(current, row)) &&
@@ -913,7 +937,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         foreach (ICommand command in new[] {
             RefreshCommand, SearchCommand, ClearSearchCommand,
             PreviousPageCommand, NextPageCommand, OpenProfileCommand,
-            OpenCreateCommand, OpenEditCommand,
+            OpenCreateCommand, OpenEditCommand, OpenCustomValuesCommand,
             OpenInternalTransferCommand, OpenExternalTransferCommand,
             OpenRemovalCommand, OpenBulkInternalTransferCommand, OpenBulkExternalTransferCommand,
             OpenExcelImportCommand, OpenImportHistoryCommand,
