@@ -25,6 +25,8 @@
                     <TextBlock Text="{Binding MonthlyExportSchedule.Prepared.EnabledLabel}"/>
                     <TextBlock Text="{Binding MonthlyExportSchedule.Prepared.Time}"/>
                     <TextBlock Text="{Binding MonthlyExportSchedule.Prepared.Directory}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding MonthlyExportSchedule.Prepared.EffectLabel}" TextWrapping="Wrap"
+                               Foreground="{DynamicResource NativeMuted}" Margin="0,5"/>
                     <Button Content="حفظ الإعداد المعتمد" Command="{Binding MonthlyExportSchedule.ConfirmCommand}" Padding="10,6" Margin="0,8"/>
                 </StackPanel>
                 <ProgressBar Height="4" IsIndeterminate="True" Visibility="{Binding MonthlyExportSchedule.IsBusy, Converter={StaticResource ShowIfTrue}}"/>

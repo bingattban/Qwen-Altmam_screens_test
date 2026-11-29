@@ -10,12 +10,16 @@ public sealed record NativeMonthlyExportScheduleIntent(NativeAutomaticMonthlyExc
     public bool IsValid(NativeIdentity actor)=>Before.IsValid &&
         RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role) &&
         TimeOnly.TryParseExact(Time,"HH:mm",CultureInfo.InvariantCulture,DateTimeStyles.None,out _) &&
-        (Directory.Length==0 ? !Enabled : NativeManualBackupReceipt.ValidDirectory(Directory)) &&
+        (Directory.Length==0 ? !Enabled : NativeManualBackupReceipt.ValidDirectory(Directory) ||
+            (!Enabled && Directory==Before.Directory)) &&
         (Enabled!=Before.Enabled || Time!=Before.ExportTime || Directory!=Before.Directory) &&
         Guid.TryParseExact(OperationId,"N",out var id) && id!=Guid.Empty;
     public bool Matches(NativeAutomaticMonthlyExcelState state)=>state.IsValid &&
         Enabled==state.Enabled && Time==state.ExportTime && Directory==state.Directory;
     public string EnabledLabel=>Enabled?"تفعيل":"إيقاف";
+    public string EffectLabel=>Enabled
+        ?"عند الاستحقاق أثناء تشغيل البرنامج، ينشئ المجدول ملفات الشهر للقوة الكلية ولكل موقع، ويستكمل الأشهر المستحقة بعد إعادة التشغيل. لا تستبدل ملفات التصدير اليدوي."
+        :"تتوقف الجدولة التلقائية دون حذف ملفات Excel السابقة. يمكن إيقافها مع إبقاء مجلدها السابق غير المتاح.";
 }
 
 public sealed class NativeMonthlyExportScheduleRejectedException:Exception { }
@@ -36,7 +40,7 @@ public sealed class NativeMonthlyExportScheduleReview:INotifyPropertyChanged
     private NativeMonthlyExportScheduleIntent? _prepared;
     private NativeAutomaticMonthlyExcelState? _receipt;
     private CancellationTokenSource? _pending;
-    private long _generation;
+    private long _generation,_draftRevision;
     private bool _busy,_attempted,_uncertain,_reload,_enabled;
     private string _time="",_directory="",_error="";
     public NativeMonthlyExportScheduleReview()
@@ -71,6 +75,7 @@ public sealed class NativeMonthlyExportScheduleReview:INotifyPropertyChanged
         if(!CanEdit || _actor is not {} actor)return null;
         long generation=_generation;
         var before=_snapshot;
+        long draftRevision=_draftRevision;
         var directory=_directory;
         var prepared=_prepared;
         bool used=false;
@@ -79,13 +84,13 @@ public sealed class NativeMonthlyExportScheduleReview:INotifyPropertyChanged
             if(used)return false;
             used=true;
             if(generation!=_generation || _actor!=actor || !CanEdit ||
-                !ReferenceEquals(_snapshot,before) || _directory!=directory ||
+                draftRevision!=_draftRevision || !ReferenceEquals(_snapshot,before) || _directory!=directory ||
                 !ReferenceEquals(_prepared,prepared) || !NativeManualBackupReceipt.ValidDirectory(selected))return false;
             Directory=selected;
             return true;
         };
     }
-    private void Invalidate(){_prepared=null;_error="";Notify();}
+    private void Invalidate(){++_draftRevision;_prepared=null;_error="";Notify();}
     public bool Open(INativeMonthlyExportScheduleBackend backend,NativeIdentity actor,NativeSettingsOverview snapshot,
         Func<NativeIdentity?> live,Func<NativeSettingsOverview?> current)
     {
@@ -98,6 +103,7 @@ public sealed class NativeMonthlyExportScheduleReview:INotifyPropertyChanged
     public void Preview()
     {
         if(!CanEdit || Before is not {} before || _actor is not {} actor)return;
+        ++_draftRevision;
         var intent=new NativeMonthlyExportScheduleIntent(before,_enabled,_time.Trim(),_directory.Trim(),Guid.NewGuid().ToString("N"));
         _prepared=intent.IsValid(actor)?intent:null;
         _error=_prepared is null?"حدد تغييرا صالحا ووقتا بصيغة HH:mm ومجلدا محليا عند التفعيل.":"";Notify();
