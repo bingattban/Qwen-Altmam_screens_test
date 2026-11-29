@@ -225,9 +225,73 @@ public sealed class NativePersonnelDirectoryPhase8Tests
         Assert.True(notifications>=4);
     }
 
+    [Theory]
+    [InlineData("close")]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("cancel")]
+    public async Task Profile_never_dispatches_after_selection_is_invalidated_by_observer(string change)
+    {
+        var reader=new Reader();
+        NativeIdentity? actor=Manager;
+        var vm=new AdministrationPageViewModel();
+        vm.AttachReader(reader,()=>actor);
+        await vm.RefreshAsync();
+        var row=Assert.Single(vm.Rows);
+        using var ct=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_) =>
+        {
+            if(observed || !vm.IsProfileLoading)return;
+            observed=true;
+            if(change=="close")vm.CloseProfile();
+            else if(change=="clear")vm.Clear();
+            else if(change=="session")actor=Manager with {SessionNonce="NEW"};
+            else ct.Cancel();
+        };
+        await vm.OpenProfileAsync(row,ct.Token);
+        Assert.True(observed);
+        Assert.Equal(0,reader.Profiles);
+        Assert.False(vm.IsProfileOpen);
+        Assert.False(vm.IsProfileLoading);
+        Assert.Null(vm.SelectedProfile);
+        Assert.Empty(vm.ProfileError);
+        if(change is "clear" or "session")Assert.Empty(vm.Rows);
+        else Assert.Same(row,Assert.Single(vm.Rows));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Profile_late_result_or_failure_scrubs_replaced_session(bool fail)
+    {
+        var reader=new Reader();
+        NativeIdentity? actor=Manager;
+        var vm=new AdministrationPageViewModel();
+        vm.AttachReader(reader,()=>actor);
+        await vm.RefreshAsync();
+        var row=Assert.Single(vm.Rows);
+        var pending=new TaskCompletionSource<NativePersonnelProfile>(TaskCreationOptions.RunContinuationsAsynchronously);
+        reader.ProfilePending=pending.Task;
+        var read=vm.OpenProfileAsync(row);
+        Assert.Equal(1,reader.Profiles);
+        actor=Manager with {SessionNonce="NEW"};
+        if(fail)pending.SetException(new InvalidOperationException("late failure"));
+        else pending.SetResult(new NativePersonnelProfile(row.PersonId,row.Name,row.ServiceNumberA,
+            1,true,row.Revision,"2026-01-01",[]));
+        await read;
+        Assert.False(vm.IsProfileOpen);
+        Assert.False(vm.IsProfileLoading);
+        Assert.Null(vm.SelectedProfile);
+        Assert.Empty(vm.ProfileError);
+        Assert.Empty(vm.Rows);
+        Assert.False(vm.IsDataConnected);
+    }
+
     private sealed class Reader : INativePersonnelDirectoryReader, INativePersonnelGroupReportReader
     {
         public int Profiles;
+        public Task<NativePersonnelProfile>? ProfilePending;
         public long Total = 1;
         public bool ForgedEcho, CompletePages;
         public Task<NativePersonnelSnapshot>? Pending;
@@ -276,7 +340,7 @@ public sealed class NativePersonnelDirectoryPhase8Tests
             NativeIdentity actor, string personId, CancellationToken ct = default)
         {
             Profiles++;
-            return Task.FromResult(new NativePersonnelProfile(
+            return ProfilePending ?? Task.FromResult(new NativePersonnelProfile(
                 personId, "أحمد", "123", 1, true, 1,
                 "2026-01-01",
                 [new NativePersonnelIdentityHistory(

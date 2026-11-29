@@ -709,16 +709,34 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         _profileLoading = true;
         _profileError = "";
         _profile = null;
-        NotifyProfile();
         try
         {
+            NotifyProfile();
+            // WPF observers can synchronously revoke the selected row or session.
+            if (version != _profileGeneration) return;
+            if (_liveActor?.Invoke() != actor || _boundActor != actor)
+            {
+                Clear();
+                return;
+            }
+            if (linked.IsCancellationRequested || !_profileOpen || !_connected || _loading ||
+                !_rows.Any(x => ReferenceEquals(x, row)))
+            {
+                CloseProfile();
+                return;
+            }
             NativePersonnelProfile profile =
                 await _reader.ReadProfileAsync(actor, row.PersonId, linked.Token);
-            if (version != _profileGeneration || linked.IsCancellationRequested) return;
-            if (_liveActor?.Invoke() != actor ||
+            if (version != _profileGeneration) return;
+            if (_liveActor?.Invoke() != actor || _boundActor != actor ||
                 !_connected || !_rows.Any(x => ReferenceEquals(x, row)))
             {
                 Clear();
+                return;
+            }
+            if (linked.IsCancellationRequested)
+            {
+                CloseProfile();
                 return;
             }
             if (profile.PersonId != row.PersonId ||
@@ -730,11 +748,28 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
                 throw new InvalidDataException("Stale or forged personnel profile.");
             _profile = profile;
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        {
+            if (version == _profileGeneration)
+            {
+                if (_liveActor?.Invoke() != actor || _boundActor != actor) Clear();
+                else CloseProfile();
+            }
+        }
         catch
         {
             if (version == _profileGeneration)
             {
+                if (_liveActor?.Invoke() != actor || _boundActor != actor)
+                {
+                    Clear();
+                    return;
+                }
+                if (linked.IsCancellationRequested)
+                {
+                    CloseProfile();
+                    return;
+                }
                 _profile = null;
                 _profileError = "تعذرت قراءة الملف الفعلي للفرد؛ أعد تحديث الكشف قبل المحاولة.";
             }
