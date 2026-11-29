@@ -11,6 +11,7 @@
         Loaded="OnWindowLoaded" Closing="OnWindowClosing" Closed="OnWindowClosed"
         PreviewMouseDown="OnNativePointerInput" PreviewKeyDown="OnNativeKeyboardInput">
     <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="ReminderVisible"/>
         <Style x:Key="NavButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Background" Value="{DynamicResource NativeSurface}"/>
             <Setter Property="Foreground" Value="{DynamicResource NativeText}"/>
@@ -75,6 +76,7 @@
                                            TextAlignment="Center"/>
                             </StackPanel>
                         </Border>
+                        <Button Content="التنبيهات" Command="{Binding Reminders.OpenCommand}" Padding="12,8" Margin="8,0"/>
                         <Button Content="تسجيل الخروج" Background="{DynamicResource NativeDangerFill}" Foreground="{DynamicResource NativeOnStrong}"
                                 BorderThickness="0" Padding="15,8" Margin="12,0,0,0"
                                 FontWeight="SemiBold" Cursor="Hand" Click="OnLogoutClick"/>
@@ -133,6 +135,60 @@
                 <TextBlock Text="الأمان: الجلسة والصلاحيات حقيقية، والرئيسية والتمام اليومي يقرآن SQLCipher. التحضير من الشاشة اليومية وبقية الوظائف قيد التحويل."
                            Foreground="{DynamicResource NativeWarningText}" FontWeight="SemiBold" TextWrapping="Wrap"/>
             </Border>
+            <Grid Grid.RowSpan="3" Panel.ZIndex="100" Background="#B80F172A"
+                  DataContext="{Binding Reminders}" Visibility="{Binding IsOpen, Converter={StaticResource ReminderVisible}}"
+                  KeyboardNavigation.TabNavigation="Cycle">
+                <Border Background="{DynamicResource NativeSurface}" BorderBrush="{DynamicResource NativeBorder}"
+                        BorderThickness="1" CornerRadius="8" Margin="25" Padding="18">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="إدارة التنبيهات المحلية" FontSize="22" FontWeight="Bold"/>
+                            <TextBlock Text="اختر تنبيها للتعديل أو الحذف، أو أضف تنبيها جديدا. راجع التغيير قبل التأكيد." TextWrapping="Wrap"/>
+                            <ProgressBar Height="4" IsIndeterminate="True" Visibility="{Binding IsBusy, Converter={StaticResource ReminderVisible}}"/>
+                        </StackPanel>
+                        <Grid Grid.Row="1" Margin="0,8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <DataGrid ItemsSource="{Binding Items}" SelectedItem="{Binding Selected,Mode=TwoWay}"
+                                      IsEnabled="{Binding CanEdit}" IsReadOnly="True" AutoGenerateColumns="False"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Single">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="العنوان" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTextColumn Header="الموعد" Binding="{Binding DueLocal}" Width="145"/>
+                                    <DataGridCheckBoxColumn Header="منتهٍ" Binding="{Binding Completed}" Width="65"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <ScrollViewer Grid.Column="1" Margin="12,0,0,0" VerticalScrollBarVisibility="Auto">
+                                <StackPanel IsEnabled="{Binding CanEdit}">
+                                    <Button Content="إضافة تنبيه جديد" Command="{Binding NewCommand}" Margin="0,0,0,8"/>
+                                    <TextBlock Text="اسم التنبيه"/>
+                                    <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" MaxLength="120"/>
+                                    <TextBlock Text="موضوع التنبيه" Margin="0,8,0,0"/>
+                                    <TextBox Text="{Binding Subject, UpdateSourceTrigger=PropertyChanged}" MaxLength="2000" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="80"/>
+                                    <TextBlock Text="الموعد المحلي (YYYY-MM-DDTHH:mm)" Margin="0,8,0,0"/>
+                                    <TextBox Text="{Binding DueLocal, UpdateSourceTrigger=PropertyChanged}" FlowDirection="LeftToRight"/>
+                                    <WrapPanel Margin="0,10,0,0">
+                                        <Button Content="معاينة الحفظ" Command="{Binding ReviewCommand}" Margin="3"/>
+                                        <Button Content="معاينة الحذف" Command="{Binding DeleteReviewCommand}" Margin="3"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding ReviewText}" TextWrapping="Wrap" Margin="0,12,0,0"
+                                               Visibility="{Binding HasReview, Converter={StaticResource ReminderVisible}}"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                        <StackPanel Grid.Row="2">
+                            <TextBlock Text="{Binding Error}" Foreground="{DynamicResource NativeDangerText}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock Text="{Binding Message}" TextWrapping="Wrap"/>
+                            <WrapPanel>
+                                <Button Content="تأكيد التغيير" Command="{Binding ConfirmCommand}" Margin="4" Padding="12,6"/>
+                                <Button Content="إغلاق" Command="{Binding CloseCommand}" Margin="4" Padding="12,6"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
     </Grid>
 </Window>

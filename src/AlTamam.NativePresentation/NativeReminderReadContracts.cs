@@ -35,3 +35,50 @@ public sealed class NativeReminderCatalogue
         return new(actor,Array.AsReadOnly(copy));
     }
 }
+
+
+public interface INativeReminderWriter
+{
+    Task<NativeReminderCatalogue> CommitReminderAsync(NativeIdentity actor,
+        NativeReminderReview review,CancellationToken ct=default);
+}
+
+public sealed class NativeReminderReview
+{
+    private NativeReminderReview(NativeReminderCatalogue catalogue,NativeReminderItem? previous,
+        bool delete,string name,string subject,string due)
+    { Catalogue=catalogue;Previous=previous;Delete=delete;Name=name;Subject=subject;DueLocal=due; }
+    public NativeReminderCatalogue Catalogue {get;}
+    public NativeReminderItem? Previous {get;}
+    public bool Delete {get;}
+    public string Name {get;}
+    public string Subject {get;}
+    public string DueLocal {get;}
+    public static NativeReminderReview? Prepare(NativeReminderCatalogue catalogue,NativeIdentity? live,
+        NativeReminderItem? previous,bool delete,string? name,string? subject,string? due,DateTime now)
+    {
+        if(catalogue is null || !catalogue.Matches(live) ||
+            (previous is not null && !catalogue.Items.Any(item=>ReferenceEquals(item,previous))) ||
+            (delete && previous is null))return null;
+        if(delete)return new(catalogue,previous,true,"","","");
+        if(previous is null && catalogue.Items.Count>=200)return null;
+        name=(name??"").Trim();subject=(subject??"").Trim();due=(due??"").Trim();
+        if(name.Length is <1 or >120 || subject.Length is <1 or >2000 ||
+            !DateTime.TryParseExact(due,"yyyy-MM-ddTHH:mm",CultureInfo.InvariantCulture,
+                DateTimeStyles.None,out var date) || date<=now)return null;
+        return new(catalogue,previous,false,name,subject,due);
+    }
+    public bool MatchesReceipt(NativeReminderCatalogue? saved,NativeIdentity actor)
+    {
+        if(saved is null || !Catalogue.Matches(actor) || !saved.Matches(actor))return false;
+        var others=Catalogue.Items.Where(x=>x.Id!=Previous?.Id).ToArray();
+        // Only the reviewed item may differ; an unexpected result is not a verified receipt.
+        if(!others.All(x=>saved.Items.Contains(x)))return false;
+        if(Delete)return saved.Items.Count==others.Length && saved.Items.All(x=>x.Id!=Previous!.Id);
+        if(saved.Items.Count!=others.Length+1)return false;
+        var changed=saved.Items.SingleOrDefault(x=>!others.Any(o=>o.Id==x.Id));
+        return changed is not null && (Previous is null || changed.Id==Previous.Id) &&
+            changed.Name==Name && changed.Subject==Subject && changed.DueLocal==DueLocal &&
+            changed.SnoozedUntilLocal is null && !changed.Delivered && !changed.Completed;
+    }
+}

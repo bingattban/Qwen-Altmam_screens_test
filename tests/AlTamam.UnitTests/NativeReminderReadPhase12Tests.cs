@@ -41,4 +41,101 @@ public sealed class NativeReminderReadPhase12Tests
         var items=change=="duplicate"?new[]{item,item}:change=="limit"?Enumerable.Repeat(item,201).ToArray():new[]{item};
         Assert.Throws<System.IO.InvalidDataException>(()=>NativeReminderCatalogue.Freeze(Actor,items));
     }
+    private static readonly DateTime Now=new(2026,11,30,10,0,0);
+    [Theory]
+    [InlineData("session")]
+    [InlineData("row")]
+    [InlineData("past")]
+    [InlineData("date")]
+    [InlineData("name")]
+    [InlineData("subject")]
+    [InlineData("delete")]
+    public void Reviewed_reminder_rejects_invalid_or_stale_intent(string change)
+    {
+        var item=Item();var catalogue=NativeReminderCatalogue.Freeze(Actor,[item]);
+        var actor=change=="session"?Actor with {SessionNonce="OTHER"}:Actor;
+        var selected=change=="row"?item with {Name="changed"}:change=="delete"?null:item;
+        Assert.Null(NativeReminderReview.Prepare(catalogue,actor,selected,change=="delete",
+            change=="name"?"": "عنوان",change=="subject"?new string('x',2001):"محتوى",
+            change=="past"?"2026-11-30T09:00":change=="date"?"2026-02-30T12:00":"2026-12-01T10:30",Now));
+    }
+
+    [Theory]
+    [InlineData("add")]
+    [InlineData("edit")]
+    [InlineData("delete")]
+    public void Reviewed_reminder_checks_exact_saved_receipt(string action)
+    {
+        var item=Item();var catalogue=NativeReminderCatalogue.Freeze(Actor,[item]);
+        var review=Assert.IsType<NativeReminderReview>(NativeReminderReview.Prepare(catalogue,Actor,
+            action=="add"?null:item,action=="delete"," عنوان "," محتوى ","2026-12-02T11:00",Now));
+        var changed=new NativeReminderItem(action=="add"?"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":item.Id,
+            "عنوان","محتوى","2026-12-02T11:00",null,false,false);
+        NativeReminderItem[] rows=action=="delete"?[]:action=="add"?[item,changed]:[changed];
+        Assert.True(review.MatchesReceipt(NativeReminderCatalogue.Freeze(Actor,rows),Actor));
+        Assert.False(review.MatchesReceipt(catalogue,Actor));
+        Assert.False(review.MatchesReceipt(NativeReminderCatalogue.Freeze(Actor with {SessionNonce="OTHER"},rows),Actor));
+        if(action!="delete")
+            Assert.False(review.MatchesReceipt(NativeReminderCatalogue.Freeze(Actor,
+                rows.Select(x=>x.Id==changed.Id?x with {Completed=true}:x).ToArray()),Actor));
+    }
+    [Fact]
+    public async Task Reminder_management_requires_review_and_verified_receipt()
+    {
+        var backend=new ReminderBackend();var vm=new NativeReminderManagementViewModel();
+        vm.Attach(backend,backend,()=>Actor,()=>true);
+        await vm.OpenAsync();Assert.True(vm.CanEdit);Assert.False(vm.CanConfirm);
+        vm.Name="عنوان";vm.Subject="محتوى";
+        vm.DueLocal=DateTime.Now.AddDays(1).ToString("yyyy-MM-ddTHH:mm",System.Globalization.CultureInfo.InvariantCulture);
+        vm.Prepare(false);Assert.True(vm.CanConfirm);
+        vm.Name="عنوان جديد";Assert.False(vm.CanConfirm);
+        await vm.ConfirmAsync();Assert.Equal(0,backend.Writes);
+        vm.Prepare(false);await vm.ConfirmAsync();Assert.Equal(1,backend.Writes);
+        Assert.Equal(2,vm.Items.Count);Assert.False(vm.CanConfirm);
+        vm.Clear();Assert.Empty(vm.Items);
+    }
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("cancel")]
+    public async Task Reminder_management_revoked_review_never_dispatches(string change)
+    {
+        var backend=new ReminderBackend();var vm=new NativeReminderManagementViewModel();
+        NativeIdentity? actor=Actor;vm.Attach(backend,backend,()=>actor,()=>true);
+        await vm.OpenAsync();vm.Selected=vm.Items[0];vm.Prepare(true);
+        using var ct=new CancellationTokenSource();bool observed=false;
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(!vm.IsBusy || observed)return;observed=true;
+            if(change=="clear")vm.Clear();
+            else if(change=="session")actor=Actor with {SessionNonce="NEW"};
+            else ct.Cancel();
+        };
+        await vm.ConfirmAsync(ct.Token);
+        Assert.Equal(0,backend.Writes);Assert.False(vm.CanConfirm);
+    }
+    [Fact]
+    public async Task Reminder_management_lost_receipt_cannot_replay()
+    {
+        var backend=new ReminderBackend{Lose=true};var vm=new NativeReminderManagementViewModel();
+        vm.Attach(backend,backend,()=>Actor,()=>true);
+        await vm.OpenAsync();vm.Selected=vm.Items[0];vm.Prepare(true);
+        await vm.ConfirmAsync();Assert.False(vm.CanConfirm);
+        await vm.ConfirmAsync();vm.Clear();await vm.OpenAsync();
+        Assert.False(vm.IsOpen);Assert.Equal(1,backend.Writes);
+    }
+    private sealed class ReminderBackend:INativeReminderReader,INativeReminderWriter
+    {
+        public int Writes;public bool Lose;
+        public Task<NativeReminderCatalogue> ReadRemindersAsync(NativeIdentity actor,CancellationToken ct=default)=>
+            Task.FromResult(NativeReminderCatalogue.Freeze(actor,[Item()]));
+        public Task<NativeReminderCatalogue> CommitReminderAsync(NativeIdentity actor,NativeReminderReview review,CancellationToken ct=default)
+        {
+            Writes++;if(Lose)throw new System.IO.IOException("Lost receipt.");
+            var rows=review.Catalogue.Items.Where(x=>x.Id!=review.Previous?.Id).ToList();
+            if(!review.Delete)rows.Add(new(review.Previous?.Id??"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                review.Name,review.Subject,review.DueLocal,null,false,false));
+            return Task.FromResult(NativeReminderCatalogue.Freeze(actor,rows));
+        }
+    }
 }

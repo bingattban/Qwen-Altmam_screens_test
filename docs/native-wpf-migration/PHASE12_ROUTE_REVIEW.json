@@ -838,9 +838,12 @@
         "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs",
         "src/AlTamam.NativePresentation/NativeReminderReadContracts.cs",
         "tests/AlTamam.UnitTests/NativeReminderReadPhase12Tests.cs",
-        "build/test-local-reminders-contract.py"
+        "build/test-local-reminders-contract.py",
+        "src/AlTamam.NativePresentation/NativeReminderManagementViewModel.cs",
+        "src/AlTamam.NativeDesktop/MainWindow.xaml",
+        "src/AlTamam.NativePresentation/NativeShellViewModel.cs"
       ],
-      "note": "Legacy shell is shared; feature-level stale/authorization errors plus independent JSON reminders (all three standard roles; list/add/edit/delete, due polling, silent missed/delivered notices, first bell, dismiss and five-minute snooze). Native shared-source authenticated read-only catalogue added; no new storage. Remaining: reviewed reminder CRUD and delete, due polling and notification acknowledgement/snooze, conflict/error parity comparison and final source review. No physical parity asserted.",
+      "note": "Legacy feature-level stale/authorization errors plus independent JSON reminders. Native authenticated catalogue and reviewed add/edit/delete adapter and WPF management panel reuse exact original gated writer, prior record and receipt evidence; same-session no replay after uncertain write. Remaining: due polling, sound, acknowledgement/snooze, conflict/error parity and source closure. Physical parity not verified.",
       "functionalParityVerified": false
     },
     {

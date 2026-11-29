@@ -73,7 +73,7 @@ class ReminderContract(unittest.TestCase):
             self.assertIn(token,read)
         for token in ("SaveAsync(", "Delivered = true", "SystemSounds", "ExecuteAsync("):
             self.assertNotIn(token,read)
-        method = backend.split("public async Task<NativeReminderCatalogue> ReadRemindersAsync(",1)[1].split("public Task RefreshIdleDeadlineAsync(",1)[0]
+        method = backend.split("public async Task<NativeReminderCatalogue> ReadRemindersAsync(",1)[1].split("public async Task<NativeReminderCatalogue> CommitReminderAsync(",1)[0]
         def valid(text):
             tokens = ("_operations.Enter()", "_services.ResolveSessionAsync(actor.SessionNonce,ct)",
                       "principal.SessionNonce!=actor.SessionNonce", "principal.SessionRevocation",
@@ -89,6 +89,59 @@ class ReminderContract(unittest.TestCase):
             self.assertFalse(valid(method.replace(token,"REMOVED")))
         self.assertIn("Array.AsReadOnly(copy)",contract)
         self.assertIn("items.Count>200",contract)
+
+    def test_reviewed_native_crud_reuses_single_gated_writer(self):
+        source=(HOST / "Reminders/LocalReminderService.cs").read_text(encoding="utf-8")
+        backend=(ROOT / "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs").read_text(encoding="utf-8")
+        contract=(ROOT / "src/AlTamam.NativePresentation/NativeReminderReadContracts.cs").read_text(encoding="utf-8")
+        tests=(ROOT / "tests/AlTamam.UnitTests/NativeReminderReadPhase12Tests.cs").read_text(encoding="utf-8")
+        body=source.split("private async Task<object> ExecuteAsync(",1)[1]
+        def ordered(text):
+            tokens=("_gate.WaitAsync(ct)", "ReadAsync(ct)", "if(reviewed &&",
+                    "!MatchesReminder(existing,expected)", 'if (command == "upsert")',
+                    "ct.ThrowIfCancellationRequested();", "await SaveAsync(data, ct)", "onSaved?.Invoke")
+            # poll has its own save, so check the mutation tail after the reviewed guard
+            cursor=0
+            for token in tokens:
+                cursor=text.find(token,cursor)
+                if cursor<0:return False
+                cursor+=len(token)
+            return True
+        self.assertTrue(ordered(body))
+        for token in ("!MatchesReminder(existing,expected)", "onSaved?.Invoke"):
+            self.assertFalse(ordered(body.replace(token,"REMOVED")))
+        self.assertIn("current.Completed==expected.Completed",source)
+        self.assertIn("principal.SessionRevocation",source)
+        self.assertIn("cancellationToken.ThrowIfCancellationRequested();",source)
+        self.assertIn("CommitNativeReviewAsync(principal",backend)
+        self.assertIn("review.MatchesReceipt(saved,actor)",backend)
+        self.assertIn("ReferenceEquals(item,previous)",contract)
+        self.assertIn("Reviewed_reminder_checks_exact_saved_receipt",tests)
+
+    def test_native_management_requires_explicit_review_and_scrubs_session(self):
+        vm=(ROOT / "src/AlTamam.NativePresentation/NativeReminderManagementViewModel.cs").read_text(encoding="utf-8")
+        shell=(ROOT / "src/AlTamam.NativePresentation/NativeShellViewModel.cs").read_text(encoding="utf-8")
+        xaml=(ROOT / "src/AlTamam.NativeDesktop/MainWindow.xaml").read_text(encoding="utf-8")
+        body=vm.split("public async Task ConfirmAsync(",1)[1].split("public void Clear()",1)[0]
+        tokens=("Notify();","if(version!=_generation)return;","if(!Current){Clear();return;}",
+                "linked.IsCancellationRequested || !ReferenceEquals(_review,review)",
+                "_attempted=true;","await _writer.CommitReminderAsync(","review.MatchesReceipt(saved,actor)")
+        positions=[body.find(t) for t in tokens]
+        self.assertGreaterEqual(min(positions),0)
+        self.assertEqual(positions,sorted(positions))
+        self.assertIn("actor!=_uncertainActor",vm)
+        self.assertIn("Reminders.Clear();",shell)
+        navigation=shell.split("private bool CanNavigate(NativeScreen screen)",1)[1].split("public async Task InitializeAuthenticationAsync(",1)[0]
+        def valid_navigation(text):
+            return ("IsAuthenticated && _pages.ContainsKey(screen) && !Reminders.IsOpen &&" in text
+                    and "_active is { } identity && RoleAuthorizationPolicy.CanPerformStandardOperations(identity.Role)" in text)
+        self.assertTrue(valid_navigation(navigation))
+        for token in ("IsAuthenticated &&", "_pages.ContainsKey(screen) &&", "!Reminders.IsOpen &&",
+                      "RoleAuthorizationPolicy.CanPerformStandardOperations(identity.Role)"):
+            self.assertFalse(valid_navigation(navigation.replace(token,"REMOVED")))
+        self.assertIn('Command="{Binding Reminders.OpenCommand}"',xaml)
+        self.assertIn('Command="{Binding ConfirmCommand}"',xaml)
+        self.assertIn('Text="{Binding ReviewText}"',xaml)
 
     def test_browser_module_is_syntax_checked_and_top_right(self):
         path = UI / "assets/js/reminders.js"
