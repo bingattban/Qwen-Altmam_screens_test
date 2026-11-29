@@ -115,6 +115,25 @@ def validate(data):
     ):
         require("vm", token)
 
+    for method, boundary, ordered in (
+        ("PreviewAsync", "public async Task ConfirmAsync", (
+            "Notify();", "if (version != _generation) return;",
+            "if (!IsOriginalContextValid()) { ForceCancel(); return; }",
+            "if (linked.IsCancellationRequested) return;",
+            "await _backend.PreviewInternalBatchAsync(")),
+        ("ConfirmAsync", "public void Close()", (
+            "Notify();", "if (version != _generation) return;",
+            "if (!IsOriginalContextValid() || linked.IsCancellationRequested ||",
+            "_attempted = true;", "await _backend.CommitInternalBatchAsync(")),
+    ):
+        body=data["vm"].split("public async Task "+method+"(",1)[-1].split(boundary,1)[0]
+        positions=[body.find(token) for token in ordered]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append("Bulk "+method+" admission order invalid")
+    require("vm","openGeneration == _openGeneration && CanEdit")
+    require("vm","++_openGeneration;")
+    require("tests","Internal_batch_admission_rechecks_after_notification")
+    require("tests","Internal_stale_option_cannot_revoke_new_review")
     if data["vm"].count("await _backend.CommitInternalBatchAsync") != 1:
         errors.append("vm: one explicit atomic batch write ONLY")
 
@@ -203,6 +222,10 @@ if __name__ == "__main__":
         ("canonical", "BridgePreviewTokens.ConsumeAsync("),
         ("vm", "_acknowledged"),
         ("vm", "_attempted = true"),
+        ("vm", "if (!IsOriginalContextValid() || linked.IsCancellationRequested ||"),
+        ("vm", "openGeneration == _openGeneration && CanEdit"),
+        ("tests", "Internal_batch_admission_rechecks_after_notification"),
+        ("tests", "Internal_stale_option_cannot_revoke_new_review"),
         ("admin", "BulkMovement.AttachBackend("),
         ("shell", "Administration.BulkMovement.ForceCancel()"),
         ("xaml", 'Binding="{Binding IsSelected, Mode=TwoWay'),
