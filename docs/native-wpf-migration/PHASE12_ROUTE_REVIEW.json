@@ -840,7 +840,7 @@
         "tests/AlTamam.UnitTests/NativeReminderReadPhase12Tests.cs",
         "build/test-local-reminders-contract.py"
       ],
-      "note": "Legacy shell is shared; feature-level stale/authorization errors plus independent JSON reminders (all three standard roles; list/add/edit/delete, due polling, silent missed/delivered notices, first bell, dismiss and five-minute snooze). Native shared-source authenticated read-only catalogue added; no new storage. Remaining: reviewed reminder CRUD and delete, due polling and notification acknowledgement/snooze, conflict/error parity comparison and final source review. No physical parity asserted.",
+      "note": "Legacy feature-level stale/authorization errors plus independent JSON reminder service. Native authenticated catalogue and reviewed add/edit/delete adapter reuse exact original gated writer with prior record comparison and exact receipt. Remaining: WPF management entry, due polling and notification acknowledgement/snooze, conflict/error parity comparison and final source review. No physical parity asserted.",
       "functionalParityVerified": false
     },
     {
