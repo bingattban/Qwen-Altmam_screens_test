@@ -18,6 +18,7 @@ PATHS = {
   "contracts": "src/AlTamam.NativePresentation/NativeDashboardContinuationContracts.cs",
   "register_vm": "src/AlTamam.NativePresentation/NativeAutoPreparedRegisterViewModel.cs",
   "dashboard_vm": "src/AlTamam.NativePresentation/DashboardPageViewModel.cs",
+  "lookup_vm": "src/AlTamam.NativePresentation/NativePersonLookupViewModel.cs",
   "reader": "src/AlTamam.NativeDesktop/Dashboard/NativeSqlCipherDashboardReader.cs",
   "register_xaml": "src/AlTamam.NativeDesktop/Views/NativeAutoPreparedRegisterView.xaml",
   "register_code": "src/AlTamam.NativeDesktop/Views/NativeAutoPreparedRegisterView.xaml.cs",
@@ -86,6 +87,24 @@ def problems(data):
                   "Invalidated_policy_read_never_publishes_clock_or_error",
                   "Existing_clock_is_hidden_on_session_replacement_and_while_rereading"):
         need("tests",token)
+    for token in ("INativePersonLookupReader","RoleAuthorizationPolicy.CanPerformStandardOperations(actor.Role)",
+                  "rows.Count>50","generation!=_generation","!IsOpen || _actor!=actor",
+                  "await _reader.SearchPeopleAsync(actor,term,linked.Token)"):
+        need("lookup_vm",token)
+    lookup=data["reader"].split("public async Task<IReadOnlyList<NativePersonLookupRow>> SearchPeopleAsync(",1)[-1].split("// Phase 11:",1)[0]
+    verify="await VerifyContinuationIdentityAsync(actor,ct).ConfigureAwait(false);"
+    canonical="services.SearchPersonsAsync(term,50,ct,activeOnly:false)"
+    if lookup.count(verify)!=2 or not (lookup.find(verify)<lookup.find(canonical)<lookup.rfind(verify)):
+        errors.append("Standalone search must use the original bounded all-status read between two session checks")
+    need("dashboard_vm","PersonLookup.Attach(lookup,currentPrincipal);")
+    need("dashboard_vm","PersonLookup.Close();")
+    need("shell","Dashboard.PersonLookup.Close();")
+    for token in ("PersonLookup.OpenCommand","PersonLookup.SearchCommand","PersonLookup.CloseCommand","PersonLookup.Rows"):
+        need("dashboard_xaml",token)
+    for token in ("Unified_person_lookup_is_read_only_and_includes_departed_people",
+                  "Unified_lookup_invalid_term_never_reads","Unified_lookup_discards_invalidated_pending_result",
+                  "Unified_lookup_rejects_missing_session_and_duplicate_results"):
+        need("tests",token)
     for token in ("NativeAutoPreparedRegisterView", 'DataContext="{Binding AutoRegister}"',
                   'Text="{Binding CountdownLabel}"'):
         need("dashboard_xaml",token)
@@ -139,7 +158,7 @@ def problems(data):
     # direct attendance mutation or scheduler invocation is permitted.
     for forbidden in ("RunPendingAsync(", "ReviseTodayAttendance", "PreviewAttendanceChange",
                       "ExecuteInWriteTransactionAsync(", "SetAsync(new JsonObject"):
-        for key in ("dashboard_vm","register_vm","reader","dashboard_code","register_code"):
+        for key in ("dashboard_vm","register_vm","lookup_vm","reader","dashboard_code","register_code"):
             if forbidden in (reader_scan if key=="reader" else data[key]):
                 errors.append(f"Forbidden native write or unapproved preview in {key}: {forbidden}")
     need("core","build/test-native-dashboard-phase2-contract.py")
@@ -170,6 +189,14 @@ if __name__ == "__main__":
        ("dashboard_xaml",'Text="{Binding AutoPolicyNotice}"'),
        ("tests","Fallback_notice_never_survives_invalidated_policy_evidence"),
        ("register_vm","_pending?.Cancel()"),
+       ("lookup_vm","generation!=_generation"),
+       ("lookup_vm","!IsOpen || _actor!=actor"),
+       ("lookup_vm","rows.Count>50"),
+       ("reader","SearchPersonsAsync(term,50,ct,activeOnly:false)"),
+       ("dashboard_vm","PersonLookup.Attach(lookup,currentPrincipal);"),
+       ("shell","Dashboard.PersonLookup.Close();"),
+       ("dashboard_xaml","PersonLookup.Rows"),
+       ("tests","Unified_lookup_discards_invalidated_pending_result"),
        ("dashboard_xaml",'DataContext="{Binding AutoRegister}"'),
        ("register_xaml",'IsReadOnly="True"'),
        ("shell","Dashboard.AutoRegister.Close();"),
