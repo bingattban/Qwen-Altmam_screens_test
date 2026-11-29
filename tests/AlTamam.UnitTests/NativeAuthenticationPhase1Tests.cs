@@ -166,10 +166,118 @@ public sealed class NativeAuthenticationPhase1Tests
         Assert.Equal(reads,backend.Resolves);
     }
 
+    [Fact]
+    public async Task Cancelled_login_before_sign_in_does_not_issue_a_session()
+    {
+        var backend = new FakeBackend();
+        var vm = new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            vm.LoginAsync("founder", "Abc123", ct: cts.Token));
+        Assert.Equal(0, backend.Logins);
+        Assert.False(vm.IsAuthenticated);
+        Assert.False(vm.IsBusy);
+    }
+
+    [Fact]
+    public async Task Cancelled_login_after_issuance_revokes_unadmitted_nonce()
+    {
+        var backend = new FakeBackend();
+        var vm = new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        using var cts = new CancellationTokenSource();
+        var pending = new TaskCompletionSource<NativeIdentity?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.PendingResolve = pending;
+        var login = vm.LoginAsync("founder", "Abc123", ct: cts.Token);
+        Assert.False(login.IsCompleted);
+        cts.Cancel();
+        pending.SetResult(backend.Principal);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => login);
+        Assert.Equal("NATIVE_NONCE", backend.LastRevokedNonce);
+        Assert.Equal(1, backend.Revocations);
+        Assert.False(backend.LastRevokeTokenCancelled);
+        Assert.False(vm.IsAuthenticated);
+        Assert.False(vm.NavigateCommand.CanExecute(NativeScreen.Dashboard));
+        Assert.False(vm.IsBusy);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unconfirmed_login_revokes_issued_nonce_exactly_once(bool resolverThrows)
+    {
+        var backend = new FakeBackend();
+        var vm = new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        var pending = new TaskCompletionSource<NativeIdentity?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.PendingResolve = pending;
+        var login = vm.LoginAsync("founder", "Abc123");
+        if (resolverThrows) pending.SetException(new System.IO.IOException("Resolver failed"));
+        else pending.SetResult(backend.Principal with { SessionNonce = "OTHER_NONCE" });
+        Assert.False(await login);
+        Assert.Equal("NATIVE_NONCE", backend.LastRevokedNonce);
+        Assert.Equal(1, backend.Revocations);
+        Assert.False(vm.IsAuthenticated);
+        Assert.True(vm.IsReady);
+    }
+
+    [Fact]
+    public async Task Unconfirmed_nonce_with_failed_revocation_blocks_further_login()
+    {
+        var backend = new FakeBackend { SessionValid = false, RevokeFailure = true };
+        var vm = new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        Assert.False(await vm.LoginAsync("founder", "Abc123"));
+        Assert.False(vm.IsAuthenticated);
+        Assert.False(vm.IsReady);
+        Assert.False(await vm.LoginAsync("founder", "Abc123"));
+        Assert.Equal(1, backend.Logins);
+        Assert.Equal(1, backend.Revocations);
+        Assert.False(vm.IsBusy);
+    }
+
+    [Fact]
+    public async Task Founder_created_but_sign_in_failed_reconciles_durable_setup()
+    {
+        var backend = new FakeBackend { IsProvisioned = false, Error = "Sign-in failed" };
+        var vm = new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        Assert.False(await vm.LoginAsync("founder", "Abc123", "Abc123", "Founder"));
+        Assert.True(backend.IsProvisioned);
+        Assert.False(vm.IsFirstRun);
+        Assert.True(vm.IsReady);
+        Assert.False(vm.IsAuthenticated);
+        backend.Error = null;
+        Assert.True(await vm.LoginAsync("founder", "Abc123"));
+        Assert.False(backend.LastWasFirstRun);
+        Assert.Equal(2, backend.Logins);
+    }
+
+    [Fact]
+    public async Task Failed_founder_reconciliation_requires_restart_instead_of_guessing()
+    {
+        var backend = new FakeBackend { IsProvisioned = false, Error = "Sign-in failed" };
+        var vm = new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        backend.ProvisionReadFailure = true;
+        Assert.False(await vm.LoginAsync("founder", "Abc123", "Abc123", "Founder"));
+        Assert.False(vm.IsReady);
+        Assert.False(vm.IsAuthenticated);
+        Assert.False(vm.IsBusy);
+        Assert.False(await vm.LoginAsync("founder", "Abc123"));
+        Assert.Equal(1, backend.Logins);
+    }
+
     private sealed class FakeBackend : INativeAuthenticationBackend
     {
         public bool IsProvisioned { get; set; } = true;
         public bool SessionValid { get; set; } = true;
+        public bool RevokeFailure { get; set; }
+        public bool ProvisionReadFailure { get; set; }
+        public bool LastRevokeTokenCancelled { get; private set; }
+        public int Revocations { get; private set; }
         public int Logins { get; private set; }
         public int Refreshes { get; private set; }
         public int Resolves {get;private set;}
@@ -183,13 +291,16 @@ public sealed class NativeAuthenticationPhase1Tests
             UserRole.GeneralAdministration, "NATIVE_NONCE");
 
         public Task<bool> IsProvisionedAsync(CancellationToken ct = default) =>
-            Task.FromResult(IsProvisioned);
+            ProvisionReadFailure
+                ? Task.FromException<bool>(new System.IO.IOException("Provision read failed"))
+                : Task.FromResult(IsProvisioned);
 
         public Task<NativeLoginResult> SignInAsync(string username, string password,
             bool firstRun, string confirmation, string fullName, CancellationToken ct = default)
         {
             Logins++;
             LastWasFirstRun = firstRun;
+            if (firstRun) IsProvisioned = true;
             LastFullName = fullName;
             return Task.FromResult(Error is null
                 ? new NativeLoginResult(Principal, null)
@@ -214,6 +325,9 @@ public sealed class NativeAuthenticationPhase1Tests
         public Task RevokeSessionAsync(string nonce, CancellationToken ct = default)
         {
             LastRevokedNonce = nonce;
+            Revocations++;
+            LastRevokeTokenCancelled = ct.IsCancellationRequested;
+            if (RevokeFailure) throw new System.IO.IOException("Revocation failed");
             SessionValid = false;
             return Task.CompletedTask;
         }
