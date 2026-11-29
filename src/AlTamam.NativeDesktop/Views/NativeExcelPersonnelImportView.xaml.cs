@@ -16,6 +16,8 @@ public partial class NativeExcelPersonnelImportView : UserControl
     {
         if (DataContext is not NativeExcelPersonnelImportViewModel vm ||
             !vm.CanSelect) return;
+        var selection = vm.CaptureWorkbookSelection();
+        if (selection is null) return;
         var picker = new OpenFileDialog
         {
             Title = "اختيار كشف الأفراد بصيغة XLSX",
@@ -24,7 +26,8 @@ public partial class NativeExcelPersonnelImportView : UserControl
             CheckFileExists = true,
             Multiselect = false
         };
-        if (picker.ShowDialog() != true) return;
+        if (picker.ShowDialog() != true || !ReferenceEquals(DataContext, vm) ||
+            !selection()) return;
         byte[]? bytes = null;
         try
         {
@@ -36,11 +39,13 @@ public partial class NativeExcelPersonnelImportView : UserControl
                 return;
             }
             bytes = await File.ReadAllBytesAsync(file.FullName);
+            if (!ReferenceEquals(DataContext, vm) || !selection()) return;
             await vm.LoadWorkbookAsync(file.Name, bytes);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                                    or ArgumentException)
         {
+            if (!ReferenceEquals(DataContext, vm) || !selection()) return;
             MessageBox.Show("تعذرت قراءة ملف Excel المحلي. اختر كشفا صحيحا متاحا للقراءة.",
                 "تعذر فتح الكشف", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
