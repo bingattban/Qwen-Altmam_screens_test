@@ -18,12 +18,13 @@ namespace AlTamam.NativeDesktop.Auth;
 /// write the encrypted database simultaneously. This pilot never simulates
 /// authentication, bypasses founding-account policy or stores a password.
 /// </summary>
-public sealed class NativeSqlCipherAuthenticationBackend : INativeAuthenticationBackend, IDisposable, IAsyncDisposable
+public sealed class NativeSqlCipherAuthenticationBackend : INativeAuthenticationBackend, INativeReminderReader, IDisposable, IAsyncDisposable
 {
     private readonly AlTamamDbContext _database;
     private readonly BridgeSharedServices _services;
     private bool _disposed;
     private readonly NativeOperationDrainGate _operations = new();
+    private readonly AlTamam.DesktopHost.Reminders.LocalReminderService _reminders=new();
     private readonly NativeAutomaticSchedulerGate _autoAttendance;
     private readonly NativeAutomaticSchedulerGate _autoBackup;
     private readonly NativeAutomaticSchedulerGate _autoMonthlyExcel;
@@ -156,6 +157,24 @@ public sealed class NativeSqlCipherAuthenticationBackend : INativeAuthentication
         var found = await _services.ResolveSessionAsync(nonce, ct).ConfigureAwait(false);
         return found is null ? null : new NativeIdentity(
             found.UserId, found.Username, found.Role, found.SessionNonce);
+    }
+
+    public async Task<NativeReminderCatalogue> ReadRemindersAsync(NativeIdentity actor,CancellationToken ct=default)
+    {
+        using var nativeOperation=_operations.Enter();
+        var principal=await _services.ResolveSessionAsync(actor.SessionNonce,ct).ConfigureAwait(false);
+        if(principal is null || principal.UserId!=actor.UserId || principal.Username!=actor.Username ||
+            principal.Role!=actor.Role || principal.SessionNonce!=actor.SessionNonce)
+            throw new UnauthorizedAccessException("Reminder actor changed.");
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,principal.SessionRevocation);
+        var rows=await _reminders.ReadNativeCatalogueAsync(principal,linked.Token).ConfigureAwait(false);
+        var current=await _services.ResolveSessionAsync(actor.SessionNonce,linked.Token).ConfigureAwait(false);
+        if(current is null || current.UserId!=actor.UserId || current.Username!=actor.Username ||
+            current.Role!=actor.Role || current.SessionNonce!=actor.SessionNonce)
+            throw new UnauthorizedAccessException("Reminder session ended.");
+        linked.Token.ThrowIfCancellationRequested();
+        return NativeReminderCatalogue.Freeze(actor,rows.Select(item=>new NativeReminderItem(
+            item.Id,item.Name,item.Subject,item.DueLocal,item.SnoozedUntilLocal,item.Delivered,item.Completed)).ToArray());
     }
 
     public Task RefreshIdleDeadlineAsync(string nonce, CancellationToken ct = default)
