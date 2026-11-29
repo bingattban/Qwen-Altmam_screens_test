@@ -139,16 +139,16 @@
                     Margin="12" Padding="14" Width="360" MaxHeight="380" CornerRadius="8"
                     Background="{DynamicResource NativeSurface}" BorderBrush="{DynamicResource NativeWarningBorder}"
                     BorderThickness="2" DataContext="{Binding ReminderDelivery}"
-                    Visibility="{Binding HasNotice,Converter={StaticResource ReminderVisible}}">
+                    Visibility="{Binding HasStatus,Converter={StaticResource ReminderVisible}}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <TextBlock Text="تنبيه مستحق" FontWeight="Bold" FontSize="18"/>
+                        <TextBlock Text="التنبيهات المحلية" FontWeight="Bold" FontSize="18"/>
                         <TextBlock Text="{Binding CurrentNotice.Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                         <TextBlock Text="{Binding CurrentNotice.Subject}" TextWrapping="Wrap" Margin="0,8"/>
                         <TextBlock Text="{Binding CurrentNotice.DueLocal}" FlowDirection="LeftToRight"/>
                         <TextBlock Text="{Binding CurrentNotice.Status}" TextWrapping="Wrap"/>
                         <TextBlock Text="{Binding Error}" TextWrapping="Wrap"/>
-                        <WrapPanel Margin="0,8,0,0">
+                        <WrapPanel Margin="0,8,0,0" Visibility="{Binding HasNotice,Converter={StaticResource ReminderVisible}}">
                             <Button Content="إيقاف" Command="{Binding DismissCommand}" Margin="4"/>
                             <Button Content="تأجيل 5 دقائق" Command="{Binding SnoozeCommand}" Margin="4"/>
                         </WrapPanel>

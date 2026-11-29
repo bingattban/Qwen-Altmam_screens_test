@@ -60,6 +60,18 @@ internal sealed class LocalReminderService
 
     private static object Error(string message) => new { ok = false, error = message };
 
+    // This exception is emitted ONLY by explicit rejection branches before any
+    // SaveAsync. IO, cancellation and missing receipts remain uncertain.
+    internal sealed class ReviewedRejection(string code):Exception("Reviewed reminder rejected before write.")
+    {
+        internal string Code {get;}=code;
+    }
+    private static object RejectReviewed(bool reviewed,string code,string message)
+    {
+        if(reviewed)throw new ReviewedRejection(code);
+        return Error(message);
+    }
+
     private static bool Authorized(BridgePrincipal? principal) =>
         principal?.Role.ToString() is "GeneralAdministration" or "OrdinaryAdministration" or "Supervisor";
 
@@ -273,24 +285,24 @@ internal sealed class LocalReminderService
             if(reviewed && (expected is null
                 ? command!="upsert" || id.Length!=0
                 : id!=expected.Id || !MatchesReminder(existing,expected)))
-                return Error("تغير التنبيه بعد المراجعة؛ حدّث القائمة قبل الحفظ.");
+                return RejectReviewed(reviewed,"ConflictStale","تغير التنبيه بعد المراجعة؛ حدّث القائمة قبل الحفظ.");
             if(reviewed && command is ("dismiss" or "snooze") &&
                 (existing is null || existing.Completed || !existing.Delivered ||
                  !TryLocalDate(existing.SnoozedUntilLocal??existing.DueLocal,out var reviewedDue) ||
                  reviewedDue>DateTime.Now))
-                return Error("التنبيه لم يعد مستحقا؛ حدّث التنبيهات.");
+                return RejectReviewed(reviewed,"ConflictStale","التنبيه لم يعد مستحقا؛ حدّث التنبيهات.");
             if (command == "upsert")
             {
                 if (!GetText(payload, "name", out var name) || name.Length is < 1 or > 120 ||
                     !GetText(payload, "subject", out var subject) || subject.Length is < 1 or > 2000 ||
                     !GetText(payload, "dueLocal", out var local) || !TryLocalDate(local, out var due) ||
                     due <= DateTime.Now)
-                    return Error("أدخل اسماً وموضوعاً وموعداً مستقبلياً صحيحاً للتنبيه.");
+                    return RejectReviewed(reviewed,"ValidationError","أدخل اسماً وموضوعاً وموعداً مستقبلياً صحيحاً للتنبيه.");
                 if (id.Length > 0 && existing is null)
-                    return Error("هذا التنبيه لم يعد موجوداً؛ حدّث القائمة.");
+                    return RejectReviewed(reviewed,"ConflictStale","هذا التنبيه لم يعد موجوداً؛ حدّث القائمة.");
                 if (existing is null)
                 {
-                    if (data.Items.Count >= 200) return Error("تم بلوغ الحد الأقصى للتنبيهات (200).");
+                    if (data.Items.Count >= 200) return RejectReviewed(reviewed,"Capacity","تم بلوغ الحد الأقصى للتنبيهات (200).");
                     existing = new Reminder { Id = Guid.NewGuid().ToString("N") };
                     data.Items.Add(existing);
                 }
@@ -302,7 +314,7 @@ internal sealed class LocalReminderService
                 existing.Completed = false;
             }
             else if (existing is null)
-                return Error("هذا التنبيه غير موجود؛ حدّث القائمة.");
+                return RejectReviewed(reviewed,"ConflictStale","هذا التنبيه غير موجود؛ حدّث القائمة.");
             else if (command == "delete")
                 data.Items.Remove(existing);
             else if (command == "dismiss")
@@ -312,13 +324,13 @@ internal sealed class LocalReminderService
             }
             else if (command == "snooze")
             {
-                if (existing.Completed) return Error("لا يمكن تأجيل تنبيه منتهٍ.");
+                if (existing.Completed) return RejectReviewed(reviewed,"ConflictStale","لا يمكن تأجيل تنبيه منتهٍ.");
                 existing.SnoozedUntilLocal = DateTime.Now.AddMinutes(5).ToString(SnoozeStamp,
                     CultureInfo.InvariantCulture);
                 existing.Delivered = false;
             }
             else
-                return Error("أمر تنبيهات غير معروف.");
+                return RejectReviewed(reviewed,"ValidationError","أمر تنبيهات غير معروف.");
 
             ct.ThrowIfCancellationRequested();
             await SaveAsync(data, ct).ConfigureAwait(false);

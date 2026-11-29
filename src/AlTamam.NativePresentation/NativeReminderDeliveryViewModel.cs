@@ -16,6 +16,7 @@ public sealed class NativeReminderDeliveryViewModel:INotifyPropertyChanged
     public IReadOnlyList<NativeReminderNotice> Notices=>_notices;
     public NativeReminderNotice? CurrentNotice=>_notices.FirstOrDefault();
     public bool HasNotice=>CurrentNotice is not null;
+    public bool HasStatus=>HasNotice || (Current && !string.IsNullOrEmpty(Error));
     public bool IsBusy=>_busy;
     public string Error {get;private set;}="";
     public NativeCommand DismissCommand {get;}
@@ -82,6 +83,14 @@ public sealed class NativeReminderDeliveryViewModel:INotifyPropertyChanged
             if(version!=_generation)return;
             if(!Current){Clear();return;}
             _notices=Array.AsReadOnly(_notices.Where(n=>n.Item.Id!=notice.Item.Id).ToArray());Error="";
+        }
+        catch(NativeReminderRejectedException rejected) when(dispatched)
+        {
+            if(version==_generation)
+            {
+                if(!Current)Clear();
+                else { _notices=[];Error=rejected.UserMessage; }
+            }
         }
         catch
         {

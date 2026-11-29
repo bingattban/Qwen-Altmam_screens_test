@@ -123,3 +123,22 @@ public sealed class NativeReminderInbox
                 DateTimeStyles.None,out _);
     }
 }
+
+
+/// <summary>Only a proven pre-write rejection may be mapped to this type.
+/// Never use it for cancellation, IO failures or invalid receipts.</summary>
+public sealed class NativeReminderRejectedException:Exception
+{
+    public NativeReminderRejectedException(string code):base("Reviewed reminder rejected before write.")
+    {
+        Code=code switch {"ConflictStale"=>"ConflictStale","ValidationError"=>"ValidationError",
+            "Capacity"=>"Capacity",_=>throw new ArgumentOutOfRangeException(nameof(code))};
+    }
+    public string Code {get;}
+    public string UserMessage=>Code switch
+    {
+        "ConflictStale"=>"تعارض: تغير التنبيه؛ لم يحفظ التغيير. أعد قراءة القائمة قبل المتابعة.",
+        "Capacity"=>"تم بلوغ الحد الأقصى للتنبيهات؛ لم يحفظ التغيير. أعد قراءة القائمة.",
+        _=>"البيانات أو الموعد غير صالحين؛ لم يحفظ التغيير. أعد قراءة القائمة."
+    };
+}

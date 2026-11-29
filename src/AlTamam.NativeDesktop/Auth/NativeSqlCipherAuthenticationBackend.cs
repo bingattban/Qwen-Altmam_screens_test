@@ -196,7 +196,16 @@ public sealed class NativeSqlCipherAuthenticationBackend : INativeAuthentication
         var payload=System.Text.Json.JsonSerializer.SerializeToElement(new{
             id=previous?.Id??"",name=review.Name,subject=review.Subject,dueLocal=review.DueLocal});
         linked.Token.ThrowIfCancellationRequested();
-        var rows=await _reminders.CommitNativeReviewAsync(principal,review.Delete?"delete":"upsert",payload,expected,linked.Token).ConfigureAwait(false);
+        IReadOnlyList<AlTamam.DesktopHost.Reminders.LocalReminderService.Reminder> rows;
+        try
+        {
+            rows=await _reminders.CommitNativeReviewAsync(principal,review.Delete?"delete":"upsert",payload,expected,linked.Token).ConfigureAwait(false);
+        }
+        catch(AlTamam.DesktopHost.Reminders.LocalReminderService.ReviewedRejection rejection)
+        {
+            await ResolveReminderActorAsync(actor,linked.Token).ConfigureAwait(false);
+            throw new NativeReminderRejectedException(rejection.Code);
+        }
         var current=await _services.ResolveSessionAsync(actor.SessionNonce,linked.Token).ConfigureAwait(false);
         if(current is null || current.UserId!=actor.UserId || current.Username!=actor.Username ||
             current.Role!=actor.Role || current.SessionNonce!=actor.SessionNonce)
@@ -242,7 +251,16 @@ public sealed class NativeSqlCipherAuthenticationBackend : INativeAuthentication
             Id=item.Id,Name=item.Name,Subject=item.Subject,DueLocal=item.DueLocal,
             SnoozedUntilLocal=item.SnoozedUntilLocal,Delivered=item.Delivered,Completed=item.Completed
         };
-        var rows=await _reminders.AcknowledgeNativeAsync(principal,expected,snooze,linked.Token).ConfigureAwait(false);
+        IReadOnlyList<AlTamam.DesktopHost.Reminders.LocalReminderService.Reminder> rows;
+        try
+        {
+            rows=await _reminders.AcknowledgeNativeAsync(principal,expected,snooze,linked.Token).ConfigureAwait(false);
+        }
+        catch(AlTamam.DesktopHost.Reminders.LocalReminderService.ReviewedRejection rejection)
+        {
+            await ResolveReminderActorAsync(actor,linked.Token).ConfigureAwait(false);
+            throw new NativeReminderRejectedException(rejection.Code);
+        }
         await ResolveReminderActorAsync(actor,linked.Token).ConfigureAwait(false);
         var saved=NativeReminderCatalogue.Freeze(actor,rows.Select(MapReminder).ToArray());
         if(!NativeReminderInbox.MatchesAcknowledgement(notice,saved.Items.SingleOrDefault(row=>row.Id==item.Id),snooze))

@@ -173,6 +173,34 @@ class ReminderContract(unittest.TestCase):
         self.assertIn('Command="{Binding SnoozeCommand}"',xaml)
         self.assertIn('Command="{Binding DismissCommand}"',xaml)
 
+    def test_native_conflict_is_proven_prewrite_and_not_unknown_receipt(self):
+        source=(HOST / "Reminders/LocalReminderService.cs").read_text(encoding="utf-8")
+        backend=(ROOT / "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs").read_text(encoding="utf-8")
+        management=(ROOT / "src/AlTamam.NativePresentation/NativeReminderManagementViewModel.cs").read_text(encoding="utf-8")
+        delivery=(ROOT / "src/AlTamam.NativePresentation/NativeReminderDeliveryViewModel.cs").read_text(encoding="utf-8")
+        xaml=(ROOT / "src/AlTamam.NativeDesktop/MainWindow.xaml").read_text(encoding="utf-8")
+        mutation=source.split('GetText(payload, "id", out var id);',1)[1]
+        before,sep,after=mutation.partition("await SaveAsync(data, ct)")
+        self.assertTrue(sep)
+        self.assertIn('RejectReviewed(reviewed,"ConflictStale"',before)
+        self.assertIn('RejectReviewed(reviewed,"ValidationError"',before)
+        self.assertIn('RejectReviewed(reviewed,"Capacity"',before)
+        self.assertNotIn("RejectReviewed(",after)
+        self.assertIn("if(reviewed)throw new ReviewedRejection(code);",source)
+        self.assertIn("return Error(message);",source)
+        self.assertEqual(backend.count("catch(AlTamam.DesktopHost.Reminders.LocalReminderService.ReviewedRejection rejection)"),2)
+        self.assertEqual(backend.count("throw new NativeReminderRejectedException(rejection.Code);"),2)
+        def valid(text):
+            return ("catch(NativeReminderRejectedException rejected) when(_attempted)" in text
+                    and "_attempted=false;_catalogue=null;_selected=null;_review=null;" in text
+                    and "_uncertainActor=actor;" in text)
+        self.assertTrue(valid(management))
+        for token in ("when(_attempted)", "_attempted=false;_catalogue=null;_selected=null;_review=null;", "_uncertainActor=actor;"):
+            self.assertFalse(valid(management.replace(token,"REMOVED")))
+        self.assertIn("catch(NativeReminderRejectedException rejected) when(dispatched)",delivery)
+        self.assertIn("HasStatus=>HasNotice",delivery)
+        self.assertIn('Visibility="{Binding HasStatus,Converter={StaticResource ReminderVisible}}"',xaml)
+
     def test_browser_module_is_syntax_checked_and_top_right(self):
         path = UI / "assets/js/reminders.js"
         js = path.read_text(encoding="utf-8")

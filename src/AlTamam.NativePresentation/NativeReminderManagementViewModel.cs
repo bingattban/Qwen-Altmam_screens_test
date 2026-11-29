@@ -132,6 +132,18 @@ public sealed class NativeReminderManagementViewModel:INotifyPropertyChanged
             _catalogue=saved;_attempted=false;_review=null;_selected=null;
             _name="";_subject="";_due=DefaultDue();Message="تم حفظ التغيير والتحقق من القائمة.";
         }
+        catch(NativeReminderRejectedException rejected) when(_attempted)
+        {
+            if(version==_generation)
+            {
+                if(!Current){Clear();return;}
+                // The original service rejected before writing. Discard stale
+                // evidence but do not lock a known-unsent operation.
+                _attempted=false;_catalogue=null;_selected=null;_review=null;
+                _name="";_subject="";_due="";Message="";
+                Error=rejected.UserMessage+" أغلق النافذة وافتحها مجددا.";
+            }
+        }
         catch
         {
             if(version==_generation)

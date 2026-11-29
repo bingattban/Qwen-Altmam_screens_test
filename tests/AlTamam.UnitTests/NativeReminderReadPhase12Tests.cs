@@ -124,14 +124,44 @@ public sealed class NativeReminderReadPhase12Tests
         await vm.ConfirmAsync();vm.Clear();await vm.OpenAsync();
         Assert.False(vm.IsOpen);Assert.Equal(1,backend.Writes);
     }
+    [Theory]
+    [InlineData("ConflictStale")]
+    [InlineData("ValidationError")]
+    [InlineData("Capacity")]
+    public async Task Proven_reminder_rejection_requires_reload_without_session_lock(string code)
+    {
+        var backend=new ReminderBackend{Reject=code};var vm=new NativeReminderManagementViewModel();
+        vm.Attach(backend,backend,()=>Actor,()=>true);
+        await vm.OpenAsync();vm.Selected=vm.Items[0];vm.Prepare(true);
+        await vm.ConfirmAsync();
+        Assert.Equal(1,backend.Writes);Assert.Empty(vm.Items);
+        Assert.False(vm.CanConfirm);Assert.False(vm.CanEdit);Assert.Contains("لم يحفظ",vm.Error);
+        vm.Clear();backend.Reject=null;await vm.OpenAsync();
+        Assert.True(vm.CanEdit);Assert.Single(vm.Items);
+        Assert.Equal(1,backend.Writes);
+    }
+    [Fact]
+    public async Task Observer_rejection_before_dispatch_is_not_a_backend_receipt()
+    {
+        var backend=new ReminderBackend();var vm=new NativeReminderManagementViewModel();
+        vm.Attach(backend,backend,()=>Actor,()=>true);
+        await vm.OpenAsync();vm.Selected=vm.Items[0];vm.Prepare(true);
+        bool observed=false;
+        vm.PropertyChanged+=(_,_)=>{
+            if(vm.IsBusy && !observed){observed=true;throw new NativeReminderRejectedException("ConflictStale");}
+        };
+        await vm.ConfirmAsync();Assert.Equal(0,backend.Writes);
+        Assert.Contains("لم يرسل",vm.Error);Assert.True(vm.CanEdit);Assert.False(vm.CanConfirm);
+    }
     private sealed class ReminderBackend:INativeReminderReader,INativeReminderWriter
     {
-        public int Writes;public bool Lose;
+        public int Writes;public bool Lose;public string? Reject;
         public Task<NativeReminderCatalogue> ReadRemindersAsync(NativeIdentity actor,CancellationToken ct=default)=>
             Task.FromResult(NativeReminderCatalogue.Freeze(actor,[Item()]));
         public Task<NativeReminderCatalogue> CommitReminderAsync(NativeIdentity actor,NativeReminderReview review,CancellationToken ct=default)
         {
-            Writes++;if(Lose)throw new System.IO.IOException("Lost receipt.");
+            Writes++;if(Reject is not null)throw new NativeReminderRejectedException(Reject);
+            if(Lose)throw new System.IO.IOException("Lost receipt.");
             var rows=review.Catalogue.Items.Where(x=>x.Id!=review.Previous?.Id).ToList();
             if(!review.Delete)rows.Add(new(review.Previous?.Id??"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                 review.Name,review.Subject,review.DueLocal,null,false,false));
