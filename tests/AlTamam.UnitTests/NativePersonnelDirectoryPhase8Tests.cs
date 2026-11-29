@@ -288,9 +288,92 @@ public sealed class NativePersonnelDirectoryPhase8Tests
         Assert.False(vm.IsDataConnected);
     }
 
+    [Fact]
+    public async Task Roster_revoke_precedes_child_close_notifications_and_rejects_old_row()
+    {
+        var reader=new Reader();
+        var vm=new AdministrationPageViewModel();
+        vm.AttachReader(reader,()=>Manager);
+        await vm.RefreshAsync();
+        var row=Assert.Single(vm.Rows);
+        bool observed=false;
+        vm.PropertyChanged+=(_,e)=>
+        {
+            if(observed || e.PropertyName!=nameof(vm.IsProfileOpen))return;
+            observed=true;
+            Assert.False(vm.IsDataConnected);
+            Assert.Empty(vm.Rows);
+            Assert.False(vm.OpenProfileCommand.CanExecute(row));
+            vm.OpenProfileCommand.Execute(row);
+        };
+        await vm.RefreshAsync();
+        Assert.True(observed);
+        Assert.Equal(0,reader.Profiles);
+        Assert.True(vm.IsDataConnected);
+        Assert.NotSame(row,Assert.Single(vm.Rows));
+    }
+
+    [Theory]
+    [InlineData("loading","clear")]
+    [InlineData("loading","session")]
+    [InlineData("loading","cancel")]
+    [InlineData("catalogue","clear")]
+    [InlineData("catalogue","session")]
+    [InlineData("catalogue","cancel")]
+    public async Task Roster_dispatch_rechecks_after_loading_and_catalogue_notifications(string stage,string change)
+    {
+        var reader=new Reader();
+        NativeIdentity? actor=Manager;
+        var vm=new AdministrationPageViewModel();
+        vm.AttachReader(reader,()=>actor);
+        using var ct=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,e)=>
+        {
+            if(observed)return;
+            if(stage=="loading" && (e.PropertyName!=nameof(vm.IsLoading)||!vm.IsLoading))return;
+            if(stage=="catalogue" && e.PropertyName!=nameof(vm.SiteOptions))return;
+            observed=true;
+            if(change=="clear")vm.Clear();
+            else if(change=="session")actor=Manager with {SessionNonce="NEW"};
+            else ct.Cancel();
+        };
+        await vm.RefreshAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(stage=="loading"?0:1,reader.CatalogueReads);
+        Assert.Empty(reader.Requests);
+        Assert.Empty(vm.Rows);
+        Assert.False(vm.IsLoading);
+        Assert.False(vm.IsDataConnected);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Roster_late_result_or_failure_scrubs_replaced_session(bool fail)
+    {
+        var reader=new Reader();
+        NativeIdentity? actor=Manager;
+        var vm=new AdministrationPageViewModel();
+        vm.AttachReader(reader,()=>actor);
+        await vm.RefreshAsync();
+        var pending=new TaskCompletionSource<NativePersonnelSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        reader.Pending=pending.Task;
+        var read=vm.RefreshAsync();
+        actor=Manager with {SessionNonce="NEW"};
+        if(fail)pending.SetException(new InvalidOperationException("late read"));
+        else pending.SetResult(reader.Snapshot(reader.Requests[^1]));
+        await read;
+        Assert.False(vm.IsLoading);
+        Assert.False(vm.IsDataConnected);
+        Assert.Empty(vm.Rows);
+        Assert.Empty(vm.SiteOptions);
+        Assert.Empty(vm.LoadError);
+    }
+
     private sealed class Reader : INativePersonnelDirectoryReader, INativePersonnelGroupReportReader
     {
-        public int Profiles;
+        public int Profiles, CatalogueReads;
         public Task<NativePersonnelProfile>? ProfilePending;
         public long Total = 1;
         public bool ForgedEcho, CompletePages;
@@ -298,9 +381,12 @@ public sealed class NativePersonnelDirectoryPhase8Tests
         public readonly List<NativePersonnelFilter> Requests = [];
 
         public Task<NativePersonnelCatalogue> ReadPersonnelCatalogueAsync(
-            NativeIdentity actor, CancellationToken ct = default) =>
-            Task.FromResult(new NativePersonnelCatalogue(
+            NativeIdentity actor, CancellationToken ct = default)
+        {
+            CatalogueReads++;
+            return Task.FromResult(new NativePersonnelCatalogue(
                 [new NativeDashboardSite("SITE-A", "المركز")]));
+        }
 
         public Task<NativePersonnelSnapshot> ReadPageAsync(
             NativeIdentity actor, NativePersonnelFilter filter, CancellationToken ct = default)
