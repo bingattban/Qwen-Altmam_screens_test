@@ -95,29 +95,57 @@ public sealed class NativeAuditEditReview : INotifyPropertyChanged
     {
         if(!CanConfirm || _backend is null || Prepared is not { } request || ct.IsCancellationRequested) return;
         int generation=++_generation;
-        _busy=true; _uncertain=true; Error=""; Notify();
+        bool retry=_uncertain, dispatched=false;
+        string priorError=Error;
+        _busy=true; Error="";
         try
         {
+            Notify();
+            if(generation!=_generation) return;
+            if(!ContextValid() || !ReferenceEquals(Prepared,request) || ct.IsCancellationRequested)
+            {
+                if(_liveActor?.Invoke()!=_actor) { ForceClear(); return; }
+                if(retry) { Error=priorError; return; }
+                Prepared=null; NeedsReload=true;
+                Error="ألغيت المراجعة قبل إرسال العملية؛ أغلقها لتحديث الكشف.";
+                return;
+            }
+            _uncertain=true;
+            dispatched=true;
             var result=request.Hide
                 ? await _backend.HideAuditEntryAsync(_actor!,request,ct)
                 : await _backend.EditAuditDescriptionAsync(_actor!,request,ct);
-            if(generation!=_generation || !ContextValid()) return;
-            if(result is null || !result.Matches(request))
+            if(generation!=_generation) return;
+            if(_liveActor?.Invoke()!=_actor) { ForceClear(); return; }
+            if(!ContextValid() || ct.IsCancellationRequested || result is null || !result.Matches(request))
                 throw new InvalidOperationException("Unverified audit edit receipt.");
             Receipt=result; Prepared=null; _uncertain=false;
         }
-        catch(NativeAuditEditStaleException)
+        catch(NativeAuditEditStaleException) when(dispatched)
         {
-            if(generation==_generation && ContextValid())
+            if(generation==_generation)
             {
-                NeedsReload=true; Prepared=null; _uncertain=false;
-                Error="تغير إصدار القيد؛ أغلق المراجعة لتحديث الكشف قبل أي تعديل.";
+                if(_liveActor?.Invoke()!=_actor) { ForceClear(); return; }
+                if(ContextValid())
+                {
+                    NeedsReload=true; Prepared=null; _uncertain=false;
+                    Error="تغير إصدار القيد؛ أغلق المراجعة لتحديث الكشف قبل أي تعديل.";
+                }
+                else Error="نتيجة التعديل غير مؤكدة؛ تحقق من القيد قبل أي عملية جديدة.";
             }
         }
         catch
         {
             if(generation==_generation)
-                Error="نتيجة التعديل غير مؤكدة؛ أعد تأكيد العملية نفسها فقط.";
+            {
+                if(_liveActor?.Invoke()!=_actor) { ForceClear(); return; }
+                if(!dispatched && !retry)
+                {
+                    Prepared=null; NeedsReload=true;
+                    Error="ألغيت المراجعة قبل إرسال العملية؛ أغلقها لتحديث الكشف.";
+                }
+                else Error=dispatched?"نتيجة التعديل غير مؤكدة؛ أعد تأكيد العملية نفسها فقط.":priorError;
+            }
         }
         finally
         {

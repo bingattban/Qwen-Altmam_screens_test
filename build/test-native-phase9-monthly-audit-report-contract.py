@@ -188,7 +188,9 @@ REQUIRED = {
                           "ReferenceEquals(_currentRow?.Invoke(),row)", "ReferenceEquals(_currentDetail?.Invoke(),detail)",
                           "_uncertain=true", "result.Matches(request)", "NativeAuditEditStaleException",
                           "Prepared=request", "if(!CanClose) return false"),
-    "audit_edit_tests": ("Hide_intent_requires_reason_visible_verified_row_and_unchanged_description",
+    "audit_edit_tests": ("Audit_confirmation_rechecks_context_after_notification",
+                         "Audit_cancelled_retry_retains_exact_unverified_intent",
+                         "Hide_intent_requires_reason_visible_verified_row_and_unchanged_description",
                          "Hide_review_uses_distinct_canonical_action_and_exact_retry",
                          "Page_hide_cannot_overlap_edit_and_refreshes_only_after_verified_receipt",
                          "Edit_request_and_receipt_enforce_identity_role_revision_and_raw_evidence",
@@ -313,6 +315,15 @@ def validate(files):
         for token in tokens:
             if token not in files[key]:
                 errors.append(f"{key}: missing original report invariant: {token}")
+    # Audit confirmation must revalidate the original intent after UI observers.
+    audit = files["audit_edit_review"].split("public async Task ConfirmAsync(", 1)[-1].split("public bool Close()", 1)[0]
+    ordered = ("Notify();", "if(generation!=_generation) return;",
+               "if(!ContextValid() || !ReferenceEquals(Prepared,request) || ct.IsCancellationRequested)",
+               "_uncertain=true;", "dispatched=true;", "_backend.HideAuditEntryAsync(_actor!,request,ct)",
+               "_backend.EditAuditDescriptionAsync(_actor!,request,ct)")
+    positions = [audit.find(token) for token in ordered]
+    if min(positions) < 0 or positions != sorted(positions):
+        errors.append("audit_edit_review: unsafe confirmation admission order")
     # Modal dialogs pump messages. Require capture before ShowDialog and
     # guarded dispatch afterwards, rather than the obsolete direct call.
     for method, capture, selection in (
@@ -436,6 +447,10 @@ if __name__ == "__main__":
         ("audit_template", "Binding History.Rows"),
         ("audit_edit_contract", "OperationAuditEventId!=AuditEventId"),
         ("audit_edit_review", "_uncertain=true"),
+        ("audit_edit_review", "if(!ContextValid() || !ReferenceEquals(Prepared,request) || ct.IsCancellationRequested)"),
+        ("audit_edit_review", "dispatched=true;"),
+        ("audit_edit_tests", "Audit_confirmation_rechecks_context_after_notification"),
+        ("audit_edit_tests", "Audit_cancelled_retry_retains_exact_unverified_intent"),
         ("audit_edit_review", "_backend.HideAuditEntryAsync(_actor!,request,ct)"),
         ("audit_edit_contract", "Hide ? Description==Row.Description"),
         ("adapter", "new AuditOverlayService(database).DeleteAuditPresentationAsync"),

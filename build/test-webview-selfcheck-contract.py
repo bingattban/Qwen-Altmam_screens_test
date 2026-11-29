@@ -4,12 +4,80 @@ from pathlib import Path
 import re
 import subprocess
 import unittest
+from unittest.mock import patch
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = (ROOT / "src/AlTamam.DesktopHost/MainWindow.xaml.cs").read_text(encoding="utf-8")
 APP = (ROOT / "src/AlTamam.DesktopHost/App.xaml.cs").read_text(encoding="utf-8")
 RELEASE = (ROOT / ".github/workflows/windows-release.yml").read_text(encoding="utf-8")
 CORE = (ROOT / ".github/workflows/windows-ci.yml").read_text(encoding="utf-8")
+
+
+def run_node_probe(args, *, input, capture_output=True, timeout=20, check=False):
+    """Retry only a timed-out isolated Node probe, never a failing assertion."""
+    try:
+        return subprocess.run(args, input=input, capture_output=capture_output,
+                              timeout=timeout, check=check)
+    except subprocess.TimeoutExpired:
+        # subprocess.run kills and waits for its timed-out child before raising.
+        # These probes are deterministic, synthetic and have no durable writes.
+        # A slow Windows runner gets one fresh attempt, not an unbounded loop.
+        print(f"Node probe exceeded {timeout}s; retrying once with {timeout * 2}s limit.",
+              file=sys.stderr, flush=True)
+        return subprocess.run(args, input=input, capture_output=capture_output,
+                              timeout=timeout * 2, check=check)
+
+
+class NodeProbeTimeoutPolicy(unittest.TestCase):
+    def test_first_success_is_not_repeated(self):
+        args = ["node", "-"]
+        passed = subprocess.CompletedProcess(args, 0, b"", b"")
+        with patch.object(subprocess, "run", return_value=passed) as run:
+            self.assertIs(run_node_probe(args, input=b"probe"), passed)
+        run.assert_called_once_with(args, input=b"probe", capture_output=True,
+                                    timeout=20, check=False)
+
+    def test_timeout_retries_identical_utf8_probe_once(self):
+        args = ["node", "-"]
+        payload = "اختبار".encode("utf-8")
+        passed = subprocess.CompletedProcess(args, 0, b"", b"")
+        with patch.object(subprocess, "run", side_effect=[
+            subprocess.TimeoutExpired(args, 20), passed
+        ]) as run:
+            self.assertIs(run_node_probe(args, input=payload), passed)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual([c.kwargs["timeout"] for c in run.call_args_list], [20, 40])
+        self.assertTrue(all(c.args == (args,) and c.kwargs["input"] == payload
+                            for c in run.call_args_list))
+
+    def test_two_timeouts_remain_a_hard_failure(self):
+        args = ["node", "-"]
+        with patch.object(subprocess, "run", side_effect=[
+            subprocess.TimeoutExpired(args, 20),
+            subprocess.TimeoutExpired(args, 40)
+        ]) as run:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                run_node_probe(args, input=b"probe")
+        self.assertEqual(run.call_count, 2)
+
+    def test_assertion_or_syntax_failure_is_never_retried(self):
+        args = ["node", "--check", "-"]
+        failed = subprocess.CompletedProcess(args, 1, b"", b"syntax error")
+        with patch.object(subprocess, "run", return_value=failed) as run:
+            self.assertIs(run_node_probe(args, input=b"invalid"), failed)
+        self.assertEqual(run.call_count, 1)
+
+    def test_timeout_then_nonzero_still_fails_original_assertion(self):
+        args = ["node", "-"]
+        failed = subprocess.CompletedProcess(args, 1, b"", b"assertion failed")
+        with patch.object(subprocess, "run", side_effect=[
+            subprocess.TimeoutExpired(args, 20), failed
+        ]) as run:
+            result = run_node_probe(args, input=b"probe")
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, b"assertion failed")
 
 
 class WebViewSmokeContract(unittest.TestCase):
@@ -79,7 +147,7 @@ assert.equal(vm.runInContext('class Derived extends Date {}; new Derived() insta
 """
         import json
         probe = probe.replace("SCRIPT", json.dumps(script))
-        result = subprocess.run(["node", "-"], input=probe.encode("utf-8"), capture_output=True, timeout=20)
+        result = run_node_probe(["node", "-"], input=probe.encode("utf-8"), capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
 
     def test_recovery_form_submission_waits_for_actual_handler_registration(self):
@@ -140,7 +208,7 @@ vm.createContext(context);vm.runInContext(SCRIPT,context);
         for early in ["true", "false"]:
             with self.subTest(bridge_available_before_modules=early):
                 code = probe.replace("EARLY_BRIDGE", early)
-                result = subprocess.run(["node", "-"], input=code.encode("utf-8"), capture_output=True, timeout=20)
+                result = run_node_probe(["node", "-"], input=code.encode("utf-8"), capture_output=True, timeout=20)
                 self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
 
     def test_recovery_login_uses_real_ui_session_transition_not_extra_native_logout(self):
@@ -208,7 +276,7 @@ async function check(initialMode){
   console.error(e);process.exitCode=1;
 });
 """.replace("SCRIPT_JSON", json.dumps(script))
-        result = subprocess.run(["node", "-"], input=code.encode("utf-8"),
+        result = run_node_probe(["node", "-"], input=code.encode("utf-8"),
                                 capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
 
@@ -216,7 +284,7 @@ async function check(initialMode){
         source = (ROOT / "src/AlTamam.DesktopHost/Bridge/Phase04RecoveryUiSelfCheck.cs").read_text(encoding="utf-8")
         match = re.search(r'string javascript = """\s*([\s\S]*?)\s*""";', source)
         self.assertIsNotNone(match)
-        syntax = subprocess.run(["node", "--check", "-"], input=match.group(1).encode("utf-8"), capture_output=True, timeout=20)
+        syntax = run_node_probe(["node", "--check", "-"], input=match.group(1).encode("utf-8"), capture_output=True, timeout=20)
         self.assertEqual(syntax.returncode, 0, syntax.stderr.decode("utf-8", errors="replace"))
         self.assertIn("Phase04RecoveryUiSelfCheck.RunAsync", HOST)
         self.assertIn('rescue-before-reset-*.dbbackup', source)
@@ -271,7 +339,7 @@ assert.equal(ctx.__r01RecoveryUi.stage,'modules-ready');
 assert.doesNotThrow(()=>JSON.stringify(ctx.__r01RecoveryUi),
   'status polling must never synchronously access a moving DOM');
 """.replace("SCRIPT", json.dumps(script))
-        result = subprocess.run(["node", "-"], input=probe.encode("utf-8"),
+        result = run_node_probe(["node", "-"], input=probe.encode("utf-8"),
                                 capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
         self.assertIn("Recovery UI: browser probe startup acknowledged", source)
@@ -334,7 +402,7 @@ assert.doesNotThrow(()=>JSON.stringify(ctx.__r01RecoveryUi),
         self.assertIsNotNone(match, "real WebView2 bridge JavaScript is missing")
         # Pass bytes, not locale-encoded text: Windows' cp1252 cannot represent
         # the Arabic UI fixture. Node reads the UTF-8 byte stream unchanged.
-        syntax = subprocess.run(["node", "--check", "-"],
+        syntax = run_node_probe(["node", "--check", "-"],
                                 input=match.group(1).encode("utf-8"),
                                 capture_output=True, timeout=20, check=False)
         self.assertEqual(syntax.returncode, 0,
@@ -595,7 +663,7 @@ vm.createContext(context);vm.runInContext(SCRIPT,context);
   assert.equal(signals.filter(x=>x.status==='pass').length,0);
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """.replace("SCRIPT", json.dumps(script))
-        check = subprocess.run(["node", "-"], input=probe.encode("utf-8"),
+        check = run_node_probe(["node", "-"], input=probe.encode("utf-8"),
                                capture_output=True, timeout=20)
         self.assertEqual(check.returncode, 0, check.stderr.decode("utf-8", errors="replace"))
 
