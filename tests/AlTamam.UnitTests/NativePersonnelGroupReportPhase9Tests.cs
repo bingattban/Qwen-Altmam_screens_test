@@ -541,6 +541,122 @@ public sealed class NativePersonnelGroupReportPhase9Tests
         Assert.Contains(vm.SelectedPeople, row => row.PersonId == Two.PersonId);
     }
 
+    [Theory]
+    [InlineData("close")]
+    [InlineData("session")]
+    [InlineData("origin")]
+    [InlineData("cancel")]
+    public async Task Paged_picker_rechecks_authority_after_loading_notification(string change)
+    {
+        IReadOnlyList<NativePersonnelDisplayRow> origin = new[] { One };
+        NativeIdentity? actor=Manager;
+        var reader=new FakeReader();
+        var vm=VM(reader,()=>actor,()=>origin);
+        int pageReads=0;
+        vm.AttachRosterPaging(()=>1,()=>true,(_,page,_) =>
+        {
+            ++pageReads;
+            return Task.FromResult(new NativeGroupRosterPage(page,false,[Two]));
+        });
+        vm.Open(origin);
+        vm.SelectRows(origin);
+        vm.AddPageSelectionCommand.Execute(null);
+        using var ct=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_) =>
+        {
+            if(observed || !vm.IsLoading)return;
+            observed=true;
+            if(change=="close")vm.Close();
+            else if(change=="session")actor=Manager with {SessionNonce="NEW"};
+            else if(change=="origin")origin=new[] {Two};
+            else ct.Cancel();
+        };
+        await vm.NextRosterPageAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(0,pageReads);
+        Assert.False(vm.IsOpen);
+        Assert.False(vm.IsLoading);
+        Assert.Empty(vm.CandidateRows);
+        Assert.Empty(vm.SelectedPeople);
+        Assert.Null(vm.Report);
+        Assert.Empty(vm.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData("close")]
+    [InlineData("session")]
+    [InlineData("origin")]
+    [InlineData("cancel")]
+    [InlineData("edit")]
+    public async Task Group_report_rechecks_selection_after_loading_notification(string change)
+    {
+        IReadOnlyList<NativePersonnelDisplayRow> origin=new[] {One,Two};
+        NativeIdentity? actor=Manager;
+        var reader=new FakeReader();
+        var vm=VM(reader,()=>actor,()=>origin);
+        vm.Open(origin);
+        vm.SelectRows([One]);
+        using var ct=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_) =>
+        {
+            if(observed || !vm.IsLoading)return;
+            observed=true;
+            if(change=="close")vm.Close();
+            else if(change=="session")actor=Manager with {SessionNonce="NEW"};
+            else if(change=="origin")origin=new[] {Two};
+            else if(change=="cancel")ct.Cancel();
+            else vm.SelectRows([Two]);
+        };
+        await vm.RunAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(0,reader.Reads);
+        Assert.False(vm.IsLoading);
+        Assert.Null(vm.Report);
+        Assert.Empty(vm.ErrorMessage);
+        if(change is "cancel" or "edit")
+        {
+            Assert.True(vm.IsOpen);
+            Assert.Equal(change=="edit"?Two.PersonId:One.PersonId,Assert.Single(vm.SelectedPeople).PersonId);
+            await vm.RunAsync();
+            Assert.Equal(1,reader.Reads);
+            Assert.NotNull(vm.Report);
+        }
+        else
+        {
+            Assert.False(vm.IsOpen);
+            Assert.Empty(vm.SelectedPeople);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Group_report_late_result_or_failure_revokes_replaced_session(bool fail)
+    {
+        var origin=new[] {One};
+        NativeIdentity? actor=Manager;
+        var reader=new FakeReader();
+        var vm=VM(reader,()=>actor,()=>origin);
+        vm.Open(origin);
+        vm.SelectRows(origin);
+        var pending=new TaskCompletionSource<NativePersonnelGroupReportSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        reader.Pending=pending.Task;
+        var read=vm.RunAsync();
+        Assert.Equal(1,reader.Reads);
+        actor=Manager with {SessionNonce="NEW"};
+        if(fail)pending.SetException(new InvalidOperationException("late report"));
+        else pending.SetResult(Snapshot(reader.Last!));
+        await read;
+        Assert.False(vm.IsOpen);
+        Assert.False(vm.IsLoading);
+        Assert.Empty(vm.SelectedPeople);
+        Assert.Empty(vm.CandidateRows);
+        Assert.Null(vm.Report);
+        Assert.Empty(vm.ErrorMessage);
+    }
+
     private sealed class FakeReader : INativePersonnelGroupReportReader
     {
         public NativePersonnelGroupReportRequest? Last;
