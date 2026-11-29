@@ -76,6 +76,9 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     private Func<NativeIdentity?>? _scheduleActor;
     private Func<NativeIdentity?>? _backupActor;
     private long _selectionGeneration;
+    private NativeSettingsOverview? _folderDraftSnapshot;
+    private NativeIdentity? _folderDraftActor;
+    private string _folderDraft="";
     private bool _closingReviewForReload;
     private bool _closingHistoricalForReload;
     public SettingsPageViewModel() : base(NativeScreen.Settings, "الإعدادات")
@@ -95,6 +98,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
         OpenDefaultStatusCommand=new NativeCommand(_=>OpenDefaultStatus(),_=>CanOpenDefaultStatus);
         CloseDefaultStatusCommand=new NativeCommand(_=>_ = CloseDefaultStatusAsync(),_=>DefaultStatus.CanClose);
         DefaultStatus.PropertyChanged+=(_,_)=>NotifySessionChanged();
+        OpenTypedBackupFolderCommand=new NativeCommand(_=>ReviewTypedBackupFolder(),_=>CanReviewTypedBackupFolder);
         OpenManualBackupCommand=new NativeCommand(_=>OpenBackupReview(),_=>CanOpenBackup && Overview.Snapshot?.DirectoryAvailable==true);
         CloseBackupCommand=new NativeCommand(_=>_ = CloseBackupAsync(),_=>Backup.CanClose);
         Backup.PropertyChanged+=(_,_)=>NotifySessionChanged();
@@ -265,6 +269,34 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
         bool reload=Schedule.Receipt is not null || Schedule.NeedsReload;
         await CloseSettingsReviewAsync(Schedule.CanClose,reload,Schedule.Close,ct);
     }
+    public NativeCommand OpenTypedBackupFolderCommand { get; }
+    private bool FolderDraftIsCurrent=>_folderDraftSnapshot is not null &&
+        ReferenceEquals(Overview.Snapshot,_folderDraftSnapshot) &&
+        _folderDraftActor is not null && _backupActor?.Invoke()==_folderDraftActor;
+    public string BackupFolderDraft
+    {
+        get=>FolderDraftIsCurrent?_folderDraft:"";
+        set
+        {
+            if(!CanOpenBackup || _backupActor?.Invoke() is not {} actor ||
+                Overview.Snapshot is not {} snapshot)return;
+            if(FolderDraftIsCurrent && _folderDraft==value)return;
+            _folderDraftSnapshot=snapshot;_folderDraftActor=actor;_folderDraft=value??"";
+            PropertyChanged?.Invoke(this,new System.ComponentModel.PropertyChangedEventArgs(nameof(BackupFolderDraft)));
+            OpenTypedBackupFolderCommand.NotifyAvailabilityChanged();
+        }
+    }
+    public bool CanReviewTypedBackupFolder=>CanOpenBackup && FolderDraftIsCurrent &&
+        NativeManualBackupReceipt.ValidDirectory(_folderDraft);
+    private void ReviewTypedBackupFolder()
+    {
+        if(!CanReviewTypedBackupFolder || CaptureBackupFolderSelection() is not {} apply)return;
+        apply(BackupFolderDraft);
+    }
+    private void ClearFolderDraft()
+    {
+        _folderDraftSnapshot=null;_folderDraftActor=null;_folderDraft="";
+    }
     public NativeCommand OpenManualBackupCommand { get; }
     public NativeCommand CloseBackupCommand { get; }
     public bool CanOpenBackup=>!IsReviewOpen && !Overview.IsLoading && _backupBackend is not null &&
@@ -306,6 +338,9 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
         Diagnostics.NotifyAvailability();
         PropertyChanged?.Invoke(this,new System.ComponentModel.PropertyChangedEventArgs(nameof(CanOpenBackup)));
         PropertyChanged?.Invoke(this,new System.ComponentModel.PropertyChangedEventArgs(nameof(IsDataConnected)));
+        if(!FolderDraftIsCurrent)ClearFolderDraft();
+        PropertyChanged?.Invoke(this,new System.ComponentModel.PropertyChangedEventArgs(nameof(BackupFolderDraft)));
+        OpenTypedBackupFolderCommand.NotifyAvailabilityChanged();
         OpenManualBackupCommand.NotifyAvailabilityChanged();
         CloseBackupCommand.NotifyAvailabilityChanged();
         OpenScheduleCommand.NotifyAvailabilityChanged(); CloseScheduleCommand.NotifyAvailabilityChanged();
@@ -471,6 +506,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     public void Clear()
     {
         ++_selectionGeneration;
+        ClearFolderDraft();
         Inspection.ForceClear();
         Schedule.ForceClear();
         MonthlyExportSchedule.ForceClear();
