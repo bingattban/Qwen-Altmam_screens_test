@@ -155,6 +155,78 @@ public sealed class NativeAutoPreparedRegisterPhase3Tests
         Assert.NotEmpty(page.AutoPolicyError);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Superseded_policy_read_cannot_replace_new_clock_or_error(bool fail)
+    {
+        var fake=new Reader();
+        var page=new DashboardPageViewModel();
+        page.AttachReader(fake,()=>Founder);
+        var pending=new TaskCompletionSource<NativeAutoAttendancePolicy>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.PolicyPending=pending.Task;
+        var old=page.LoadAutoPolicyAsync();
+        fake.PolicyPending=null;fake.DueTime="09:15";
+        await page.LoadAutoPolicyAsync();
+        if(fail)pending.SetException(new InvalidOperationException("old read"));
+        else pending.SetResult(new("08:00",true));
+        await old;
+        page.TickClock(new DateTime(2026,11,22,9,14,59));
+        Assert.Contains("09:15",page.CountdownLabel);
+        Assert.Contains("00:00:01",page.CountdownLabel);
+        Assert.Empty(page.AutoPolicyError);
+        Assert.Equal(2,fake.PolicyReads);
+        Assert.Equal(0,fake.SchedulerWrites);
+    }
+
+    [Theory]
+    [InlineData("clear",false)]
+    [InlineData("clear",true)]
+    [InlineData("session",false)]
+    [InlineData("session",true)]
+    [InlineData("cancel",false)]
+    [InlineData("cancel",true)]
+    public async Task Invalidated_policy_read_never_publishes_clock_or_error(string change,bool fail)
+    {
+        var fake=new Reader();
+        NativeIdentity? actor=Founder;
+        var page=new DashboardPageViewModel();
+        page.AttachReader(fake,()=>actor);
+        var pending=new TaskCompletionSource<NativeAutoAttendancePolicy>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.PolicyPending=pending.Task;
+        using var ct=new CancellationTokenSource();
+        var read=page.LoadAutoPolicyAsync(ct.Token);
+        if(change=="clear")page.Clear();
+        else if(change=="session")actor=Founder with {SessionNonce="NEW"};
+        else ct.Cancel();
+        if(fail)pending.SetException(new InvalidOperationException("late read"));
+        else pending.SetResult(new("08:00",true));
+        await read;
+        page.TickClock(new DateTime(2026,11,22,7,0,0));
+        Assert.Empty(page.CountdownLabel);
+        Assert.Empty(page.AutoPolicyError);
+        Assert.Equal(0,fake.SchedulerWrites);
+    }
+
+    [Fact]
+    public async Task Existing_clock_is_hidden_on_session_replacement_and_while_rereading()
+    {
+        var fake=new Reader();
+        NativeIdentity? actor=Founder;
+        var page=new DashboardPageViewModel();
+        page.AttachReader(fake,()=>actor);
+        await page.LoadAutoPolicyAsync();
+        Assert.NotEmpty(page.CountdownLabel);
+        actor=Founder with {SessionNonce="NEW"};
+        Assert.Empty(page.CountdownLabel);
+        var pending=new TaskCompletionSource<NativeAutoAttendancePolicy>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.PolicyPending=pending.Task;
+        var read=page.LoadAutoPolicyAsync();
+        Assert.Empty(page.CountdownLabel);
+        pending.SetResult(new("09:15",true));await read;
+        Assert.Contains("09:15",page.CountdownLabel);
+    }
+
     private sealed class Reader : INativeDashboardReader, INativeDashboardContinuationReader
     {
         public readonly List<NativeAutoRegisterFilter> RegisterCalls = [];
@@ -162,6 +234,7 @@ public sealed class NativeAutoPreparedRegisterPhase3Tests
         public int SchedulerWrites => 0; // Contract has no such API.
         public string DueTime { get; set; } = "08:00";
         public Task<NativeAutoRegisterPage>? Delayed;
+        public Task<NativeAutoAttendancePolicy>? PolicyPending;
 
         public Task<NativeDashboardSnapshot> ReadAsync(NativeIdentity principal,
             NativeDashboardFilter filter, CancellationToken ct = default) =>
@@ -172,7 +245,7 @@ public sealed class NativeAutoPreparedRegisterPhase3Tests
             NativeIdentity principal, CancellationToken ct = default)
         {
             PolicyReads++;
-            return Task.FromResult(new NativeAutoAttendancePolicy(DueTime, true));
+            return PolicyPending??Task.FromResult(new NativeAutoAttendancePolicy(DueTime, true));
         }
 
         public async Task<NativeAutoRegisterPage> ReadAutoRegisterAsync(
