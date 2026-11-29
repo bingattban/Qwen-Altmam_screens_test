@@ -194,6 +194,8 @@ if __name__ == "__main__":
         ("adapter", '["expectedRevision"] = revision'),
         ("canonical", "AutoAttendancePolicyService.DefaultStatusKey"),
         ("vm", "_attempted = true"),
+        ("vm", "if (linked.IsCancellationRequested || !ReferenceEquals(_reviewDraft, draft)"),
+        ("tests", "Status_catalogue_confirmation_rechecks_admission"),
         ("vm", "!IsDeactivating || _deactivateConfirmed"),
         ("admin", "StatusCatalog.AttachBackend("),
         ("shell", "Administration.StatusCatalog.ForceCancel()"),
