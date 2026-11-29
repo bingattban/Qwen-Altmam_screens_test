@@ -204,6 +204,12 @@ public sealed class NativeSettingsOverviewViewModel : INotifyPropertyChanged
             }
         }
     }
+    // Owner page calls only after admitting a close that requires readback.
+    // No notification until the review closes under its transition gate.
+    internal void InvalidateSnapshotBeforeReviewClose()
+    {
+        _snapshot=null; _bound=null;
+    }
     public void Clear()
     {
         ++_generation; _pending?.Cancel(); _pending=null;
