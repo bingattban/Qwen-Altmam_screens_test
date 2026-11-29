@@ -163,6 +163,8 @@ if __name__ == "__main__":
     if errors:
         raise SystemExit("PHASE8 NATIVE TRANSFER FAIL:\n" + "\n".join(errors))
     for key, token in (
+        ("vm", "if (!IsOriginalContextValid() || linked.IsCancellationRequested ||"),
+        ("tests", "Transfer_admission_after_notification_never_dispatches_invalidated_request"),
         ("backend", "new PersonnelMovementService(database)"),
         ("backend", '["operationId"] = operationId'),
         ("backend", "VerifyPersonnelManagerAsync(actor, ct)"),
