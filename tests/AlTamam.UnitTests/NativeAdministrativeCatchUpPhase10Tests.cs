@@ -132,19 +132,88 @@ public sealed class NativeAdministrativeCatchUpPhase10Tests
         catchUp.Reason="استدراك موثق للتحضير الناقص";await catchUp.PreviewAsync();
         await catchUp.ConfirmAsync();Assert.True(catchUp.HasUnverifiedCommit);
         var preview=catchUp.Preview;
+        string catchError=catchUp.Error;
         using var catchCancellation=new CancellationTokenSource();
         catchUp.PropertyChanged+=(_,_)=>{if(catchUp.IsBusy)catchCancellation.Cancel();};
         await catchUp.ConfirmAsync(catchCancellation.Token);
         Assert.Single(backend.Operations);Assert.Same(preview,catchUp.Preview);
         Assert.True(catchUp.HasUnverifiedCommit);Assert.False(catchUp.CanClose);
+        Assert.Equal(catchError,catchUp.Error);
         var policy=new NativeClosedDayPolicyReview();
         Assert.True(policy.Open(backend,()=>Admin,true));policy.Prepare();await policy.ConfirmAsync();
         Assert.True(policy.HasUnverifiedCommit);var approved=policy.Approved;
+        string policyError=policy.Error;
         using var policyCancellation=new CancellationTokenSource();
         policy.PropertyChanged+=(_,_)=>{if(policy.IsBusy)policyCancellation.Cancel();};
         await policy.ConfirmAsync(policyCancellation.Token);
         Assert.Equal(2,backend.Operations.Count);Assert.Same(approved,policy.Approved);
         Assert.True(policy.HasUnverifiedCommit);Assert.False(policy.CanClose);
+        Assert.Equal(policyError,policy.Error);
+    }
+
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(false,true)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public async Task Emergency_observer_failure_preserves_only_dispatched_uncertainty(bool policy,bool retry)
+    {
+        var backend=new Probe {Lose=retry};
+        if(policy)
+        {
+            var vm=new NativeClosedDayPolicyReview();
+            Assert.True(vm.Open(backend,()=>Admin,true));vm.Prepare();
+            var approved=vm.Approved;
+            if(retry)await vm.ConfirmAsync();
+            string prior=vm.Error;
+            bool fail=true;
+            vm.PropertyChanged+=(_,_)=>
+            {
+                if(fail && vm.IsBusy)throw new System.IO.IOException("Observer failure");
+            };
+            await vm.ConfirmAsync();
+            Assert.Equal(retry?1:0,backend.Operations.Count);
+            Assert.Equal(retry,vm.HasUnverifiedCommit);
+            Assert.False(vm.IsBusy);Assert.Null(vm.Receipt);
+            if(retry)
+            {
+                Assert.Same(approved,vm.Approved);Assert.Equal(prior,vm.Error);
+                Assert.False(vm.CanClose);
+                fail=false;backend.Lose=false;await vm.ConfirmAsync();
+                Assert.Equal(2,backend.Operations.Count);
+                Assert.Equal(backend.Operations[0],backend.Operations[1]);
+                Assert.NotNull(vm.Receipt);
+            }
+            else {Assert.Null(vm.Approved);Assert.True(vm.CanEdit);Assert.True(vm.Close());}
+        }
+        else
+        {
+            var vm=new NativeAdministrativeCatchUpReview();
+            Assert.True(vm.Open(backend,()=>Admin));
+            vm.Reason="استدراك موثق للتحضير الناقص";await vm.PreviewAsync();
+            var approved=vm.Preview;
+            if(retry)await vm.ConfirmAsync();
+            string prior=vm.Error;
+            bool fail=true;
+            vm.PropertyChanged+=(_,_)=>
+            {
+                if(fail && vm.IsBusy)throw new System.IO.IOException("Observer failure");
+            };
+            await vm.ConfirmAsync();
+            Assert.Equal(retry?1:0,backend.Operations.Count);
+            Assert.Equal(retry,vm.HasUnverifiedCommit);
+            Assert.False(vm.IsBusy);Assert.Null(vm.Receipt);
+            if(retry)
+            {
+                Assert.Same(approved,vm.Preview);Assert.Equal(prior,vm.Error);
+                Assert.False(vm.CanClose);
+                fail=false;backend.Lose=false;await vm.ConfirmAsync();
+                Assert.Equal(2,backend.Operations.Count);
+                Assert.Equal(backend.Operations[0],backend.Operations[1]);
+                Assert.NotNull(vm.Receipt);
+            }
+            else {Assert.Null(vm.Preview);Assert.True(vm.CanEdit);Assert.True(vm.Close());}
+        }
     }
 
     private static readonly NativeIdentity Admin=new("USR-1","owner",UserRole.GeneralAdministration,"A");

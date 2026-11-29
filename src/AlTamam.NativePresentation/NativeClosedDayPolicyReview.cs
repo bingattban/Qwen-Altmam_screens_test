@@ -111,20 +111,23 @@ public sealed class NativeClosedDayPolicyReview : INotifyPropertyChanged
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct);
         int generation=++_generation;
         _pending=linked;
-        bool retry=_uncertain;
-        _busy=_uncertain=true;
+        bool retry = _uncertain, dispatched = false;
+        string priorError = Error, operationId = _operationId;
+        _busy = true;
         try
         {
             Notify();
             if (generation != _generation) return;
             if (!ContextValid()) { ForceClear(); return; }
-            if (linked.IsCancellationRequested)
+            if (linked.IsCancellationRequested || !ReferenceEquals(Approved,approved) ||
+                _operationId != operationId || !approved.IsValid)
             {
                 if (!retry) { _uncertain=false; RevokeIntent(); }
-                Error="لم يرسل طلب تغيير الإذن.";
+                Error = retry ? priorError : "لم يرسل طلب تغيير الإذن.";
                 return;
             }
-            var result=await _backend.SetClosedDayPolicyAsync(_actor!,approved,_operationId,linked.Token);
+            _uncertain = true; dispatched = true;
+            var result = await _backend.SetClosedDayPolicyAsync(_actor!,approved,operationId,linked.Token);
             if (generation != _generation || !ContextValid()) return;
             if (result.Enabled != approved.Enabled)
                 throw new InvalidDataException("Canonical policy receipt mismatch.");
@@ -132,7 +135,18 @@ public sealed class NativeClosedDayPolicyReview : INotifyPropertyChanged
             RevokeIntent();
             _uncertain=false;
         }
-        catch { if (generation == _generation) Error="نتيجة تغيير الإذن غير مؤكدة؛ أعد تأكيد العملية نفسها فقط."; }
+        catch
+        {
+            if (generation == _generation && ContextValid())
+            {
+                if (!dispatched)
+                {
+                    if (!retry) { _uncertain=false; RevokeIntent(); }
+                    Error = retry ? priorError : "لم يرسل طلب تغيير الإذن.";
+                }
+                else Error = "نتيجة تغيير الإذن غير مؤكدة؛ أعد تأكيد العملية نفسها فقط.";
+            }
+        }
         finally
         {
             if (generation == _generation)
