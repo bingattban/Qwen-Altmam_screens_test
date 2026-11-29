@@ -345,15 +345,22 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
             Fail("تأكيد كلمة المرور غير مطابق لكلمة المرور.");
             return false;
         }
+        var backend = _backend;
+        bool foundingAttempt = _isFirstRun;
+        NativeIdentity? issued = null;
+        bool admitted = false;
         IsBusySet(true);
         try
         {
+            ct.ThrowIfCancellationRequested();
             // The backend enforces one-time founder intent, Argon2id, lockout,
             // and server-side role/roster checks using existing audited services.
-            NativeLoginResult answer = await _backend.SignInAsync(
+            NativeLoginResult answer = await backend.SignInAsync(
                 username, password, _isFirstRun,
                 _isFirstRun ? confirmation : "",
                 _isFirstRun ? fullName.Trim() : "", ct);
+            issued = answer.Identity;
+            ct.ThrowIfCancellationRequested();
             if (answer.Identity is null)
             {
                 Fail(answer.ErrorMessage ?? "تعذر تسجيل الدخول.");
@@ -362,15 +369,16 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
 
             // NEVER treat a mere login acknowledgment as sufficient. Verify
             // the nonce against durable server authority before opening WPF.
-            NativeIdentity? confirmed = await _backend.ResolveSessionAsync(answer.Identity.SessionNonce, ct);
+            NativeIdentity? confirmed = await backend.ResolveSessionAsync(answer.Identity.SessionNonce, ct);
+            ct.ThrowIfCancellationRequested();
             if (confirmed is null || !Matches(answer.Identity, confirmed))
             {
-                await _backend.RevokeSessionAsync(answer.Identity.SessionNonce, ct);
                 Fail("تعذر التحقق من صلاحية الجلسة؛ أعد تسجيل الدخول.");
                 return false;
             }
 
             _active = confirmed;
+            admitted = true;
             Accounts.Clear();
             Audit.Clear();
             Settings.NotifySessionChanged();
@@ -383,7 +391,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
             // A dashboard failure displays a safe read-only error, but never
             // changes the server's successful authentication outcome.
             await Dashboard.RefreshAsync(ct);
-            return true;
+            return _active is { } live && Matches(confirmed, live);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
@@ -391,7 +399,44 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
             Fail("تعذر الاتصال بخدمات المصادقة المحلية. تحقق من حالة قاعدة البيانات.");
             return false;
         }
-        finally { IsBusySet(false); }
+        finally
+        {
+            // A nonce returned by authentication but never admitted must be
+            // revoked even if the original UI cancellation token was cancelled.
+            // Failure is ambiguous; do not permit another login in this process.
+            if (issued is not null && !admitted)
+            {
+                try
+                {
+                    await backend.RevokeSessionAsync(issued.SessionNonce, CancellationToken.None);
+                }
+                catch
+                {
+                    _isReady = false;
+                    Changed(nameof(IsReady));
+                    Fail("تعذر إلغاء جلسة دخول غير مؤكدة؛ أعد تشغيل البرنامج قبل المحاولة.");
+                }
+            }
+
+            // Founding and authentication are separate durable operations.
+            // If founding committed but login failed, use the actual setup
+            // state; never repeat founding automatically or guess on I/O failure.
+            if (foundingAttempt && !admitted && _isReady)
+            {
+                try
+                {
+                    _isFirstRun = !await backend.IsProvisionedAsync(CancellationToken.None);
+                    Changed(nameof(IsFirstRun));
+                }
+                catch
+                {
+                    _isReady = false;
+                    Changed(nameof(IsReady));
+                    Fail("تعذر التحقق من حالة التهيئة؛ أعد تشغيل البرنامج قبل المحاولة.");
+                }
+            }
+            IsBusySet(false);
+        }
     }
 
     /// <summary>

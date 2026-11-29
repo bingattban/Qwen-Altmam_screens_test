@@ -71,6 +71,32 @@ def check(files: dict[str, str]) -> list[str]:
             problems.append("Old asynchronous session result must not revoke or refresh a new login")
     for token in ("Late_session_check_cannot_revoke_a_new_login", "Late_input_refresh_cannot_affect_a_new_login"):
         require("tests",token,"Late session reply regression coverage required")
+    login=files["vm"].split("public async Task<bool> LoginAsync(",1)[-1].split("public async Task VerifyCurrentSessionAsync(",1)[0]
+    admission=("ct.ThrowIfCancellationRequested();", "await backend.SignInAsync(",
+               "issued = answer.Identity;", "ct.ThrowIfCancellationRequested();",
+               "await backend.ResolveSessionAsync(answer.Identity.SessionNonce, ct);",
+               "ct.ThrowIfCancellationRequested();", "if (confirmed is null || !Matches(answer.Identity, confirmed))",
+               "_active = confirmed;", "admitted = true;")
+    cleanup=("if (issued is not null && !admitted)", "await backend.RevokeSessionAsync(issued.SessionNonce, CancellationToken.None);",
+             "_isReady = false;", "if (foundingAttempt && !admitted && _isReady)",
+             "_isFirstRun = !await backend.IsProvisionedAsync(CancellationToken.None);",
+             "_isReady = false;", "IsBusySet(false);")
+    for sequence in (admission,cleanup):
+        position=0
+        for token in sequence:
+            found=login.find(token,position)
+            if found<0:
+                problems.append("Native login admission/recovery order violated: "+token)
+                break
+            position=found+len(token)
+    for token in ("Cancelled_login_before_sign_in_does_not_issue_a_session",
+                  "Cancelled_sign_in_reply_revokes_nonce_before_resolving",
+                  "Cancelled_login_after_issuance_revokes_unadmitted_nonce",
+                  "Unconfirmed_login_revokes_issued_nonce_exactly_once",
+                  "Unconfirmed_nonce_with_failed_revocation_blocks_further_login",
+                  "Founder_created_but_sign_in_failed_reconciles_durable_setup",
+                  "Failed_founder_reconciliation_requires_restart_instead_of_guessing"):
+        require("tests",token,"Native admission recovery regression coverage required")
     require("vm", "RevokeSessionAsync(session.SessionNonce", "Logout must revoke the durable nonce")
     require("login_csharp", "PasswordInput.Password", "Must use native PasswordBox, no fake password binding")
     require("login_csharp", "PasswordInput.Clear()", "Native PasswordBox must clear submitted credentials")
@@ -111,6 +137,13 @@ if __name__ == "__main__":
         ("vm", "if (_active is { } live && Matches(prior, live))"),
         ("vm", "if (_active is not { } live || !Matches(session, live)) return;"),
         ("vm", "if (_active is { } live && Matches(session, live))"),
+        ("vm", "issued = answer.Identity;"),
+        ("vm", "admitted = true;"),
+        ("vm", "if (issued is not null && !admitted)"),
+        ("vm", "await backend.RevokeSessionAsync(issued.SessionNonce, CancellationToken.None);"),
+        ("vm", "if (foundingAttempt && !admitted && _isReady)"),
+        ("vm", "_isFirstRun = !await backend.IsProvisionedAsync(CancellationToken.None);"),
+        ("vm", "_isReady = false;"),
         ("backend", "ProvisionFirstAdministratorAsync("),
         ("backend", "RevokeOrphanedSessionsOnStartupAsync("),
         ("native_app", r'Local\AlTamamDaily_DesktopHost'),
