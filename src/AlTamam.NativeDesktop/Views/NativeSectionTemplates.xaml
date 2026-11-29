@@ -488,6 +488,9 @@
                     <ProgressBar Height="4" IsIndeterminate="True" Margin="0,6"
                                  Visibility="{Binding Diagnostics.IsBusy, Converter={StaticResource VisibilityIfTrue}}"/>
                     <TextBlock Text="{Binding Diagnostics.Error}" Foreground="{DynamicResource NativeDangerText}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Diagnostics.IntegrityLabel}" FontWeight="Bold" TextWrapping="Wrap" Margin="0,6"/>
+                    <TextBlock Text="تخص النتيجة وقت الفحص فقط؛ لا تعد بديلا عن نسخة احتياطية مشفرة ومتحقق منها."
+                               TextWrapping="Wrap" Foreground="{DynamicResource NativeMuted}"/>
                     <StackPanel Visibility="{Binding Diagnostics.HasInformation, Converter={StaticResource VisibilityIfTrue}}">
                         <TextBlock Text="إصدار الواجهة الأصلية التجريبية" FontWeight="SemiBold" Margin="0,6,0,2"/>
                         <TextBlock Text="{Binding Diagnostics.Information.Version}" FlowDirection="LeftToRight" HorizontalAlignment="Right"/>
@@ -498,9 +501,7 @@
                         <TextBlock Text="إصدار المخطط المدعوم" FontWeight="SemiBold" Margin="0,6,0,2"/>
                         <TextBlock Text="{Binding Diagnostics.Information.SchemaVersion}"/>
                         <TextBlock Text="{Binding Diagnostics.Information.OfflineLabel}" TextWrapping="Wrap" Margin="0,6"/>
-                        <TextBlock Text="{Binding Diagnostics.IntegrityLabel}" FontWeight="Bold" TextWrapping="Wrap" Margin="0,6"/>
-                        <TextBlock Text="تخص النتيجة وقت الفحص فقط؛ لا تعد بديلا عن نسخة احتياطية مشفرة ومتحقق منها."
-                                   TextWrapping="Wrap" Foreground="{DynamicResource NativeMuted}"/>
+
                     </StackPanel>
                 </StackPanel>
             </Border>
