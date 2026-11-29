@@ -250,10 +250,27 @@ def problems(content):
     for token in ("ShowLiveMonthCommand","ShowCurrentArchiveCommand","MonthModeLabel"):
         require("xaml",token)
     for token in ("NativeClosedDayPolicyRequest", "if (!CanEdit) return;", "Approved=request;",
-                  "result.Enabled != approved.Enabled", "_busy=_uncertain=true;",
+                  "result.Enabled != approved.Enabled", "_busy = true;", "_uncertain = true; dispatched = true;",
                   "_pending?.Cancel()", "_liveActor?.Invoke() == actor",
-                  "SetClosedDayPolicyAsync(_actor!,approved,_operationId"):
+                  "SetClosedDayPolicyAsync(_actor!,approved,operationId"):
         require("policy_review",token)
+    for key, prop, method in (
+        ("policy_review", "Approved", "SetClosedDayPolicyAsync"),
+        ("catchup_review", "Preview", "CommitCatchUpAsync"),
+    ):
+        body = content[key].split("public async Task ConfirmAsync(", 1)[-1]
+        tokens = ("string priorError = Error, operationId = _operationId;",
+                  "_busy = true;", "try\n        {\n            Notify();",
+                  "if (generation != _generation) return;",
+                  "if (!ContextValid()) { ForceClear(); return; }",
+                  "linked.IsCancellationRequested || !ReferenceEquals(" + prop + ",approved)",
+                  "_operationId != operationId", "_uncertain = true; dispatched = true;",
+                  "await _backend." + method + "(_actor!,approved,operationId,linked.Token)")
+        positions = [body.find(token) for token in tokens]
+        if min(positions) < 0 or positions != sorted(positions):
+            errors.append(key + ": unsafe confirmation dispatch order")
+        require(key, "if (!dispatched)")
+        require(key, "Error = retry ? priorError")
     for token in ("INativeClosedDayPolicyBackend", 'const string action = "SetClosedDayCorrectionPolicy"',
                   "new ClosedDayCorrectionService(database).SetPolicyAsync(",
                   '["enabled"] = approved.Enabled', '["reason"] = approved.Reason',
@@ -278,7 +295,7 @@ def problems(content):
                   "JsonNode.DeepEquals(firstReceipt,replayedReceipt)"):
         require("policy_sql_tests",token)
     for token in ("answer.Matches(request,Today)", "approved.MatchesReceipt(result)",
-                  "_busy = _uncertain = true;", "_pending?.Cancel()", "Guid.NewGuid().ToString",
+                  "_busy = true;", "_uncertain = true; dispatched = true;", "_pending?.Cancel()", "Guid.NewGuid().ToString",
                   "CanExecuteClosedDayEmergencyOverride(actor.Role)", "_liveActor?.Invoke() == actor"):
         require("catchup_review",token)
     for token in ("Settings.AttachCatchUp(catchUpBackend, () => _active)", "Settings.Clear();",
@@ -549,13 +566,19 @@ if __name__ == "__main__":
         ("backend", "services.SearchPersonsAsync(term,50,ct,activeOnly:false)"),
         ("catchup_contract", "receipt.AppliedCount <= PendingCount"),
         ("catchup_review", "approved.MatchesReceipt(result)"),
+        ("catchup_review", "_uncertain = true; dispatched = true;"),
+        ("policy_review", "_uncertain = true; dispatched = true;"),
+        ("catchup_review", "!ReferenceEquals(Preview,approved)"),
+        ("policy_review", "!ReferenceEquals(Approved,approved)"),
+        ("catchup_review", "await _backend.CommitCatchUpAsync(_actor!,approved,operationId,linked.Token)"),
+        ("policy_review", "Error = retry ? priorError"),
         ("policy_review", "result.Enabled != approved.Enabled"),
         ("shell", "screen == NativeScreen.Settings || !Settings.IsReviewOpen"),
         ("backend", "bool historical = filter.ExplicitArchive ||"),
         ("vm", "ExplicitArchive = IsArchiveMode"),
         ("xaml", "ShowCurrentArchiveCommand"),
         ("templates", "Policy.ConfirmCommand"),
-        ("policy_review", "SetClosedDayPolicyAsync(_actor!,approved,_operationId"),
+        ("policy_review", "SetClosedDayPolicyAsync(_actor!,approved,operationId"),
         ("policy_sql_tests", "JsonNode.DeepEquals(firstReceipt,replayedReceipt)"),
         ("shell", "Settings.Clear();"),
         ("templates", "CatchUp.ConfirmCommand"),
