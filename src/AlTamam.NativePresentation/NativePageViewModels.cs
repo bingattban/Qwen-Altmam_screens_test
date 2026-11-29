@@ -76,6 +76,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     private Func<NativeIdentity?>? _scheduleActor;
     private Func<NativeIdentity?>? _backupActor;
     private long _selectionGeneration;
+    private bool _closingReviewForReload;
     public SettingsPageViewModel() : base(NativeScreen.Settings, "الإعدادات")
     {
         CloseInspectionCommand=new NativeCommand(_=>Inspection.Close(),_=>Inspection.IsOpen);
@@ -145,8 +146,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     public async Task CloseDefaultStatusAsync(CancellationToken ct=default)
     {
         bool reload=DefaultStatus.Receipt is not null || DefaultStatus.NeedsReload;
-        if(!DefaultStatus.Close())return;
-        if(reload)await Overview.RefreshAsync(ct);
+        await CloseSettingsReviewAsync(DefaultStatus.CanClose,reload,DefaultStatus.Close,ct);
     }
     public NativeAttendanceClockReview AttendanceClock {get;}=new();
     public NativeCommand OpenDueClockCommand {get;}
@@ -169,8 +169,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     public async Task CloseClockAsync(CancellationToken ct=default)
     {
         bool reload=AttendanceClock.Receipt is not null || AttendanceClock.NeedsReload;
-        if(!AttendanceClock.Close())return;
-        if(reload)await Overview.RefreshAsync(ct);
+        await CloseSettingsReviewAsync(AttendanceClock.CanClose,reload,AttendanceClock.Close,ct);
     }
     public NativeMonthlyExportScheduleReview MonthlyExportSchedule {get;}=new();
     public NativeCommand OpenMonthlyExportCommand {get;}
@@ -192,8 +191,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     public async Task CloseMonthlyExportAsync(CancellationToken ct=default)
     {
         bool reload=MonthlyExportSchedule.Receipt is not null || MonthlyExportSchedule.NeedsReload;
-        if(!MonthlyExportSchedule.Close())return;
-        if(reload)await Overview.RefreshAsync(ct);
+        await CloseSettingsReviewAsync(MonthlyExportSchedule.CanClose,reload,MonthlyExportSchedule.Close,ct);
     }
     public NativeBackupInspectionReview Inspection { get; }=new();
     public NativeCommand CloseInspectionCommand { get; }
@@ -264,8 +262,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     public async Task CloseScheduleAsync(CancellationToken ct=default)
     {
         bool reload=Schedule.Receipt is not null || Schedule.NeedsReload;
-        if(!Schedule.Close()) return;
-        if(reload) await Overview.RefreshAsync(ct);
+        await CloseSettingsReviewAsync(Schedule.CanClose,reload,Schedule.Close,ct);
     }
     public NativeCommand OpenManualBackupCommand { get; }
     public NativeCommand CloseBackupCommand { get; }
@@ -285,8 +282,23 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     public async Task CloseBackupAsync(CancellationToken ct=default)
     {
         bool reload=Backup.Receipt is not null || Backup.SavedDirectory is not null || Backup.NeedsReload;
-        if(!Backup.Close()) return;
-        if(reload) await Overview.RefreshAsync(ct);
+        await CloseSettingsReviewAsync(Backup.CanClose,reload,Backup.Close,ct);
+    }
+    private async Task CloseSettingsReviewAsync(bool canClose,bool reload,Func<bool> close,CancellationToken ct)
+    {
+        if(!canClose || _closingReviewForReload)return;
+        if(!reload){close();return;}
+        long generation=_selectionGeneration;
+        // Close publishes synchronous notifications. Keep every competing review
+        // blocked and discard old evidence before those notifications are raised.
+        _closingReviewForReload=true;
+        Overview.InvalidateSnapshotBeforeReviewClose();
+        bool closed;
+        try { closed=close(); }
+        finally { _closingReviewForReload=false; }
+        if(closed && generation==_selectionGeneration)
+            await Overview.RefreshAsync(ct);
+        NotifySessionChanged();
     }
     private void NotifyBackupCommands()
     {
@@ -317,7 +329,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     public System.Windows.Input.ICommand OpenHistoricalCommand { get; }
     public System.Windows.Input.ICommand OpenHistoricalRangeCommand { get; }
     public System.Windows.Input.ICommand CloseHistoricalRangeCommand { get; }
-    public bool IsReviewOpen => Overview.IsSavingTheme || Diagnostics.IsBusy || Inspection.IsOpen || Schedule.IsOpen || Backup.IsOpen || CatchUp.IsOpen || Policy.IsOpen || Historical.IsOpen || HistoricalRange.IsOpen || HistoricalSingle.IsOpen || DefaultStatus.IsOpen || AttendanceClock.IsOpen || MonthlyExportSchedule.IsOpen;
+    public bool IsReviewOpen => _closingReviewForReload || Overview.IsSavingTheme || Diagnostics.IsBusy || Inspection.IsOpen || Schedule.IsOpen || Backup.IsOpen || CatchUp.IsOpen || Policy.IsOpen || Historical.IsOpen || HistoricalRange.IsOpen || HistoricalSingle.IsOpen || DefaultStatus.IsOpen || AttendanceClock.IsOpen || MonthlyExportSchedule.IsOpen;
     private static bool Authorized(NativeIdentity? actor) => actor is not null &&
         AlTamam.Domain.Policies.RoleAuthorizationPolicy.CanExecuteClosedDayEmergencyOverride(actor.Role);
     private bool HasCatchUpAccess => _backend is not null && Authorized(_liveActor?.Invoke());
