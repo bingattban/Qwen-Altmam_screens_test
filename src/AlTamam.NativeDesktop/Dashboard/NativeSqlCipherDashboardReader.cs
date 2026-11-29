@@ -21,7 +21,7 @@ public sealed class NativeSqlCipherDashboardReader(
     : INativeDashboardReader, INativeDashboardContinuationReader, INativePersonLookupReader, INativeAttendanceReviewBackend,
       INativeMonthlyAttendanceReader, INativeMonthlyCellDetailsReader, INativeClosedDayCorrectionBackend, INativeHistoricalRangeBackend, INativeAdministrativeCatchUpBackend, INativeClosedDayPolicyBackend,
       INativeMonthlyExcelExportBackend, INativeMonthlyExcelProgressBackend, INativePersonnelDirectoryReader,
-      INativePersonnelMutationBackend, INativeCustomFieldValueReader, INativePersonnelMovementBackend, INativeMovementArchiveBackend,
+      INativePersonnelMutationBackend, INativeCustomFieldValueReader, INativeCustomFieldValueWriter, INativePersonnelMovementBackend, INativeMovementArchiveBackend,
       INativeRosterRemovalBackend, INativePersonnelSeparationBackend, INativeSeparationArchiveBackend, INativeArchivedReturnBackend, INativeSiteCatalogBackend, INativeStatusCatalogBackend, INativeSiteRetirementBackend, INativeBulkInternalTransferBackend, INativeBulkExternalTransferBackend, INativeExcelPersonnelImportBackend,
       INativeImportOutcomeHistoryBackend, INativePersonnelReportReader, INativeHistoricalPeriodReader,
       INativePersonnelGroupReportReader, INativePersonnelGroupExcelBackend, INativeIndividualExcelBackend, INativeAuditReader, INativeAuditDetailReader, INativeAuditEditBackend, INativeAuditHistoryReader, INativeAccountReader, INativeAccountCreateBackend, INativeAccountLifecycleBackend, INativeSettingsOverviewReader, INativeManualBackupBackend, INativeBackupScheduleBackend, INativeMonthlyExportScheduleBackend, INativeAttendanceClockBackend, INativeDefaultStatusBackend, INativeBackupInspectionBackend, INativeProgramDiagnosticsBackend, INativeThemeBackend, INativeRosterLayoutReader, INativeRosterColumnMutationBackend, INativeAttendanceDraftReader, INativeAttendanceDraftWriter, INativeAttendanceDraftDeleter
@@ -3485,6 +3485,44 @@ public sealed class NativeSqlCipherDashboardReader(
             RequiredText(data,"personId"),RequiredNumber(data,"revision"),
             RequiredText(data,"displayName"),RequiredText(data,"serviceNumberA"),
             RequiredBoolean(data,"active"),checked((int)RequiredNumber(data,"organizationalStatus")),fields);
+    }
+
+    // The reviewed evidence travels with the original canonical command.
+    // The writer compares it inside its SQLCipher transaction before any update.
+    public async Task<NativeCustomFieldValueReceipt> CommitCustomFieldValuesAsync(NativeIdentity actor,
+        NativeCustomFieldValueReview review,string operationId,CancellationToken ct=default)
+    {
+        using var nativeOperation = operations.Enter();
+        if(review is null || !review.Snapshot.Matches(actor,review.Snapshot.PersonId,review.Snapshot.Revision) ||
+            review.Snapshot.Revision==long.MaxValue || review.Changes.Count is <1 or >64 ||
+            !Guid.TryParseExact(operationId,"N",out _))
+            throw new InvalidDataException("Invalid reviewed custom value operation.");
+        await VerifyPersonnelManagerAsync(actor,ct).ConfigureAwait(false);
+        var principal=await ResolveSitesPrincipalAsync(actor,ct).ConfigureAwait(false);
+        using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct,principal.SessionRevocation);
+        var values=new JsonObject();
+        var reviewedFields=new JsonObject();
+        foreach(var change in review.Changes)
+        {
+            values.Add(change.ColumnId,change.NewValue);
+            reviewedFields.Add(change.ColumnId,new JsonObject{
+                ["caption"]=change.Caption,["fieldType"]=change.Before.FieldType,
+                ["displayOrder"]=change.Before.DisplayOrder,["oldValue"]=change.OldValue,["newValue"]=change.NewValue});
+        }
+        var payload=new JsonObject{
+            ["personId"]=review.Snapshot.PersonId,["expectedRevision"]=review.Snapshot.Revision,
+            ["values"]=values,["reviewedFields"]=reviewedFields,["operationId"]=operationId};
+        await VerifyPersonnelManagerAsync(actor,lifetime.Token).ConfigureAwait(false);
+        lifetime.Token.ThrowIfCancellationRequested();
+        var response=await new AlTamam.Application.Roster.RosterAuthorizedCommands(database,services.Time)
+            .UpdateCustomFieldValuesAsync(principal,payload,lifetime.Token).ConfigureAwait(false);
+        await VerifyPersonnelManagerAsync(actor,lifetime.Token).ConfigureAwait(false);
+        lifetime.Token.ThrowIfCancellationRequested();
+        var result=RequiredObject(response,"UpdateCustomFieldValues(native)");
+        var receipt=new NativeCustomFieldValueReceipt(RequiredText(result,"personId"),
+            RequiredNumber(result,"revision"),checked((int)RequiredNumber(result,"changedCount")));
+        if(!receipt.Matches(review))throw new InvalidDataException("Custom value receipt mismatch.");
+        return receipt;
     }
 
     public async Task<NativePersonnelProfile> ReadProfileAsync(
