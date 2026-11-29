@@ -300,6 +300,97 @@ public sealed class NativeSettingsOverviewPhase12Tests
         Assert.Null(settings.Backup.Receipt);
     }
 
+    [Theory]
+    [InlineData("backup",false)]
+    [InlineData("schedule",false)]
+    [InlineData("monthly",false)]
+    [InlineData("clock",false)]
+    [InlineData("default",false)]
+    [InlineData("backup",true)]
+    [InlineData("schedule",true)]
+    [InlineData("monthly",true)]
+    [InlineData("clock",true)]
+    [InlineData("default",true)]
+    public async Task Closing_saved_settings_review_revokes_old_snapshot_before_observers_and_refreshes(string kind,bool cancel)
+    {
+        var page=new SettingsPageViewModel();
+        var initial=Data(Actor) with {DefaultStatusChoices=new NativeDefaultStatusChoice[]{new("STS-PRESENT","موجود")}};
+        var reader=new Reader{Pending=Task.FromResult(initial)};
+        var backend=new CloseProbe();
+        page.Overview.Attach(reader,()=>Actor,()=>!page.IsReviewOpen);
+        page.Diagnostics.Attach(new DiagnosticProbe(),()=>Actor,()=>!page.IsReviewOpen && !page.Overview.IsLoading);
+        page.AttachManualBackup(backend,()=>Actor);
+        page.AttachBackupSchedule(backend,()=>Actor);
+        page.AttachMonthlyExportSchedule(backend,()=>Actor);
+        page.AttachAttendanceClock(backend,()=>Actor);
+        page.AttachDefaultStatus(backend,()=>Actor);
+        await page.Overview.RefreshAsync();
+        Func<bool> isOpen;Func<CancellationToken,Task> close;
+        switch(kind)
+        {
+            case "backup":
+                Assert.True(page.OpenBackupReview(System.IO.Path.GetTempPath()));
+                await page.Backup.ConfirmAsync();Assert.NotNull(page.Backup.SavedDirectory);
+                isOpen=()=>page.Backup.IsOpen;close=page.CloseBackupAsync;break;
+            case "schedule":
+                page.OpenSchedule();page.Schedule.Time="17:00";page.Schedule.Preview();
+                await page.Schedule.ConfirmAsync();Assert.NotNull(page.Schedule.Receipt);
+                isOpen=()=>page.Schedule.IsOpen;close=page.CloseScheduleAsync;break;
+            case "monthly":
+                page.OpenMonthlyExport();page.MonthlyExportSchedule.Enabled=true;
+                page.MonthlyExportSchedule.Directory=System.IO.Path.GetTempPath();
+                page.MonthlyExportSchedule.Preview();await page.MonthlyExportSchedule.ConfirmAsync();
+                Assert.NotNull(page.MonthlyExportSchedule.Receipt);
+                isOpen=()=>page.MonthlyExportSchedule.IsOpen;close=page.CloseMonthlyExportAsync;break;
+            case "clock":
+                page.OpenClock(NativeAttendanceClockKind.Due);page.AttendanceClock.Time="07:30";
+                page.AttendanceClock.Preview();await page.AttendanceClock.ConfirmAsync();
+                Assert.NotNull(page.AttendanceClock.Receipt);
+                isOpen=()=>page.AttendanceClock.IsOpen;close=page.CloseClockAsync;break;
+            default:
+                page.OpenDefaultStatus();page.DefaultStatus.Selected=page.DefaultStatus.Choices[0];
+                page.DefaultStatus.Preview();await page.DefaultStatus.ConfirmAsync();
+                Assert.NotNull(page.DefaultStatus.Receipt);
+                isOpen=()=>page.DefaultStatus.IsOpen;close=page.CloseDefaultStatusAsync;break;
+        }
+        Assert.True(isOpen());
+        bool observed=false,gate=false,stale=false,competing=false;
+        page.Overview.PropertyChanged+=(_,_)=>
+        {
+            if(observed || isOpen() || page.Overview.IsLoading)return;
+            observed=true;gate=page.IsReviewOpen;stale=page.Overview.Snapshot is not null;
+            competing=page.CanOpenBackup || page.CanOpenInspection || page.Diagnostics.CanRun;
+            page.OpenBackupReview();
+        };
+        var pending=new TaskCompletionSource<NativeSettingsOverview>(TaskCreationOptions.RunContinuationsAsynchronously);
+        reader.Pending=pending.Task;
+        using var ct=new CancellationTokenSource();
+        if(cancel)ct.Cancel();
+        var closing=close(ct.Token);
+        Assert.True(observed);Assert.True(gate);Assert.False(stale);Assert.False(competing);
+        Assert.False(page.Backup.IsOpen);Assert.Null(page.Overview.Snapshot);
+        if(!cancel)
+        {
+            Assert.True(page.Overview.IsLoading);Assert.Equal(2,reader.Reads);
+            pending.SetResult(initial with {BackupTime="17:00"});
+        }
+        await closing;
+        Assert.False(page.IsReviewOpen);Assert.False(page.Overview.IsLoading);
+        if(cancel){Assert.Null(page.Overview.Snapshot);Assert.Equal(1,reader.Reads);Assert.False(page.CanOpenBackup);}
+        else Assert.Equal("17:00",page.Overview.Snapshot!.BackupTime);
+    }
+
+    private sealed class CloseProbe:INativeManualBackupBackend,INativeBackupScheduleBackend,
+        INativeMonthlyExportScheduleBackend,INativeAttendanceClockBackend,INativeDefaultStatusBackend
+    {
+        public Task<NativeManualBackupReceipt> CreateManualBackupAsync(NativeIdentity actor,string directory,CancellationToken ct=default)=>throw new InvalidOperationException("No backup expected");
+        public Task<string> SaveBackupDirectoryAsync(NativeIdentity actor,string directory,CancellationToken ct=default)=>Task.FromResult(directory);
+        public Task<NativeBackupScheduleReceipt> SaveBackupScheduleAsync(NativeIdentity actor,NativeBackupScheduleIntent intent,CancellationToken ct=default)=>Task.FromResult(new NativeBackupScheduleReceipt(intent.Enabled,intent.Time,intent.RetentionCount));
+        public Task<NativeAutomaticMonthlyExcelState> SaveMonthlyExportScheduleAsync(NativeIdentity actor,NativeMonthlyExportScheduleIntent intent,CancellationToken ct=default)=>Task.FromResult(new NativeAutomaticMonthlyExcelState(intent.Enabled,intent.Time,intent.Directory,"",""));
+        public Task<NativeAttendanceSettingsState> SaveAttendanceClockAsync(NativeIdentity actor,NativeAttendanceClockIntent intent,CancellationToken ct=default)=>Task.FromResult(intent.Before with{DueTime=intent.Time});
+        public Task<NativeAttendanceSettingsState> SaveDefaultStatusAsync(NativeIdentity actor,NativeDefaultStatusIntent intent,CancellationToken ct=default)=>Task.FromResult(intent.Before with{DefaultStatusId=intent.Choice.Id,DefaultStatusName=intent.Choice.Name,Configured=true});
+    }
+
     private sealed class PickerProbe:INativeManualBackupBackend,INativeBackupInspectionBackend
     {
         public Task<NativeManualBackupReceipt> CreateManualBackupAsync(NativeIdentity actor,string directory,CancellationToken ct=default)=>throw new InvalidOperationException("No write expected");
