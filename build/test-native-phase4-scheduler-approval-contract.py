@@ -144,6 +144,22 @@ def problems(contents):
         need("catchup_admission_tests",token)
     need("historical_admission_tests","Historical_read_never_dispatches_after_observer_invalidation")
     need("historical_admission_tests","Historical_correction_never_dispatches_after_observer_invalidation")
+    need("historical_admission_tests","Historical_child_close_revokes_old_evidence_before_observers_and_readback")
+    need("historical_admission","internal void InvalidateEvidenceBeforeChildClose()=>ClearEvidence();")
+    need("settings_vm","()=>_closingHistoricalForReload || HistoricalRange.IsOpen || HistoricalSingle.IsOpen")
+    for review in ("HistoricalRange","HistoricalSingle"):
+        need("settings_vm","await CloseHistoricalReviewAsync("+review+".CanClose,reload,"+review+".Close,ct);")
+    historical_close=contents["settings_vm"].split("private async Task CloseHistoricalReviewAsync(",1)
+    if len(historical_close)!=2:
+        errors.append("Missing historical child close/readback admission")
+    else:
+        body=historical_close[1].split("private void OpenPolicy(",1)[0]
+        tokens=("_closingHistoricalForReload=true;", "Historical.InvalidateEvidenceBeforeChildClose();",
+                "try { closed=close(); }", "finally { _closingHistoricalForReload=false; }",
+                "if(closed && generation==_selectionGeneration)", "await Historical.ReadAsync(ct);")
+        positions=[body.find(token) for token in tokens]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append("Historical evidence must be revoked under scope lock before child close")
     for key,method,notification,gate,dispatch in (
         ("range_admission","LoadChoicesAsync(CancellationToken","Notify();","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;","await _catalogue.ReadCorrectionChoicesAsync"),
         ("range_admission","PreviewAsync(CancellationToken","Notify();","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;","await _backend.PreviewRangeAsync"),
@@ -991,6 +1007,11 @@ if __name__=="__main__":
         ("range_admission","if (linked.IsCancellationRequested || !ContextValid())"),
         ("closed_vm","if (ct.IsCancellationRequested || !ContextValid())"),
         ("historical_admission_tests","Historical_correction_never_dispatches_after_observer_invalidation"),
+        ("historical_admission_tests","Historical_child_close_revokes_old_evidence_before_observers_and_readback"),
+        ("historical_admission","internal void InvalidateEvidenceBeforeChildClose()=>ClearEvidence();"),
+        ("settings_vm","()=>_closingHistoricalForReload || HistoricalRange.IsOpen || HistoricalSingle.IsOpen"),
+        ("settings_vm","Historical.InvalidateEvidenceBeforeChildClose();"),
+        ("settings_vm","_closingHistoricalForReload=true;"),
         ("closed_service","verifiedDays.Add(live);"),
         ("range_contract","SpanDays is >= 1 and <= 62 && To <= today"),
         ("range_contract","day.BusinessDate <= previous"),
