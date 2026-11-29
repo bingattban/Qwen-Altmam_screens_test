@@ -392,8 +392,19 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
                     : "الإعدادات المحفوظة متاحة حسب صلاحيات الحساب. إعداد أوقات التمام والتصحيح التاريخي للإدارة فقط.";
             if(Overview.CanRead)
                 return "لم تتوفر قراءة مؤكدة للإعدادات. استخدم تحديث الإعدادات.";
-            if(HasHistoricalAccess || HasCatchUpAccess || HasPolicyAccess)
-                return "خدمات المراجعة الإدارية المرتبطة متاحة حسب الصلاحية؛ قراءة الإعدادات العامة غير متاحة.";
+            // A connected administrative service can have a live session even
+            // when the general overview reader is not attached.
+            var actor = _liveActor?.Invoke() ?? _policyActor?.Invoke() ?? _historicalActor?.Invoke();
+            if(actor is not null && !Authorized(actor))
+                return "لا تملك صلاحية المراجعات الإدارية؛ قراءة الإعدادات العامة غير متاحة.";
+            if(HasHistoricalAccess)
+                return "البحث التاريخي وتصحيح فترة محددة متاح للإدارة؛ قراءة الإعدادات العامة غير متاحة.";
+            if(HasCatchUpAccess && HasPolicyAccess)
+                return "استدراك التحضير الناقص والتحكم في إذن التصحيح الاستثنائي متاح للإدارة؛ قراءة الإعدادات العامة غير متاحة.";
+            if(HasPolicyAccess)
+                return "التحكم في إذن التصحيح الاستثنائي متاح للإدارة؛ قراءة الإعدادات العامة غير متاحة.";
+            if(HasCatchUpAccess)
+                return "استدراك التحضير الناقص متاح للإدارة؛ قراءة الإعدادات العامة غير متاحة.";
             return "لم يتم تسجيل الدخول أو ربط جلسة معتمدة بخدمات الإعدادات.";
         }
     }
