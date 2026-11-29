@@ -373,6 +373,14 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
 
     private void HideRows(string error)
     {
+        // Revoke the old row scope before child-close notifications can reenter.
+        _connected = false;
+        _loading = false;
+        _error = error;
+        _hasNext = false;
+        _total = 0;
+        _rows = [];
+        _columns = [];
         CloseProfile();
         Mutation.ForceCancel();
         Movement.ForceCancel();
@@ -390,13 +398,6 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         SiteCatalog.ForceCancel();
         StatusCatalog.ForceCancel();
         ColumnLayout.Clear();
-        _connected = false;
-        _loading = false;
-        _error = error;
-        _hasNext = false;
-        _total = 0;
-        _rows = [];
-        _columns = [];
         Changed(nameof(IsDataConnected), nameof(StatusMessage), nameof(LoadError),
             nameof(IsLoading), nameof(HasNext), nameof(TotalRows), nameof(Rows),
             nameof(CustomColumns), nameof(PageLabel));
@@ -406,9 +407,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
     public async Task RefreshAsync(CancellationToken ct = default)
     {
         if(ColumnLayout.IsOpen || Removal.IsOpen)return;
-        // Reloading a roster invalidates native report row references.
-        ReportHistory.Close();
-        GroupReport.Close();
+        // HideRows invalidates native report row references before notifying.
         var actor = _liveActor?.Invoke();
         if (_reader is null || actor is null ||
             !RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role))
@@ -427,16 +426,17 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         _pending?.Cancel();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending = linked;
-        HideRows("");
-        _loading = true;
-        Changed(nameof(IsLoading), nameof(StatusMessage));
         try
         {
+            HideRows("");
+            if (!CanContinueRosterRead(version, actor, linked.Token)) return;
+            _loading = true;
+            Changed(nameof(IsLoading), nameof(StatusMessage));
+            if (!CanContinueRosterRead(version, actor, linked.Token)) return;
             if (!_catalogueLoaded)
             {
                 var catalogue = await _reader.ReadPersonnelCatalogueAsync(actor, linked.Token);
-                if (version != _generation || linked.IsCancellationRequested ||
-                    _liveActor?.Invoke() != actor) return;
+                if (!CanContinueRosterRead(version, actor, linked.Token)) return;
                 if (catalogue.Sites.Count > 10000 ||
                     catalogue.Sites.Any(s => string.IsNullOrWhiteSpace(s.SiteId) ||
                         string.IsNullOrWhiteSpace(s.Name) || s.SiteId.Length > 128) ||
@@ -448,6 +448,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
                 Changed(nameof(SiteOptions));
             }
 
+            if (!CanContinueRosterRead(version, actor, linked.Token)) return;
             if (_status is < 0 or > 4 ||
                 (_site.Length > 0 && !_sites.Any(x => x.SiteId == _site)) ||
                 _term.Length > 100 || _term.Any(char.IsControl) ||
@@ -455,8 +456,7 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
                 throw new InvalidDataException("Invalid personnel filter.");
             var filter = new NativePersonnelFilter(_site, _term, _status, _page);
             var page = await _reader.ReadPageAsync(actor, filter, linked.Token);
-            if (version != _generation || linked.IsCancellationRequested ||
-                _liveActor?.Invoke() != actor) return;
+            if (!CanContinueRosterRead(version, actor, linked.Token)) return;
             Validate(page, filter);
 
             var projection = ProjectRosterPage(page);
@@ -474,17 +474,33 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested || ct.IsCancellationRequested)
         {
-            if (version == _generation) HideRows("");
+            CanContinueRosterRead(version, actor, linked.Token);
         }
         catch
         {
-            if (version == _generation)
+            if (CanContinueRosterRead(version, actor, linked.Token))
                 HideRows("تعذرت قراءة سجلات الأفراد المعتمدة؛ أُخفيت النتائج السابقة حماية للبيانات.");
         }
         finally
         {
             if (version == _generation) _pending = null;
         }
+    }
+
+    private bool CanContinueRosterRead(int version, NativeIdentity actor, CancellationToken ct)
+    {
+        if (version != _generation) return false;
+        if (_liveActor?.Invoke() != actor || _boundActor != actor)
+        {
+            Clear();
+            return false;
+        }
+        if (ct.IsCancellationRequested)
+        {
+            HideRows("");
+            return false;
+        }
+        return true;
     }
 
     public async Task SearchAsync(string? term, CancellationToken ct = default)
