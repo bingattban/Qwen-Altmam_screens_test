@@ -323,9 +323,15 @@ public sealed class NativePersonnelGroupReportViewModel : INotifyPropertyChanged
         _rosterPending = linked;
         _pagingBusy = true;
         _pageSelection = [];
-        InvalidateLoadedResult();
         try
         {
+            InvalidateLoadedResult();
+            if (!ReferenceEquals(_rosterPending, linked)) return;
+            if (!CanRead || _actor != actor || linked.IsCancellationRequested)
+            {
+                Close();
+                return;
+            }
             var result = await _pageReader(actor, page, linked.Token);
             if (!ReferenceEquals(_rosterPending, linked)) return;
             if (!CanRead) { Close(); return; }
@@ -349,9 +355,13 @@ public sealed class NativePersonnelGroupReportViewModel : INotifyPropertyChanged
         {
             if (ReferenceEquals(_rosterPending, linked))
             {
+                bool showError = CanRead && _actor == actor && !linked.IsCancellationRequested;
                 Close();
-                _error = "تعذر التحقق من صفحة الكشف؛ أعد فتح التقرير الجماعي.";
-                Changed();
+                if (showError && !_open)
+                {
+                    _error = "تعذر التحقق من صفحة الكشف؛ أعد فتح التقرير الجماعي.";
+                    Changed();
+                }
             }
         }
         finally
@@ -435,12 +445,16 @@ public sealed class NativePersonnelGroupReportViewModel : INotifyPropertyChanged
         _busy = true;
         _report = null;
         _error = "";
-        Changed();
         try
         {
+            Changed();
+            if (version != _generation) return;
+            if (!CanRead || _actor != actor) { Close(); return; }
+            if (linked.IsCancellationRequested) return;
             var result = await _backend.ReadGroupAsync(actor, request, linked.Token);
+            if (version != _generation) return;
+            if (!CanRead || _actor != actor) { Close(); return; }
             if (version != _generation || linked.IsCancellationRequested) return;
-            if (!CanRead) { Close(); return; }
             Validate(result, request);
             NativeReportFilterOption[] sites = [new("", "جميع المواقع"), ..result.AvailableSites];
             NativeReportFilterOption[] statuses = [new("", "جميع الحالات"), ..result.AvailableStatuses];
@@ -448,11 +462,16 @@ public sealed class NativePersonnelGroupReportViewModel : INotifyPropertyChanged
             if (!_statusOptions.SequenceEqual(statuses)) _statusOptions = statuses;
             _report = result;
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        {
+            if (version == _generation && (!CanRead || _actor != actor)) Close();
+        }
         catch
         {
             if (version == _generation)
             {
+                if (!CanRead || _actor != actor) { Close(); return; }
+                if (linked.IsCancellationRequested) return;
                 _report = null;
                 _error = "تعذر التحقق من التقرير الجماعي المعتمد؛ أُخفيت النتائج حماية للسجلات.";
             }
@@ -480,17 +499,16 @@ public sealed class NativePersonnelGroupReportViewModel : INotifyPropertyChanged
         ++_generation;
         _pending?.Cancel();
         _pending = null;
-        Excel.Close();
         _busy = false;
         _report = null;
         _error = "";
         _summaryPage = 1;
+        Excel.Close();
         Changed();
     }
 
     public void Close()
     {
-        Excel.Close();
         ++_generation;
         _pending?.Cancel();
         _pending = null;
@@ -509,6 +527,7 @@ public sealed class NativePersonnelGroupReportViewModel : INotifyPropertyChanged
         _movementType = 0;
         _summaryPage = 1;
         _report = null;
+        Excel.Close();
         Changed();
     }
 
