@@ -126,6 +126,24 @@ def check(files: dict[str, str]) -> list[str]:
     for token in ("DEFERRABLE INITIALLY DEFERRED", "failure.SqliteErrorCode",
                   "Deferred_commit_failure_rolls_back_session_and_audit_and_allows_retry"):
         require("issuance_tests",token,"Real SQLCipher deferred-commit regression required")
+    invalidation=files["vm"].split("private async Task InvalidateSessionAsync(",1)[-1].split("public async Task LogoutAsync(",1)[0]
+    sequence=("if (_active is not { } live || !Matches(prior, live) || _backend is null) return;",
+              "_isReady = false;", "ForgetSession(message);",
+              "await backend.RevokeSessionAsync(prior.SessionNonce, CancellationToken.None);",
+              "_isReady = true;", "catch", "أعد تشغيل البرنامج")
+    position=0
+    for token in sequence:
+        found=invalidation.find(token,position)
+        if found<0:
+            problems.append("Session invalidation cleanup order violated: "+token)
+            break
+        position=found+len(token)
+    if verify.count("await InvalidateSessionAsync(prior,") != 2:
+        problems.append("Both negative session resolution and read failure require exact cleanup")
+    refresh_only=refresh.split("private async Task InvalidateSessionAsync(",1)[0]
+    if refresh_only.count("await InvalidateSessionAsync(session,") != 1:
+        problems.append("Input refresh failure requires exact cleanup")
+    require("tests", "Invalidated_session_requires_exact_durable_cleanup_before_reentry", "Invalidation cleanup regression coverage required")
     logout=files["vm"].split("public async Task LogoutAsync(",1)[-1].split("private static bool Matches(",1)[0]
     forget=files["vm"].split("private void ForgetSession(",1)[-1].split("private void Fail(",1)[0]
     revoke=files["shared"].split("public async Task RevokeSessionAsync(",1)[-1].split("// ------------------------------------------------------------------ reads",1)[0]
@@ -191,6 +209,12 @@ if __name__ == "__main__":
         ("vm", "if (_active is { } live && Matches(prior, live))"),
         ("vm", "if (_active is not { } live || !Matches(session, live)) return;"),
         ("vm", "if (_active is { } live && Matches(session, live))"),
+        ("vm", "await InvalidateSessionAsync(prior,"),
+        ("vm", "await InvalidateSessionAsync(session,"),
+        ("vm", "if (_active is not { } live || !Matches(prior, live) || _backend is null) return;"),
+        ("vm", "ForgetSession(message);"),
+        ("vm", "await backend.RevokeSessionAsync(prior.SessionNonce, CancellationToken.None);"),
+        ("tests", "Invalidated_session_requires_exact_durable_cleanup_before_reentry"),
         ("vm", 'ForgetSession("");'),
         ("vm", "await backend.RevokeSessionAsync(session.SessionNonce, ct);"),
         ("vm", "_active = null;"),
