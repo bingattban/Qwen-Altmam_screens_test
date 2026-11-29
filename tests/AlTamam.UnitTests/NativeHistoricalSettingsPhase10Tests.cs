@@ -352,6 +352,80 @@ public sealed class NativeHistoricalSettingsPhase10Tests
         Assert.Equal(previews,fake.PreviewCalls);Assert.Empty(fake.Commits);Assert.Empty(fake.SingleCommits);
     }
 
+    [Theory]
+    [InlineData(false,"read")]
+    [InlineData(false,"cancel")]
+    [InlineData(false,"clear")]
+    [InlineData(true,"read")]
+    [InlineData(true,"cancel")]
+    [InlineData(true,"clear")]
+    public async Task Historical_child_close_revokes_old_evidence_before_observers_and_readback(bool single,string change)
+    {
+        var fake=new Fake();
+        var page=new SettingsPageViewModel();
+        page.AttachHistorical(fake,fake,fake,()=>Admin);
+        await Load(page);
+        Func<bool> childOpen;
+        Func<CancellationToken,Task> close;
+        if(single)
+        {
+            page.Historical.ToText=Iso(Day);
+            await page.Historical.ReadAsync();
+            await page.OpenHistoricalSingleAsync();
+            page.HistoricalSingle.SelectedStatusId="STS-ABSENT";
+            page.HistoricalSingle.Reason="تصحيح معتمد للسجل التاريخي";
+            await page.HistoricalSingle.PreviewSelectedAsync();
+            await page.HistoricalSingle.ConfirmAsync();
+            Assert.NotNull(page.HistoricalSingle.Receipt);
+            childOpen=()=>page.HistoricalSingle.IsOpen;
+            close=page.CloseHistoricalSingleAsync;
+        }
+        else
+        {
+            await page.OpenHistoricalRangeAsync();
+            page.HistoricalRange.SelectedStatusId="STS-ABSENT";
+            page.HistoricalRange.Reason="تصحيح معتمد للسجل التاريخي";
+            await page.HistoricalRange.PreviewAsync();
+            await page.HistoricalRange.ConfirmAsync();
+            Assert.NotNull(page.HistoricalRange.Receipt);
+            childOpen=()=>page.HistoricalRange.IsOpen;
+            close=page.CloseHistoricalRangeAsync;
+        }
+        var old=page.Historical.Evidence;
+        Assert.NotNull(old);Assert.True(childOpen());
+        var reads=fake.Reads;
+        bool observed=false,editable=true,canOpen=true,stale=true;
+        page.Historical.PropertyChanged+=(_,_) =>
+        {
+            if(observed || childOpen() || page.Historical.IsBusy)return;
+            observed=true;
+            editable=page.Historical.CanEdit;
+            canOpen=page.CanOpenHistoricalRange || page.CanOpenHistoricalSingle;
+            stale=page.Historical.Evidence is not null;
+            page.Historical.FromText="1900-01-01";
+            if(change=="clear")page.Clear();
+        };
+        using var ct=new CancellationTokenSource();
+        if(change=="cancel")ct.Cancel();
+        await close(ct.Token);
+        Assert.True(observed);Assert.False(editable);Assert.False(canOpen);Assert.False(stale);
+        Assert.False(childOpen());Assert.False(page.Historical.IsBusy);
+        Assert.Equal(reads+(change=="read"?1:0),fake.Reads);
+        if(change=="clear")
+        {
+            Assert.False(page.Historical.IsOpen);Assert.Null(page.Historical.Evidence);
+        }
+        else
+        {
+            Assert.True(page.Historical.CanEdit);
+            Assert.Equal(Iso(Day),page.Historical.FromText);
+            if(change=="cancel"){Assert.Null(page.Historical.Evidence);Assert.False(page.CanOpenHistoricalRange);}
+            else {Assert.NotNull(page.Historical.Evidence);Assert.NotSame(old,page.Historical.Evidence);Assert.True(page.CanOpenHistoricalRange);}
+        }
+        Assert.Equal(single?1:0,fake.SingleCommits.Count);
+        Assert.Equal(single?0:1,fake.Commits.Count);
+    }
+
     private sealed class OverviewProbe(Task<NativeSettingsOverview> pending):INativeSettingsOverviewReader
     {
         public Task<NativeSettingsOverview> ReadSettingsOverviewAsync(NativeIdentity actor,CancellationToken ct=default)=>pending;
