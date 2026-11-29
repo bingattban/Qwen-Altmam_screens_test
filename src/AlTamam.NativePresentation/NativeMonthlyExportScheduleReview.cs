@@ -62,7 +62,7 @@ public sealed class NativeMonthlyExportScheduleReview:INotifyPropertyChanged
     public bool IsBusy=>IsOpen && _busy;
     public bool NeedsReload=>IsOpen && _reload;
     public bool HasUnverifiedCommit=>IsOpen && _uncertain;
-    public bool CanEdit=>ContextValid && !_busy && !_attempted;
+    public bool CanEdit=>ContextValid && !_busy && !_attempted && !_reload;
     public bool CanConfirm=>CanEdit && _prepared is {} intent && _actor is {} actor && intent.IsValid(actor);
     public bool CanClose=>IsOpen && !_busy && !_uncertain;
     public string Error=>IsOpen?_error:"";
@@ -114,36 +114,52 @@ public sealed class NativeMonthlyExportScheduleReview:INotifyPropertyChanged
             _prepared is not {} intent || ct.IsCancellationRequested)return;
         long generation=++_generation;
         using var pending=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _pending=pending;_busy=_attempted=_uncertain=true;_error="";
+        bool dispatched=false;
+        _pending=pending;_busy=true;_error="";
         try
         {
             Notify();
             if (generation!=_generation)return;
             // Before dispatch there is no possible commit to reconcile.
-            if (pending.IsCancellationRequested || !ContextValid)
+            if (pending.IsCancellationRequested || !ContextValid || !ReferenceEquals(_prepared,intent))
             {
                 _prepared=null;_uncertain=false;_reload=true;
                 _error="لم يرسل طلب الحفظ. أغلق المراجعة وحدّث الإعدادات.";
                 return;
             }
+            _attempted=_uncertain=true;dispatched=true;
             var result=await backend.SaveMonthlyExportScheduleAsync(actor,intent,pending.Token);
-            if(generation!=_generation || !ContextValid)return;
+            if(generation!=_generation)return;
+            if(!ContextValid)
+            {
+                _error="تغيرت الإعدادات بعد إرسال الطلب. سجل الخروج وراجع الإعدادات وسجل العمليات.";
+                return;
+            }
             if(result is null || !intent.Matches(result) || pending.IsCancellationRequested)
                 throw new InvalidOperationException("Unverified monthly export setting receipt.");
             _receipt=result;_prepared=null;_uncertain=false;
         }
-        catch(NativeMonthlyExportScheduleRejectedException)
+        catch(NativeMonthlyExportScheduleRejectedException) when(dispatched)
         {
             if(generation==_generation && ContextValid)
             {
                 _reload=true;_prepared=null;_uncertain=false;
                 _error="رفضت الخدمة الإعداد. أغلق المراجعة لتحديث البيانات والتحقق من المجلد.";
             }
+            else if(generation==_generation && IsOpen)
+                _error="تغيرت الإعدادات بعد إرسال الطلب. سجل الخروج وراجع الإعدادات وسجل العمليات.";
         }
         catch
         {
-            if(generation==_generation && ContextValid)
-                _error="نتيجة الحفظ غير مؤكدة. لن تتكرر العملية تلقائيا؛ سجل الخروج وراجع الإعدادات وسجل العمليات.";
+            if(generation==_generation && IsOpen)
+            {
+                if(!dispatched)
+                {
+                    _prepared=null;_uncertain=false;_reload=true;
+                    _error="لم يرسل طلب الحفظ. أغلق المراجعة وحدّث الإعدادات.";
+                }
+                else _error="نتيجة الحفظ غير مؤكدة. لن تتكرر العملية تلقائيا؛ سجل الخروج وراجع الإعدادات وسجل العمليات.";
+            }
         }
         finally
         {
