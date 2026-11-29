@@ -640,12 +640,17 @@
     {
       "screenId": "screen_054",
       "routeKey": "Settings",
-      "reviewStatus": "partial",
+      "reviewStatus": "candidate",
       "evidence": [
         "src/AlTamam.NativeDesktop/Views/NativeSectionTemplates.xaml",
-        "src/AlTamam.NativePresentation/NativeSettingsOverview.cs"
+        "src/AlTamam.NativePresentation/NativeSettingsOverview.cs",
+        "src/AlTamam.NativeDesktop/Views/NativeManualBackupView.xaml",
+        "src/AlTamam.NativeDesktop/Views/NativeMonthlyExportScheduleView.xaml",
+        "src/AlTamam.NativePresentation/NativeProgramDiagnosticsViewModel.cs",
+        "src/AlTamam.NativePresentation/NativePageViewModels.cs",
+        "src/AlTamam.NativePresentation/NativeShellViewModel.cs"
       ],
-      "note": "Multiple settings implemented; automatic monthly Excel saved state now read from the original settings service. Explicit reviewed configuration and native canonical save added; original monthly scheduler now linked to native host startup/drain. Legacy settings panel compared: account/logout, backup folder and schedule, manual backup, monthly Excel, integrity, restore/reset have native surfaces. Attendance due/lock/default policy now exposed read-only for managers; independent reviewed due/lock clock writes added; eligible active default-status selection and reviewed canonical write added; full behavioral comparison and physical acceptance remain outstanding.",
+      "note": "Legacy renderSettings source comparison: account/product/role and canonical shell logout, on-demand native metadata, independent reviewed attendance due/lock/default writes for managers, shared folder picker and typed path review/recovery, backup schedule and retention/manual verified backup, independent monthly Excel configuration/disable and original scheduler startup/drain, standalone integrity, inspect/preview/restore/reset, and native theme all have implementation surfaces. Deliberate differences: on-demand metadata, explicit reviewed independent writes, no automatic folder modal, monthly disabled controls remain available, canonical shell logout. Requires role-by-role physical Windows interaction, readback, error/cancel and recovery evidence; not functional parity or production acceptance.",
       "functionalParityVerified": false
     },
     {
