@@ -77,6 +77,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     private Func<NativeIdentity?>? _backupActor;
     private long _selectionGeneration;
     private bool _closingReviewForReload;
+    private bool _closingHistoricalForReload;
     public SettingsPageViewModel() : base(NativeScreen.Settings, "الإعدادات")
     {
         CloseInspectionCommand=new NativeCommand(_=>Inspection.Close(),_=>Inspection.IsOpen);
@@ -393,7 +394,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     private void OpenHistorical()
     {
         if (CanOpenHistorical && _historicalReader is not null && _historicalActor is not null)
-            Historical.Open(_historicalReader,_historicalActor,()=>HistoricalRange.IsOpen || HistoricalSingle.IsOpen);
+            Historical.Open(_historicalReader,_historicalActor,()=>_closingHistoricalForReload || HistoricalRange.IsOpen || HistoricalSingle.IsOpen);
     }
 
     public async Task OpenHistoricalRangeAsync(CancellationToken ct=default)
@@ -407,12 +408,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     public async Task CloseHistoricalRangeAsync(CancellationToken ct=default)
     {
         bool reload=HistoricalRange.Receipt is not null || HistoricalRange.NeedsPeriodReload;
-        if (!HistoricalRange.Close()) return;
-        if (reload)
-        {
-            Historical.InvalidateEvidence();
-            await Historical.ReadAsync(ct);
-        }
+        await CloseHistoricalReviewAsync(HistoricalRange.CanClose,reload,HistoricalRange.Close,ct);
     }
 
     public async Task OpenHistoricalSingleAsync(CancellationToken ct=default)
@@ -426,12 +422,24 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     public async Task CloseHistoricalSingleAsync(CancellationToken ct=default)
     {
         bool reload=HistoricalSingle.Receipt is not null || HistoricalSingle.NeedsPeriodReload;
-        if (!HistoricalSingle.Close()) return;
-        if (reload)
-        {
-            Historical.InvalidateEvidence();
+        await CloseHistoricalReviewAsync(HistoricalSingle.CanClose,reload,HistoricalSingle.Close,ct);
+    }
+
+    private async Task CloseHistoricalReviewAsync(bool canClose,bool reload,Func<bool> close,CancellationToken ct)
+    {
+        if(!canClose || _closingHistoricalForReload)return;
+        if(!reload){close();return;}
+        long generation=_selectionGeneration;
+        // The child closes synchronously and raises notifications. Keep the
+        // parent scope locked and revoke old evidence before any observer runs.
+        _closingHistoricalForReload=true;
+        Historical.InvalidateEvidenceBeforeChildClose();
+        bool closed;
+        try { closed=close(); }
+        finally { _closingHistoricalForReload=false; }
+        if(closed && generation==_selectionGeneration)
             await Historical.ReadAsync(ct);
-        }
+        Historical.NotifyScopeChanged();
     }
 
     private void OpenPolicy(bool enabled)
