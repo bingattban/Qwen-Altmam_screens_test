@@ -231,6 +231,22 @@ def problems(contents):
     need("theme_vm","if(IsLoading || IsSavingTheme || _canRefresh?.Invoke()==false) return;")
     need("overview_tests","Overview_rejects_overlapping_refresh_and_preserves_snapshot_during_diagnostics")
     need("overview_tests","Overview_publishes_loading_before_observers_can_reenter_or_open_review")
+    need("overview_tests","Closing_saved_settings_review_revokes_old_snapshot_before_observers_and_refreshes")
+    need("settings_vm","public bool IsReviewOpen => _closingReviewForReload ||")
+    for review in ("Backup","Schedule","MonthlyExportSchedule","AttendanceClock","DefaultStatus"):
+        need("settings_vm","await CloseSettingsReviewAsync("+review+".CanClose,reload,"+review+".Close,ct);")
+    close=contents["settings_vm"].split("private async Task CloseSettingsReviewAsync(",1)
+    if len(close)!=2:
+        errors.append("Missing settings close/readback admission")
+    else:
+        body=close[1].split("private void NotifyBackupCommands()",1)[0]
+        tokens=("_closingReviewForReload=true;", "Overview.InvalidateSnapshotBeforeReviewClose();",
+                "try { closed=close(); }", "finally { _closingReviewForReload=false; }",
+                "if(closed && generation==_selectionGeneration)", "await Overview.RefreshAsync(ct);")
+        positions=[body.find(token) for token in tokens]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append("Settings must invalidate old evidence under close gate before readback")
+    need("theme_vm","internal void InvalidateSnapshotBeforeReviewClose()\n    {\n        _snapshot=null; _bound=null;\n    }")
     need("overview_tests","Overview_rechecks_session_and_generation_after_loading_notification")
     refresh=contents["theme_vm"].split("public async Task RefreshAsync(",1)
     if len(refresh)!=2:
@@ -889,6 +905,11 @@ if __name__=="__main__":
         ("theme_vm","if(IsLoading || IsSavingTheme || _canRefresh?.Invoke()==false) return;"),
         ("theme_vm","_pending=pending; _loading=true;"),
         ("overview_tests","Overview_publishes_loading_before_observers_can_reenter_or_open_review"),
+        ("settings_vm","public bool IsReviewOpen => _closingReviewForReload ||"),
+        ("settings_vm","Overview.InvalidateSnapshotBeforeReviewClose();"),
+        ("settings_vm","if(closed && generation==_selectionGeneration)"),
+        ("theme_vm","internal void InvalidateSnapshotBeforeReviewClose()\n    {\n        _snapshot=null; _bound=null;\n    }"),
+        ("overview_tests","Closing_saved_settings_review_revokes_old_snapshot_before_observers_and_refreshes"),
         ("overview_tests","Overview_rechecks_session_and_generation_after_loading_notification"),
         ("settings_vm","public bool CanOpenHistorical => HasHistoricalAccess && !IsReviewOpen && !Overview.IsLoading;"),
         ("settings_shell","ReferenceEquals(refresh,_settingsEntryRefresh) && Settings.CanOpenHistorical"),
