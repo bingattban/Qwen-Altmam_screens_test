@@ -787,9 +787,20 @@
       "reviewStatus": "partial",
       "evidence": [
         "src/AlTamam.NativeDesktop/Views/NativePersonnelDirectoryView.xaml",
-        "src/AlTamam.NativeDesktop/Views/NativeAttendanceReviewView.xaml"
+        "src/AlTamam.NativeDesktop/Views/NativeAttendanceReviewView.xaml",
+        "src/AlTamam.WebUI/screens/SharedScreens/ConfirmationAndWarning/index.html",
+        "src/AlTamam.WebUI/assets/js/admin-settings.js",
+        "src/AlTamam.WebUI/assets/js/functional-screens.js",
+        "src/AlTamam.NativePresentation/NativeAttendanceReviewViewModel.cs",
+        "src/AlTamam.NativePresentation/NativePersonnelMutationViewModel.cs",
+        "src/AlTamam.NativePresentation/NativeRosterLayoutViewModel.cs",
+        "src/AlTamam.NativePresentation/NativeAdministrativeCatchUpReview.cs",
+        "src/AlTamam.NativePresentation/NativeBackupScheduleReview.cs",
+        "src/AlTamam.NativeDesktop/MainWindow.xaml.cs",
+        "src/AlTamam.NativeDesktop/Views/NativeFullResetDialog.cs",
+        "build/test-native-restore-host-contract.py"
       ],
-      "note": "Multiple feature-specific pickers/reviews exist; shared legacy route scope requires explicit comparison.",
+      "note": "Legacy shared shell has no independent writer; feature-owned confirmations reviewed through Phase 12.08g.9l; restore final approval rechecks original review, current page and cancellation after the modal dialog. Legacy admin-settings.js also has editCustomValues -> UpdateCustomFieldValues (per-person custom values, distinct from column definition edits). Matching native reviewed value editor is not yet confirmed; compare its canonical action and explicit old/new-value review before candidate closure. Physical parity remains unverified.",
       "functionalParityVerified": false
     },
     {
