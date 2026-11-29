@@ -83,6 +83,33 @@ def problems(files):
         "CommittedAndClosed", "CanConfirm",
     ):
         require("vm", token)
+    for token in ("interface INativeCustomFieldValueReader", "personId!=expectedPersonId",
+                  "revision!=expectedRevision", "!active || organizationalStatus!=1",
+                  'StartsWith("FLD-SYS-",StringComparison.OrdinalIgnoreCase)',
+                  "fields.Count>64", "Array.AsReadOnly(copy)", "Actor==actor && PersonId==personId && Revision==revision"):
+        require("contracts",token)
+    custom_read = files["backend"].split("public async Task<NativeCustomFieldValueSnapshot> ReadCustomFieldValuesAsync(",1)[-1].split("public async Task<NativePersonnelProfile> ReadProfileAsync(",1)[0]
+    ordered = ("using var nativeOperation = operations.Enter();",
+               "await VerifyPersonnelManagerAsync(actor,ct)", "ResolveSitesPrincipalAsync(actor,ct)",
+               "CreateLinkedTokenSource(ct,principal.SessionRevocation)",
+               ".GetPersonSummaryAsync(", "await VerifyPersonnelManagerAsync(actor,lifetime.Token)",
+               "lifetime.Token.ThrowIfCancellationRequested();",
+               'RequiredArray(data,"customColumns")', 'RequireObject(data["customFields"])',
+               "NativeCustomFieldValueSnapshot.Freeze(actor,personId,expectedRevision")
+    # Search after the previous match, since cancellation is checked both before and after read.
+    cursor=0
+    for token in ordered:
+        cursor=custom_read.find(token,cursor)
+        if cursor<0:
+            errors.append("Custom values read admission/evidence missing: "+token)
+            break
+        cursor+=len(token)
+    if any(token in custom_read for token in ("UpdateCustomFieldValuesAsync(", "ExecuteInWriteTransactionAsync(", "new SqliteConnection(")):
+        errors.append("Custom value evidence reader must not write.")
+    require("backend","INativeCustomFieldValueReader,")
+    require("backend","Unexpected custom value identifier.")
+    require("tests","Custom_value_evidence_freezes_values_by_stable_id_and_revision")
+    require("tests","Custom_value_evidence_rejects_stale_or_invalid_scope")
     require("tests", "Personnel_identity_rechecks_admission_after_notification")
     for method, boundary, ordered in (
         ("PreviewAsync", "public async Task ConfirmAsync(", (
@@ -169,6 +196,11 @@ if __name__ == "__main__":
         ("vm", "if (linked.IsCancellationRequested || CurrentDraft() != draft) return;"),
         ("vm", "if (linked.IsCancellationRequested || !ReferenceEquals(_preview, preview)"),
         ("tests", "Personnel_identity_rechecks_admission_after_notification"),
+        ("contracts", "revision!=expectedRevision"),
+        ("contracts", "Array.AsReadOnly(copy)"),
+        ("backend", "NativeCustomFieldValueSnapshot.Freeze(actor,personId,expectedRevision"),
+        ("backend", "Unexpected custom value identifier."),
+        ("tests", "Custom_value_evidence_rejects_stale_or_invalid_scope"),
         ("vm", "_unverifiedActor = actor"),
         ("vm", "ValidatePreview(authoritative, draft)"),
         ("directory", "Mutation.ForceCancel()"),
