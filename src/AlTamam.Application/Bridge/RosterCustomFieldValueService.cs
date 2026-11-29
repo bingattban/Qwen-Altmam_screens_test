@@ -30,13 +30,20 @@ public sealed class RosterCustomFieldValueService
     {
         string personId="";
         long expected=0;
-        JsonObject? values=null;
+        JsonObject? values=null,reviewedFields=null;
         try
         {
             personId=payload?["personId"]?.GetValue<string>()?.Trim()??"";
             try{expected=payload?["expectedRevision"]?.GetValue<long>()??0;}
             catch{expected=payload?["expectedRevision"]?.GetValue<int>()??0;}
             values=payload?["values"] as JsonObject;
+            if(payload?.ContainsKey("reviewedFields")==true)
+            {
+                reviewedFields=payload["reviewedFields"] as JsonObject;
+                if(reviewedFields is null || values is null || reviewedFields.Count!=values.Count ||
+                    values.Any(pair=>!reviewedFields.ContainsKey(pair.Key)))
+                    return BridgeHelpers.Error(BridgeErrorCodes.ValidationError,"المراجعة لا تطابق الأعمدة المطلوبة.");
+            }
         }
         catch(InvalidOperationException)
         {
@@ -54,7 +61,7 @@ public sealed class RosterCustomFieldValueService
                 "UpdateCustomFieldValues",actor.UserId,payload,ct).ConfigureAwait(false);
             if(replay is not null)return replay;
             var result=await SaveInTransactionAsync(c,tx,actor.UserId,actor.Username,personId,expected,
-                values,"تعديل بيانات الأعمدة الإضافية من شاشة إدارة القوة",ct,_clock)
+                values,"تعديل بيانات الأعمدة الإضافية من شاشة إدارة القوة",ct,_clock,reviewedFields)
                 .ConfigureAwait(false);
             if(!result.Success)return result;
             await MutationIdempotency.StoreAsync(c,tx,receipt,
@@ -63,10 +70,25 @@ public sealed class RosterCustomFieldValueService
         },ct).ConfigureAwait(false);
     }
 
+    private static bool MatchesReviewedField(JsonNode? evidence,string caption,int type,int order,string prior,string normalized)
+    {
+        try
+        {
+            return evidence is JsonObject row && row.Count==5 &&
+                row["caption"]?.GetValue<string>()==caption &&
+                row["fieldType"]?.GetValue<int>()==type &&
+                row["displayOrder"]?.GetValue<int>()==order &&
+                row["oldValue"]?.GetValue<string>()==prior &&
+                row["newValue"]?.GetValue<string>()==normalized;
+        }
+        catch(InvalidOperationException){return false;}
+        catch(FormatException){return false;}
+    }
+
     internal static async Task<BridgeResponse> SaveInTransactionAsync(
         SqliteConnection c,SqliteTransaction tx,string actorUserId,string actorUsername,
         string personId,long expectedRevision,JsonObject values,
-        string reason,CancellationToken ct,TimeProvider? clock=null)
+        string reason,CancellationToken ct,TimeProvider? clock=null,JsonObject? reviewedFields=null)
     {
         TimeProvider now=clock??TimeProvider.System;
         if(values.Count is <1 or >64)
@@ -101,7 +123,7 @@ public sealed class RosterCustomFieldValueService
             q.CommandText="""
                 SELECT d.ArabicCaption,d.FieldType,
                     (SELECT v.FieldValueText FROM CustomFieldValues v
-                     WHERE v.PersonId=$person AND v.FieldDefinitionId=d.FieldDefinitionId)
+                     WHERE v.PersonId=$person AND v.FieldDefinitionId=d.FieldDefinitionId),d.DisplayOrder
                 FROM CustomFieldDefinitions d
                 WHERE d.FieldDefinitionId=$field AND d.IsSystemProtected=0
                   AND d.ActiveFlag=1 AND d.VisibleFlag=1;
@@ -118,6 +140,11 @@ public sealed class RosterCustomFieldValueService
             if(!TryCanonicalize(raw,type,out string normalized))
                 return BridgeHelpers.Error(BridgeErrorCodes.ValidationError,
                     "قيمة العمود «"+caption+"» لا تطابق نوعه المحفوظ.");
+            if(reviewedFields is not null &&
+                (!MatchesReviewedField(reviewedFields[fieldId],caption,type,reader.GetInt32(3),prior??"",normalized) ||
+                 raw!=normalized || prior==normalized || (prior is null && normalized.Length==0)))
+                return BridgeHelpers.Error(BridgeErrorCodes.ConflictStale,
+                    "تغير تعريف العمود أو القيمة بعد المراجعة؛ لم تحفظ أي قيمة.");
             if(!string.Equals(prior??"",normalized,StringComparison.Ordinal))
                 updates.Add((fieldId,caption,prior,normalized));
         }

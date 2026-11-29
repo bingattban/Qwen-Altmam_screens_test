@@ -126,3 +126,17 @@ public sealed class NativeCustomFieldValueReview
         current.Name==Snapshot.Name && current.Number==Snapshot.Number &&
         current.Fields.SequenceEqual(Snapshot.Fields);
 }
+
+
+public interface INativeCustomFieldValueWriter
+{
+    Task<NativeCustomFieldValueReceipt> CommitCustomFieldValuesAsync(NativeIdentity actor,
+        NativeCustomFieldValueReview review,string operationId,CancellationToken ct=default);
+}
+
+public sealed record NativeCustomFieldValueReceipt(string PersonId,long Revision,int ChangedCount)
+{
+    public bool Matches(NativeCustomFieldValueReview review)=>
+        PersonId==review.Snapshot.PersonId && review.Snapshot.Revision<long.MaxValue &&
+        Revision==review.Snapshot.Revision+1 && ChangedCount==review.Changes.Count;
+}
