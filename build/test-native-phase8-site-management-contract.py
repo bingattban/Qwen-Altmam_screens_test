@@ -76,6 +76,16 @@ def failures(data):
         expect("sitesread", token)
     expect("integration", "CreateSiteAsync(")
 
+    expect("tests", "Site_catalogue_confirmation_rechecks_admission")
+    confirmation = data["vm"].split("public async Task ConfirmAsync(", 1)[-1].split("public void ", 1)[0]
+    ordered = ("Notify();", "if (version != _generation) return;",
+               "if (!CanRead) { ForceCancel(); return; }",
+               "if (linked.IsCancellationRequested || !ReferenceEquals(_reviewDraft, draft)",
+               "_attempted = true;", "await _backend.CreateSiteAsync(")
+    positions = [confirmation.find(token) for token in ordered]
+    if min(positions) < 0 or positions != sorted(positions):
+        errors.append("vm: unsafe confirmation admission order")
+
     for token in (
         "RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role)",
         "_liveActor?.Invoke() == actor",
@@ -171,6 +181,8 @@ if __name__ == "__main__":
         ("backend", "new AdminConfigurationService(database)"),
         ("backend", '["expectedRevision"] = revision'),
         ("vm", "_attempted = true"),
+        ("vm", "if (linked.IsCancellationRequested || !ReferenceEquals(_reviewDraft, draft)"),
+        ("tests", "Site_catalogue_confirmation_rechecks_admission"),
         ("vm", "_uncertainActor = actor"),
         ("admin", "SiteCatalog.AttachBackend("),
         ("shell", "Administration.SiteCatalog.ForceCancel()"),

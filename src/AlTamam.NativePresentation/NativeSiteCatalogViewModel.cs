@@ -149,6 +149,7 @@ public sealed class NativeSiteCatalogViewModel : INotifyPropertyChanged
 
     public async Task RefreshAsync(CancellationToken ct = default)
     {
+        if (_busy || _attempted || Retirement.IsOpen) return;
         if (!CanRead || _backend is null || _actor is not { } actor)
         {
             Close();
@@ -235,28 +236,37 @@ public sealed class NativeSiteCatalogViewModel : INotifyPropertyChanged
     public async Task ConfirmAsync(CancellationToken ct = default)
     {
         if (!CanConfirm || _backend is null || _actor is not { } actor ||
-            _reviewDraft is not { } draft) return;
+            _reviewDraft is not { } draft || ct.IsCancellationRequested) return;
         int version = ++_generation;
         _pending?.Cancel();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending = linked;
-        _attempted = true; // MUST precede first await of SQLCipher writer.
         _busy = true;
         _error = "";
         string operationId = Guid.NewGuid().ToString("N");
-        Notify();
         try
         {
+            Notify();
+            if (version != _generation) return;
+            if (!CanRead) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested || !ReferenceEquals(_reviewDraft, draft) || CurrentDraft() != draft || !_reviewing || Retirement.IsOpen)
+            {
+                InvalidateReview();
+                _error = "ألغي التأكيد قبل إرسال العملية؛ أعد المعاينة.";
+                return;
+            }
+            _attempted = true; // Only immediately before canonical dispatch.
             NativeSiteMutationReceipt receipt = draft.IsCreate
                 ? await _backend.CreateSiteAsync(actor, draft.NewName,
                     operationId, linked.Token)
                 : await _backend.RenameSiteAsync(actor, draft.SiteId,
                     draft.Revision, draft.NewName, operationId, linked.Token);
-            if (version != _generation || linked.IsCancellationRequested ||
-                !CanRead)
+            if (version != _generation) return;
+            if (linked.IsCancellationRequested || !CanRead)
             {
                 _uncertainActor = actor;
                 _uncertain = true;
+                if (!CanRead) ForceCancel();
                 return;
             }
             if (receipt is null ||
@@ -277,6 +287,13 @@ public sealed class NativeSiteCatalogViewModel : INotifyPropertyChanged
         {
             if (version == _generation)
             {
+                if (!CanRead) { ForceCancel(); return; }
+                if (!_attempted)
+                {
+                    InvalidateReview();
+                    _error = "ألغي التأكيد قبل إرسال العملية؛ أعد المعاينة.";
+                    return;
+                }
                 _uncertainActor = actor;
                 _uncertain = true;
                 _receipt = null;

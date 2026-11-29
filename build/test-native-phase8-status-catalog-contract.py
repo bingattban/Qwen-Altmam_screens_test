@@ -95,6 +95,16 @@ def check_all(files):
     ):
         need("integration", token)
 
+    need("tests", "Status_catalogue_confirmation_rechecks_admission")
+    confirmation = files["vm"].split("public async Task ConfirmAsync(", 1)[-1].split("public void ", 1)[0]
+    ordered = ("Notify();", "if (version != _generation) return;",
+               "if (!CanRead) { ForceCancel(); return; }",
+               "if (linked.IsCancellationRequested || !ReferenceEquals(_reviewDraft, draft)",
+               "_attempted = true;", "await _backend.CreateStatusAsync(")
+    positions = [confirmation.find(token) for token in ordered]
+    if min(positions) < 0 or positions != sorted(positions):
+        errors.append("vm: unsafe confirmation admission order")
+
     for token in (
         "RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role)",
         "_liveActor?.Invoke() == actor", "ReferenceEquals(current, row)",
@@ -184,6 +194,8 @@ if __name__ == "__main__":
         ("adapter", '["expectedRevision"] = revision'),
         ("canonical", "AutoAttendancePolicyService.DefaultStatusKey"),
         ("vm", "_attempted = true"),
+        ("vm", "if (linked.IsCancellationRequested || !ReferenceEquals(_reviewDraft, draft)"),
+        ("tests", "Status_catalogue_confirmation_rechecks_admission"),
         ("vm", "!IsDeactivating || _deactivateConfirmed"),
         ("admin", "StatusCatalog.AttachBackend("),
         ("shell", "Administration.StatusCatalog.ForceCancel()"),

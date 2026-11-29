@@ -270,18 +270,26 @@ public sealed class NativeStatusCatalogViewModel : INotifyPropertyChanged
     public async Task ConfirmAsync(CancellationToken ct = default)
     {
         if (!CanConfirm || _backend is null || _actor is not { } actor ||
-            _reviewDraft is not { } draft) return;
+            _reviewDraft is not { } draft || ct.IsCancellationRequested) return;
         int version = ++_generation;
         _pending?.Cancel();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending = linked;
-        _attempted = true; // Set before FIRST awaited SQLCipher mutation.
         _busy = true;
         _error = "";
         string operationId = Guid.NewGuid().ToString("N");
-        Notify();
         try
         {
+            Notify();
+            if (version != _generation) return;
+            if (!CanRead) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested || !ReferenceEquals(_reviewDraft, draft) || CurrentDraft() != draft || !_reviewing || (IsDeactivating && !_deactivateConfirmed))
+            {
+                InvalidateReview();
+                _error = "ألغي التأكيد قبل إرسال العملية؛ أعد المعاينة.";
+                return;
+            }
+            _attempted = true; // Only immediately before canonical dispatch.
             NativeStatusMutationReceipt receipt = draft.Action switch
             {
                 ActionKind.Create => await _backend.CreateStatusAsync(
@@ -295,11 +303,12 @@ public sealed class NativeStatusCatalogViewModel : INotifyPropertyChanged
                     operationId, linked.Token),
                 _ => throw new InvalidDataException("Unsupported status action.")
             };
-            if (version != _generation || linked.IsCancellationRequested ||
-                !CanRead)
+            if (version != _generation) return;
+            if (linked.IsCancellationRequested || !CanRead)
             {
                 _uncertainActor = actor;
                 _uncertain = true;
+                if (!CanRead) ForceCancel();
                 return;
             }
             bool create = draft.Action == ActionKind.Create;
@@ -326,6 +335,13 @@ public sealed class NativeStatusCatalogViewModel : INotifyPropertyChanged
         {
             if (version == _generation)
             {
+                if (!CanRead) { ForceCancel(); return; }
+                if (!_attempted)
+                {
+                    InvalidateReview();
+                    _error = "ألغي التأكيد قبل إرسال العملية؛ أعد المعاينة.";
+                    return;
+                }
                 _uncertainActor = actor;
                 _uncertain = true;
                 _receipt = null;

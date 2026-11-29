@@ -196,6 +196,64 @@ public sealed class NativeStatusCatalogPhase8Tests
         Assert.Equal(1, backend.Writes);
     }
 
+    [Theory]
+    [InlineData("create", "clear")]
+    [InlineData("create", "session")]
+    [InlineData("create", "cancel")]
+    [InlineData("update", "clear")]
+    [InlineData("update", "session")]
+    [InlineData("update", "cancel")]
+    [InlineData("deactivate", "clear")]
+    [InlineData("deactivate", "session")]
+    [InlineData("deactivate", "cancel")]
+    public async Task Status_catalogue_confirmation_rechecks_admission(string mode, string change)
+    {
+        var backend = new FakeBackend();
+        NativeIdentity? actor = Manager;
+        var vm = Create(backend, () => actor);
+        await vm.OpenAsync();
+        if (mode == "create")
+        {
+            vm.BeginCreate(); vm.DraftName = "حالة جديدة"; vm.DraftSymbol = "ط";
+        }
+        else if (mode == "update")
+        {
+            vm.BeginEdit(vm.Statuses[0]); vm.DraftName = "اسم جديد";
+        }
+        else vm.BeginDeactivate(vm.Statuses[1]);
+        vm.Review();
+        if (mode == "deactivate") vm.DeactivationConfirmed = true;
+        Assert.True(vm.CanConfirm);
+        int reads = backend.Reads;
+        using var ct = new CancellationTokenSource();
+        bool observed = false;
+        vm.PropertyChanged += (_, _) =>
+        {
+            if (observed || !vm.IsBusy) return;
+            observed = true;
+            if (change == "clear") vm.ForceCancel();
+            else if (change == "session") actor = Manager with { SessionNonce = "NEW" };
+            else ct.Cancel();
+        };
+        await vm.ConfirmAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(0, backend.Writes);
+        Assert.Equal(reads, backend.Reads);
+        Assert.False(vm.IsBusy);
+        Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Receipt);
+        Assert.False(vm.CanConfirm);
+        if (change == "cancel")
+        {
+            Assert.True(vm.IsOpen);
+            vm.Close();
+        }
+        Assert.False(vm.IsOpen);
+        actor = Manager;
+        await vm.OpenAsync();
+        Assert.True(vm.IsOpen); // No dispatch: do not lock the original session.
+    }
+
     private sealed class FakeBackend : INativeStatusCatalogBackend
     {
         public int Reads, Writes;
