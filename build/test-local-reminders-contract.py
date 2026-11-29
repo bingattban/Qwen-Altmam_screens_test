@@ -60,6 +60,36 @@ class ReminderContract(unittest.TestCase):
         self.assertIn('window.location.replace(relative.split("#")[0]', module)
         self.assertIn('new URL("reminders.js",source)', module)
 
+    def test_native_catalogue_reuses_original_read_only_service_and_exact_session(self):
+        native = ROOT / "src/AlTamam.NativeDesktop"
+        project = (native / "AlTamam.NativeDesktop.csproj").read_text(encoding="utf-8")
+        source = (HOST / "Reminders/LocalReminderService.cs").read_text(encoding="utf-8")
+        backend = (native / "Auth/NativeSqlCipherAuthenticationBackend.cs").read_text(encoding="utf-8")
+        contract = (ROOT / "src/AlTamam.NativePresentation/NativeReminderReadContracts.cs").read_text(encoding="utf-8")
+        self.assertIn('../AlTamam.DesktopHost/Reminders/LocalReminderService.cs',project)
+        read = source.split("ReadNativeCatalogueAsync(",1)[1].split("private async Task SaveAsync(",1)[0]
+        for token in ("Authorized(principal)", "principal.SessionRevocation", "_gate.WaitAsync",
+                      "ReadAsync(linked.Token)", "linked.Token.ThrowIfCancellationRequested()", "_gate.Release()"):
+            self.assertIn(token,read)
+        for token in ("SaveAsync(", "Delivered = true", "SystemSounds", "ExecuteAsync("):
+            self.assertNotIn(token,read)
+        method = backend.split("public async Task<NativeReminderCatalogue> ReadRemindersAsync(",1)[1].split("public Task RefreshIdleDeadlineAsync(",1)[0]
+        def valid(text):
+            tokens = ("_operations.Enter()", "_services.ResolveSessionAsync(actor.SessionNonce,ct)",
+                      "principal.SessionNonce!=actor.SessionNonce", "principal.SessionRevocation",
+                      "_reminders.ReadNativeCatalogueAsync(principal,linked.Token)",
+                      "_services.ResolveSessionAsync(actor.SessionNonce,linked.Token)",
+                      "current.SessionNonce!=actor.SessionNonce", "linked.Token.ThrowIfCancellationRequested()",
+                      "NativeReminderCatalogue.Freeze(actor")
+            positions = [text.find(token) for token in tokens]
+            return min(positions)>=0 and positions==sorted(positions)
+        self.assertTrue(valid(method))
+        for token in ("_operations.Enter()", "principal.SessionRevocation", "current.SessionNonce!=actor.SessionNonce",
+                      "NativeReminderCatalogue.Freeze(actor"):
+            self.assertFalse(valid(method.replace(token,"REMOVED")))
+        self.assertIn("Array.AsReadOnly(copy)",contract)
+        self.assertIn("items.Count>200",contract)
+
     def test_browser_module_is_syntax_checked_and_top_right(self):
         path = UI / "assets/js/reminders.js"
         js = path.read_text(encoding="utf-8")
