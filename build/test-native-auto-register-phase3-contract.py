@@ -74,6 +74,14 @@ def problems(data):
                   "await LoadAutoPolicyAsync(linked.Token);",
                   "if (!HasCurrentPolicyActor || _scheduledDue is not { } due)"):
         need("dashboard_vm",token)
+    for token in ("_defaultStatusConfigured = answer.Configured;",
+                  "_defaultStatusConfigured = null;",
+                  "HasCurrentPolicyActor && _defaultStatusConfigured == false",
+                  "Changed(nameof(CountdownLabel), nameof(AutoPolicyError), nameof(AutoPolicyNotice));"):
+        need("dashboard_vm",token)
+    need("dashboard_xaml",'Text="{Binding AutoPolicyNotice}"')
+    need("tests","Policy_fallback_notice_matches_canonical_configuration_without_blocking_clock")
+    need("tests","Fallback_notice_never_survives_invalidated_policy_evidence")
     for token in ("Superseded_policy_read_cannot_replace_new_clock_or_error",
                   "Invalidated_policy_read_never_publishes_clock_or_error",
                   "Existing_clock_is_hidden_on_session_replacement_and_while_rereading"):
@@ -156,6 +164,11 @@ if __name__ == "__main__":
        ("dashboard_vm","policyVersion != _policyReadVersion || ct.IsCancellationRequested"),
        ("dashboard_vm","await LoadAutoPolicyAsync(linked.Token);"),
        ("tests","Invalidated_policy_read_never_publishes_clock_or_error"),
+       ("dashboard_vm","_defaultStatusConfigured = answer.Configured;"),
+       ("dashboard_vm","_defaultStatusConfigured = null;"),
+       ("dashboard_vm","HasCurrentPolicyActor && _defaultStatusConfigured == false"),
+       ("dashboard_xaml",'Text="{Binding AutoPolicyNotice}"'),
+       ("tests","Fallback_notice_never_survives_invalidated_policy_evidence"),
        ("register_vm","_pending?.Cancel()"),
        ("dashboard_xaml",'DataContext="{Binding AutoRegister}"'),
        ("register_xaml",'IsReadOnly="True"'),
