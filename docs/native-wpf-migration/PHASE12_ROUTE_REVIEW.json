@@ -784,7 +784,7 @@
     {
       "screenId": "screen_065",
       "routeKey": "ConfirmationAndWarning",
-      "reviewStatus": "partial",
+      "reviewStatus": "candidate",
       "evidence": [
         "src/AlTamam.NativeDesktop/Views/NativePersonnelDirectoryView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeAttendanceReviewView.xaml",
@@ -798,9 +798,15 @@
         "src/AlTamam.NativePresentation/NativeBackupScheduleReview.cs",
         "src/AlTamam.NativeDesktop/MainWindow.xaml.cs",
         "src/AlTamam.NativeDesktop/Views/NativeFullResetDialog.cs",
-        "build/test-native-restore-host-contract.py"
+        "build/test-native-restore-host-contract.py",
+        "src/AlTamam.NativePresentation/NativeCustomFieldValueViewModel.cs",
+        "src/AlTamam.NativePresentation/NativePersonnelMutationContracts.cs",
+        "src/AlTamam.NativeDesktop/Dashboard/NativeSqlCipherDashboardReader.cs",
+        "src/AlTamam.Application/Bridge/RosterCustomFieldValueService.cs",
+        "tests/AlTamam.UnitTests/NativePersonnelMutationsPhase8Tests.cs",
+        "tests/AlTamam.Tests/Bridge/ReviewedCustomFieldValueTests.cs"
       ],
-      "note": "Legacy shared shell has no independent writer; feature-owned confirmations reviewed through Phase 12.08g.9l; restore final approval rechecks original review, current page and cancellation after the modal dialog. Legacy admin-settings.js also has editCustomValues -> UpdateCustomFieldValues (per-person custom values, distinct from column definition edits). Matching native reviewed value editor is not yet confirmed; compare its canonical action and explicit old/new-value review before candidate closure. Physical parity remains unverified.",
+      "note": "Feature-owned confirmation source review closed after #174: native custom value editor, normalized old/new review, fresh evidence and transaction-bound changed-column guard use original UpdateCustomFieldValues; existing identity, attendance, backup, restore and other reviewed flows retained. Reminder-specific delete confirmation is tracked with Screen_067 reminder lifecycle. Physical parity not verified.",
       "functionalParityVerified": false
     },
     {
@@ -824,9 +830,17 @@
       "reviewStatus": "partial",
       "evidence": [
         "src/AlTamam.NativePresentation/NativeAttendanceReviewViewModel.cs",
-        "src/AlTamam.NativePresentation/NativeBackupInspectionReview.cs"
+        "src/AlTamam.NativePresentation/NativeBackupInspectionReview.cs",
+        "src/AlTamam.WebUI/screens/SharedScreens/ConflictsAndNotifications/index.html",
+        "src/AlTamam.WebUI/assets/js/bridge-client.js",
+        "src/AlTamam.WebUI/assets/js/reminders.js",
+        "src/AlTamam.DesktopHost/Reminders/LocalReminderService.cs",
+        "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs",
+        "src/AlTamam.NativePresentation/NativeReminderReadContracts.cs",
+        "tests/AlTamam.UnitTests/NativeReminderReadPhase12Tests.cs",
+        "build/test-local-reminders-contract.py"
       ],
-      "note": "Some stale/conflict rejection exists; shared notification/conflict route parity not established.",
+      "note": "Legacy shell is shared; feature-level stale/authorization errors plus independent JSON reminders (all three standard roles; list/add/edit/delete, due polling, silent missed/delivered notices, first bell, dismiss and five-minute snooze). Native shared-source authenticated read-only catalogue added; no new storage. Remaining: reviewed reminder CRUD and delete, due polling and notification acknowledgement/snooze, conflict/error parity comparison and final source review. No physical parity asserted.",
       "functionalParityVerified": false
     },
     {
