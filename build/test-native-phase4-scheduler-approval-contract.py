@@ -167,6 +167,25 @@ def problems(contents):
         positions=[body.find(token) for token in tokens]
         if min(positions)<0 or positions!=sorted(positions):
             errors.append("Historical operation must recheck admission before dispatch: "+key)
+    for key,prop,method in (
+        ("catchup_admission","Preview","CommitCatchUpAsync"),
+        ("policy_admission","Approved","SetClosedDayPolicyAsync"),
+    ):
+        body=contents[key].split("public async Task ConfirmAsync(",1)[-1]
+        tokens=("string priorError = Error, operationId = _operationId;",
+                "_busy = true;", "try\n        {\n            Notify();",
+                "if (generation != _generation) return;",
+                "if (!ContextValid()) { ForceClear(); return; }",
+                "linked.IsCancellationRequested || !ReferenceEquals("+prop+",approved)",
+                "_operationId != operationId", "_uncertain = true; dispatched = true;",
+                "await _backend."+method+"(_actor!,approved,operationId,linked.Token)")
+        positions=[body.find(token) for token in tokens]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append("Emergency review must recheck exact intent before dispatch: "+key)
+        need(key,"if (!dispatched)")
+        need(key,"Error = retry ? priorError")
+    need("catchup_admission","(!retry && !approved.Matches(approved.Request,Today))")
+    need("catchup_admission_tests","Emergency_observer_failure_preserves_only_dispatched_uncertainty")
     need("catchup_admission","if (!retry) { _uncertain = false; RevokePreview(); }")
     need("policy_admission","if (!retry) { _uncertain=false; RevokeIntent(); }")
     for token in ("CatchUp_never_dispatches_after_observer_invalidation","Policy_never_dispatches_after_observer_invalidation",
@@ -1040,6 +1059,13 @@ if __name__=="__main__":
         ("catchup_status_tests","Settings_partial_services_preserve_role_status_without_overview"),
         ("catchup_admission","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;"),
         ("catchup_admission","if (!retry) { _uncertain = false; RevokePreview(); }"),
+        ("catchup_admission","_uncertain = true; dispatched = true;"),
+        ("policy_admission","_uncertain = true; dispatched = true;"),
+        ("catchup_admission","(!retry && !approved.Matches(approved.Request,Today))"),
+        ("policy_admission","!ReferenceEquals(Approved,approved)"),
+        ("catchup_admission","if (!dispatched)"),
+        ("policy_admission","if (!dispatched)"),
+        ("catchup_admission_tests","Emergency_observer_failure_preserves_only_dispatched_uncertainty"),
         ("policy_admission","if (!retry) { _uncertain=false; RevokeIntent(); }"),
         ("historical_admission","if (generation!=_generation || linked.IsCancellationRequested || !ContextValid() || _scopeLocked?.Invoke()==true) return;"),
         ("historical_admission_tests","Historical_read_never_dispatches_after_observer_invalidation"),
