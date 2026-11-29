@@ -137,6 +137,9 @@ NEEDED = {
         "Paged_picker_rejects_forged_rows_and_does_not_keep_old_approval",
         "Paged_picker_revoked_session_or_replaced_origin_cannot_adopt_late_page",
         "Paged_picker_total_limit_rejects_addition_without_truncation",
+        "Paged_picker_rechecks_authority_after_loading_notification",
+        "Group_report_rechecks_selection_after_loading_notification",
+        "Group_report_late_result_or_failure_revokes_replaced_session",
     ),
     "core": (COMMAND,),
     "release": (COMMAND,),
@@ -153,6 +156,21 @@ def check(data):
         for term in terms:
             if term not in data[k]:
                 errors.append(f"{k}: missing group source invariant: {term}")
+    paging=data["vm"].split("private async Task LoadRosterPageAsync(",1)[-1].split("public async Task RunAsync(",1)[0]
+    report=data["vm"].split("private async Task LoadAsync(",1)[-1].split("private void ResetHistoricalChoices()",1)[0]
+    for name, body, ordered in (
+        ("picker", paging, ("InvalidateLoadedResult();",
+            "if (!ReferenceEquals(_rosterPending, linked)) return;",
+            "if (!CanRead || _actor != actor || linked.IsCancellationRequested)",
+            "await _pageReader(actor, page, linked.Token)")),
+        ("report", report, ("Changed();", "if (version != _generation) return;",
+            "if (!CanRead || _actor != actor) { Close(); return; }",
+            "if (linked.IsCancellationRequested) return;",
+            "await _backend.ReadGroupAsync(actor, request, linked.Token)")),
+    ):
+        positions=[body.find(token) for token in ordered]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append(f"{name}: request admission must follow UI notifications")
     for k in ("contracts", "vm", "view", "viewcode"):
         for term in FORBIDDEN:
             if term in data[k]:
@@ -184,6 +202,11 @@ if __name__ == "__main__":
         ("vm", "report.PersonIds.SequenceEqual(request.PersonIds, StringComparer.Ordinal)"),
         ("vm", "_selectedRows.Count + added.Length > 100"),
         ("vm", "ReferenceEquals(_rosterPending, linked)"),
+        ("vm", "if (!CanRead || _actor != actor || linked.IsCancellationRequested)"),
+        ("vm", "if (!CanRead || _actor != actor) { Close(); return; }"),
+        ("tests", "Paged_picker_rechecks_authority_after_loading_notification"),
+        ("tests", "Group_report_rechecks_selection_after_loading_notification"),
+        ("tests", "Group_report_late_result_or_failure_revokes_replaced_session"),
         ("view", "Binding AddPageSelectionCommand"),
         ("admin", "page.TotalRows != _total || page.Rows.Count != expected"),
         ("adapter", '["personIds"] = new JsonArray('),
