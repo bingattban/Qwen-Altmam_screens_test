@@ -502,16 +502,28 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     public async Task LogoutAsync(CancellationToken ct = default)
     {
         if (_active is not { } session || _backend is null || IsBusy) return;
+        var backend = _backend;
         IsBusySet(true);
         try
         {
-            // Never unlock the login screen or permit a different user while
-            // the durable nonce has not been revoked.
-            await _backend.RevokeSessionAsync(session.SessionNonce, ct);
+            // Remove local authority immediately, but keep login disabled
+            // until the exact durable nonce has been successfully revoked.
+            _isReady = false;
+            Changed(nameof(IsReady));
             ForgetSession("");
+            await backend.RevokeSessionAsync(session.SessionNonce, ct);
+            _isReady = true;
+            Changed(nameof(IsReady));
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { Fail("تعذر إلغاء الجلسة بأمان. حاول تسجيل الخروج مرة أخرى."); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            Fail("لم يتم تأكيد إلغاء الجلسة؛ أعد تشغيل البرنامج قبل المحاولة.");
+            throw;
+        }
+        catch
+        {
+            Fail("تعذر تأكيد إلغاء الجلسة؛ أعد تشغيل البرنامج قبل المحاولة.");
+        }
         finally { IsBusySet(false); }
     }
 
@@ -525,11 +537,11 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     {
         // Scrub all native personnel/counters synchronously when the backend
         // revokes or expires the session, even if a SQL read is still running.
+        _active = null;
         Dashboard.Clear();
         DailyAttendance.Clear();
         MonthlyAttendance.Clear();
         Administration.Clear();
-        _active = null;
         Reminders.Clear();
         ReminderDelivery.Clear();
         Accounts.Clear();
