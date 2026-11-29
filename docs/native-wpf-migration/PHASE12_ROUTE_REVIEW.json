@@ -846,7 +846,7 @@
         "tests/AlTamam.UnitTests/NativeReminderDeliveryPhase12Tests.cs",
         "src/AlTamam.NativeDesktop/MainWindow.xaml.cs"
       ],
-      "note": "Native authenticated catalogue, reviewed CRUD and WPF management, due inbox and explicit stop/five-minute snooze use same original gated JSON writer and delivery policy. Session/generation admission and shutdown timer cleanup. Remaining: feature-level conflict/error parity comparison and source closure. Physical parity not verified.",
+      "note": "Native catalogue, reviewed CRUD, due inbox, sound, stop and snooze use original gated JSON service. Explicit pre-write stale/validation/capacity rejection now distinguished from unknown receipt; stale evidence cleared, conflict visible even when no notice, fresh read required. Legacy bridge-client session/authorization/validation/conflict messages compared with native feature-local handling (attendance uncertain draft, personnel preview, audit stale revision, backup evidence); broader final parity check remains 12.10e and physical acceptance. No production switch.",
       "functionalParityVerified": false
     },
     {
