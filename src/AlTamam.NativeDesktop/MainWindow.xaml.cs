@@ -161,8 +161,15 @@ public partial class MainWindow : Window
             {
                 activation=backend.TryRestoreAsync(intent,password,
                     (prepared,ct)=>Dispatcher.InvokeAsync(()=>
-                        !ct.IsCancellationRequested && settings.Inspection.MatchesRestoreIntent(intent) &&
-                        NativeRestoreConfirmationDialog.ConfirmFinal(this,prepared)).Task,
+                    {
+                        if(ct.IsCancellationRequested || !ReferenceEquals(_viewModel.CurrentPage,settings) ||
+                            !settings.Inspection.MatchesRestoreIntent(intent)) return false;
+                        if(!NativeRestoreConfirmationDialog.ConfirmFinal(this,prepared)) return false;
+                        // A modal WPF dialog pumps the dispatcher. Recheck the
+                        // original review and session after it returns, too.
+                        return !ct.IsCancellationRequested && ReferenceEquals(_viewModel.CurrentPage,settings) &&
+                            settings.Inspection.MatchesRestoreIntent(intent);
+                    }).Task,
                     ()=>
                     {
                         // Publish the boundary before dispatching to STA so a
