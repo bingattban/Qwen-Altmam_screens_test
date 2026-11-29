@@ -841,9 +841,12 @@
         "build/test-local-reminders-contract.py",
         "src/AlTamam.NativePresentation/NativeReminderManagementViewModel.cs",
         "src/AlTamam.NativeDesktop/MainWindow.xaml",
-        "src/AlTamam.NativePresentation/NativeShellViewModel.cs"
+        "src/AlTamam.NativePresentation/NativeShellViewModel.cs",
+        "src/AlTamam.NativePresentation/NativeReminderDeliveryViewModel.cs",
+        "tests/AlTamam.UnitTests/NativeReminderDeliveryPhase12Tests.cs",
+        "src/AlTamam.NativeDesktop/MainWindow.xaml.cs"
       ],
-      "note": "Legacy feature-level stale/authorization errors plus independent JSON reminders. Native authenticated catalogue and reviewed add/edit/delete adapter and WPF management panel reuse exact original gated writer, prior record and receipt evidence; same-session no replay after uncertain write. Remaining: due polling, sound, acknowledgement/snooze, conflict/error parity and source closure. Physical parity not verified.",
+      "note": "Native authenticated catalogue, reviewed CRUD and WPF management, due inbox and explicit stop/five-minute snooze use same original gated JSON writer and delivery policy. Session/generation admission and shutdown timer cleanup. Remaining: feature-level conflict/error parity comparison and source closure. Physical parity not verified.",
       "functionalParityVerified": false
     },
     {
