@@ -2754,3 +2754,11 @@ Core 46297381901 preflight rejected three stale literal assertions requiring att
 ## Phase 12.08g.9k — emergency catch-up and closed-day policy confirmation
 
 Recheck exact approved preview/intent and operation ID after UI notification; recheck the seven-day window for initial catch-up only; preserve existing exact idempotent replay after an ambiguous write. Observer failure before dispatch does not claim uncertainty; an interrupted retry retains prior error and intent. Four regression cases and stronger cancelled-retry assertions, ordered Phase 4 checks and negative mutations. No new files, canonical service, scheduler, role, schema, dependency, layout or packaging changes. Screen_065 and 067 remain partial; 67/69 source candidates (97.10%). Fresh exact-head Windows CI and physical/four-package acceptance outstanding.
+
+### Phase 12.08g.9k — corrected Phase 7 contract
+
+Core 46299085316 failed preflight because three stale Phase 7 literals expected pre-dispatch uncertainty and the mutable operation ID field. Corrected guard and negative checks. Exact-head Core 46299380282 and Release 46299380308 passed all required development gates; #168 merged as `fcd77f6a8ee4a3401245fc9f4311f27789eb387a`.
+
+## Phase 12.08g.9l — roster column review admission
+
+Move one-use mutation Take to the actual dispatch boundary after checking original review, catalogue, live actor, generation and cancellation; undispatched invalidation or observer exception does not lock a session. Pre-cancelled confirmation preserves the approved review. Recheck catalogue read admission after notification; retain same-session no-replay after ambiguous writes. Nine parameterized regression cases and mandatory ordered source guards. No new files, schema, dependencies, roles, scheduler, canonical writer, layout or packaging changes. Screen_065 and 067 remain partial; 67/69 source candidates (97.10%). Fresh exact-head Windows CI and physical/four-package acceptance outstanding.
