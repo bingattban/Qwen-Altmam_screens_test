@@ -18,6 +18,7 @@ FILES = {
     "custom_policy": "src/AlTamam.Domain/Policies/CustomFieldValuePolicy.cs",
     "custom_writer": "src/AlTamam.Application/Bridge/RosterCustomFieldValueService.cs",
     "custom_sql_tests": "tests/AlTamam.Tests/Bridge/ReviewedCustomFieldValueTests.cs",
+    "custom_vm": "src/AlTamam.NativePresentation/NativeCustomFieldValueViewModel.cs",
     "archived": "src/AlTamam.Application/Bridge/ArchivedReturnService.cs",
     "directory": "src/AlTamam.NativePresentation/AdministrationPageViewModel.cs",
     "shell": "src/AlTamam.NativePresentation/NativeShellViewModel.cs",
@@ -137,6 +138,25 @@ def problems(files):
     if "new AlTamam.Application.Roster.RosterAuthorizedCommands(database)" not in commit or "services.Time" in commit:
         errors.append("Native custom values must use the public authorized command constructor, not Application-internal Time.")
     require("contracts","interface INativeCustomFieldValueWriter")
+    custom_confirm=files["custom_vm"].split("public async Task ConfirmAsync(",1)[-1].split("public void Close()",1)[0]
+    order=("Notify();","if(version!=_generation)return;","if(!Current){ForceCancel();return;}",
+           "await _reader.ReadCustomFieldValuesAsync(", "review.MatchesCurrent(current,actor)",
+           "_attempted=true;", "await _writer.CommitCustomFieldValuesAsync(", "receipt.Matches(review)")
+    positions=[custom_confirm.find(token) for token in order]
+    if min(positions)<0 or positions!=sorted(positions):
+        errors.append("Custom value UI must review fresh evidence before dispatch.")
+    for token in ("actor!=_uncertainActor","_uncertainActor=actor;","Fields.Where(f=>f.NewValue!=f.OldValue)"):
+        require("custom_vm",token)
+    for token in ("CustomValues.Attach(", "CustomValues.ForceCancel();", "!CustomValues.IsOpen", "OpenCustomValuesCommand"):
+        require("directory",token)
+    require("shell","Administration.CustomValues.ForceCancel();")
+    for token in ('Command="{Binding OpenCustomValuesCommand}"','DataContext="{Binding CustomValues}"',
+                  'Binding="{Binding NewValue, UpdateSourceTrigger=PropertyChanged}"','ItemsSource="{Binding Changes}"'):
+        require("roster",token)
+    for token in ("Custom_values_ui_requires_review_and_single_verified_write",
+                  "Custom_values_ui_rejects_revoked_confirmation_before_write",
+                  "Custom_values_ui_lost_reply_blocks_same_session_replay"):
+        require("tests",token)
     require("custom_sql_tests","Changed_review_rejects_entire_batch_before_revision_or_audit")
     require("custom_sql_tests","Reviewed_batch_commits_once_and_legacy_payload_remains_supported")
     for token in ("sealed class NativeCustomFieldValueReview", "snapshot.Matches(liveActor,personId,revision)",
@@ -244,6 +264,11 @@ if __name__ == "__main__":
         ("backend", "receipt.Matches(review)"),
         ("backend", "new AlTamam.Application.Roster.RosterAuthorizedCommands(database)\n            .UpdateCustomFieldValuesAsync("),
         ("custom_sql_tests", "Changed_review_rejects_entire_batch_before_revision_or_audit"),
+        ("custom_vm", "review.MatchesCurrent(current,actor)"),
+        ("custom_vm", "actor!=_uncertainActor"),
+        ("directory", "CustomValues.Attach("),
+        ("shell", "Administration.CustomValues.ForceCancel();"),
+        ("roster", 'ItemsSource="{Binding Changes}"'),
         ("custom_policy", "DateOnly.TryParseExact"),
         ("contracts", "CustomFieldValuePolicy.TryCanonicalize(raw,field.FieldType,out string normalized)"),
         ("contracts", "current.Fields.SequenceEqual(Snapshot.Fields)"),

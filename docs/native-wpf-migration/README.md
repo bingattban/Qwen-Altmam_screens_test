@@ -2784,3 +2784,7 @@ Progress reporting (planning estimate, not production readiness): retain 67/69 s
 ### Phase 12.08g.9p — build correction
 
 Core 46306894525 and Release 46306894448 failed compilation with CS1061 at NativeSqlCipherDashboardReader.cs:3517. BridgeSharedServices.Time is internal to Application; NativeDesktop cannot access it. Use the existing public RosterAuthorizedCommands(database) constructor (default TimeProvider.System), consistent with native roster-removal calls; do not widen internal visibility. Add mandatory constructor/source boundary check and negative mutation to the existing contract. No SQL, review, role, schema, or test weakening. Fresh exact-head CI required; weighted progress remains 97.97% approved / 98.26% implemented pending verification.
+
+## Phase 12.08g.9q — native WPF custom value entry and review
+
+#173 corrected head passed Core 46307488797 and Release 46307488795 and merged. Add native per-person custom value editor in Administration, original read-only roster, explicit normalized review and fresh canonical snapshot before commit; exact receipt, generation/session/row/cancellation checks, no automatic retry and same-session lock after uncertain dispatch. Seven regression cases and mandatory source guards. Existing database, roles and canonical writer unchanged. Weighted planning estimate 98.26% approved / 98.55% implemented pending CI; custom value phase 75% approved / 100% implemented; Screen_065 80% approved / 100% implemented pending route evidence closure and acceptance. Physical parity remains outstanding.
