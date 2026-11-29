@@ -115,6 +115,12 @@ def problems(contents):
         need("restore_code",token)
     need("monthly_review","generation!=_generation || _actor!=actor || !CanEdit")
     need("monthly_review","!ReferenceEquals(_prepared,prepared)")
+    need("monthly_review","(!Enabled && Directory==Before.Directory)")
+    need("monthly_review","long draftRevision=_draftRevision;")
+    need("monthly_review","draftRevision!=_draftRevision")
+    need("monthly_review","private void Invalidate(){++_draftRevision;")
+    need("monthly_view","MonthlyExportSchedule.Prepared.EffectLabel")
+    need("monthly_tests","Monthly_schedule_can_disable_with_unchanged_unavailable_saved_directory")
     need("monthly_picker","CaptureDirectorySelection()")
     need("monthly_picker","IsLoaded && ReferenceEquals(DataContext,settings)")
     need("settings_templates","Overview.Snapshot.DirectoryRecoveryNotice")
@@ -954,6 +960,11 @@ if __name__=="__main__":
         ("restore_view","Binding OpenTypedBackupFolderCommand"),
         ("overview_tests","Typed_shared_folder_draft_is_revoked_with_original_snapshot"),
         ("monthly_review","generation!=_generation || _actor!=actor || !CanEdit"),
+        ("monthly_review","(!Enabled && Directory==Before.Directory)"),
+        ("monthly_review","draftRevision!=_draftRevision"),
+        ("monthly_review","private void Invalidate(){++_draftRevision;"),
+        ("monthly_view","MonthlyExportSchedule.Prepared.EffectLabel"),
+        ("monthly_tests","Monthly_schedule_can_disable_with_unchanged_unavailable_saved_directory"),
         ("monthly_picker","IsLoaded && ReferenceEquals(DataContext,settings)"),
         ("settings_templates","Overview.Snapshot.DirectoryRecoveryNotice"),
         ("catchup_admission","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;"),
