@@ -131,7 +131,14 @@ class ReminderContract(unittest.TestCase):
         self.assertEqual(positions,sorted(positions))
         self.assertIn("actor!=_uncertainActor",vm)
         self.assertIn("Reminders.Clear();",shell)
-        self.assertIn("!Reminders.IsOpen",shell)
+        navigation=shell.split("private bool CanNavigate(NativeScreen screen)",1)[1].split("public async Task InitializeAuthenticationAsync(",1)[0]
+        def valid_navigation(text):
+            return ("IsAuthenticated && _pages.ContainsKey(screen) && !Reminders.IsOpen &&" in text
+                    and "_active is { } identity && RoleAuthorizationPolicy.CanPerformStandardOperations(identity.Role)" in text)
+        self.assertTrue(valid_navigation(navigation))
+        for token in ("IsAuthenticated &&", "_pages.ContainsKey(screen) &&", "!Reminders.IsOpen &&",
+                      "RoleAuthorizationPolicy.CanPerformStandardOperations(identity.Role)"):
+            self.assertFalse(valid_navigation(navigation.replace(token,"REMOVED")))
         self.assertIn('Command="{Binding Reminders.OpenCommand}"',xaml)
         self.assertIn('Command="{Binding ConfirmCommand}"',xaml)
         self.assertIn('Text="{Binding ReviewText}"',xaml)
