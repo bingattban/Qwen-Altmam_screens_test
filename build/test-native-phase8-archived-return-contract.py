@@ -105,6 +105,25 @@ def verify(data):
         "public void ForceCancel()"
     ):
         requires("vm", token)
+    requires("tests", "Archived_return_rechecks_admission_after_notification")
+    for method, boundary, ordered in (
+        ("PreviewAsync", "public async Task ConfirmAsync(", (
+            "Notify();", "if (version != _generation) return;",
+            "if (!IsOriginalContextValid()) { ForceCancel(); return; }",
+            "if (linked.IsCancellationRequested || CurrentDraft() != draft) return;",
+            "await _backend.PreviewReturnAsync(")),
+        ("ConfirmAsync", "public void Close()", (
+            "Notify();", "if (version != _generation) return;",
+            "if (!IsOriginalContextValid()) { ForceCancel(); return; }",
+            "if (linked.IsCancellationRequested || !ReferenceEquals(_preview, preview)",
+            "_attempted = true;", "await _backend.CommitReturnAsync(")),
+    ):
+        body = data["vm"].split("public async Task " + method + "(", 1)[-1].split(boundary, 1)[0]
+        body = body.split("try\n", 1)[-1]
+        positions = [body.find(token) for token in ordered]
+        if min(positions) < 0 or positions != sorted(positions):
+            problems.append("vm: unsafe " + method + " admission order")
+
     if data["vm"].count("await _backend.CommitReturnAsync") != 1:
         problems.append("vm: exactly ONE explicit audited return write is allowed")
 
@@ -177,6 +196,9 @@ if __name__ == "__main__":
         ("backend", "ResolveSessionAsync(actor.SessionNonce, ct)"),
         ("canonical", "BridgePreviewTokens.ConsumeAsync("),
         ("vm", "_identityConfirmed"),
+        ("vm", "if (linked.IsCancellationRequested || CurrentDraft() != draft) return;"),
+        ("vm", "if (linked.IsCancellationRequested || !ReferenceEquals(_preview, preview)"),
+        ("tests", "Archived_return_rechecks_admission_after_notification"),
         ("vm", "_uncertainActor = actor"),
         ("admin", "Return.AttachBackend("),
         ("shell", "Administration.Return.ForceCancel()"),
