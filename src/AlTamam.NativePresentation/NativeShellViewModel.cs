@@ -404,13 +404,17 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
         try
         {
             var current = await _backend.ResolveSessionAsync(prior.SessionNonce, ct);
+            // A delayed response for an old nonce must not revoke a new login.
+            if (_active is not { } live || !Matches(prior, live)) return;
+            ct.ThrowIfCancellationRequested();
             if (current is null || !Matches(prior, current))
                 ForgetSession("انتهت صلاحية الجلسة أو ألغيت؛ يرجى تسجيل الدخول من جديد.");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
         {
-            ForgetSession("تعذر التحقق من جلسة المستخدم؛ يرجى تسجيل الدخول من جديد.");
+            if (_active is { } live && Matches(prior, live))
+                ForgetSession("تعذر التحقق من جلسة المستخدم؛ يرجى تسجيل الدخول من جديد.");
         }
     }
 
@@ -427,10 +431,15 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
         try
         {
             await _backend.RefreshIdleDeadlineAsync(session.SessionNonce, ct);
+            if (_active is not { } live || !Matches(session, live)) return;
             await VerifyCurrentSessionAsync(ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { ForgetSession("تعذر تأكيد جلسة المستخدم بعد النشاط؛ يرجى تسجيل الدخول."); }
+        catch
+        {
+            if (_active is { } live && Matches(session, live))
+                ForgetSession("تعذر تأكيد جلسة المستخدم بعد النشاط؛ يرجى تسجيل الدخول.");
+        }
     }
 
     public async Task LogoutAsync(CancellationToken ct = default)
