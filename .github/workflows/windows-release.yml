@@ -55,6 +55,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
+      - name: Native publish isolation validator regression (synthetic negative fixtures)
+        run: python build/test-native-publish-layout.py
       - name: Action-manifest security guard (CSP, RBAC drift)
         run: python build/manifest-guard.py
       - name: Phase 00–02 live inventory, Windows CI and SQLCipher drift guard
@@ -508,6 +510,21 @@ jobs:
           cache-dependency-path: Directory.Packages.props
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
+      # This is an internal candidate audit, not a distributed package or
+      # production host switch. Run only after all existing Release test gates.
+      - name: Publish isolated native WPF candidate and verify zero legacy web payload
+        shell: pwsh
+        run: |
+          $native = Join-Path $env:RUNNER_TEMP ("altamam-native-audit-" + [Guid]::NewGuid().ToString("N"))
+          try {
+            dotnet publish src/AlTamam.NativeDesktop/AlTamam.NativeDesktop.csproj -c $env:CONFIGURATION -r $env:RUNTIME --self-contained true -p:PublishSingleFile=false -p:DebugType=none -p:DebugSymbols=false -o $native
+            if ($LASTEXITCODE -ne 0) { throw 'Isolated native WPF publish failed' }
+            python build/validate-native-publish.py $native --arch $env:RUNTIME
+            if ($LASTEXITCODE -ne 0) { throw 'Native candidate contains missing or forbidden runtime payload' }
+          }
+          finally {
+            if (Test-Path -LiteralPath $native) { Remove-Item -LiteralPath $native -Recurse -Force }
+          }
       - name: Stage and verify offline Cairo and Tajawal fonts
         shell: pwsh
         run: |
