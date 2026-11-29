@@ -16,14 +16,17 @@ public sealed class DashboardPageViewModel : NativePageViewModel, INotifyPropert
     private INativeDashboardReader? _reader;
     private INativeDashboardContinuationReader? _continuation;
     private TimeOnly? _scheduledDue;
+    private long _policyReadVersion;
+    private NativeIdentity? _policyActor;
     private string _countdownLabel = "";
     private string _autoPolicyError = "";
     private DateTime _lastDueReadRefresh = DateTime.MinValue;
     private DateOnly? _loadedDate;
 
     public NativeAutoPreparedRegisterViewModel AutoRegister { get; } = new();
-    public string CountdownLabel => _countdownLabel;
-    public string AutoPolicyError => _autoPolicyError;
+    private bool HasCurrentPolicyActor => _policyActor is not null && _policyActor == _currentPrincipal?.Invoke();
+    public string CountdownLabel => HasCurrentPolicyActor ? _countdownLabel : "";
+    public string AutoPolicyError => HasCurrentPolicyActor ? _autoPolicyError : "";
     private Func<NativeIdentity?>? _currentPrincipal;
     private NativeIdentity? _boundPrincipal;
     private int _requestVersion;
@@ -113,6 +116,8 @@ public sealed class DashboardPageViewModel : NativePageViewModel, INotifyPropert
     /// </summary>
     public void Clear()
     {
+        ++_policyReadVersion;
+        _policyActor = null;
         AutoRegister.Close();
         _scheduledDue = null;
         _countdownLabel = "";
@@ -202,8 +207,9 @@ public sealed class DashboardPageViewModel : NativePageViewModel, INotifyPropert
             _siteOptions = [new("", "جميع المواقع"), .. result.Sites];
             ChangedVisible();
             Changed(nameof(SiteOptions));
-            if (_continuation is not null)
-                await LoadAutoPolicyAsync(ct);
+            if (version == _requestVersion && !linked.IsCancellationRequested &&
+                _currentPrincipal?.Invoke() == principal && _continuation is not null)
+                await LoadAutoPolicyAsync(linked.Token);
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested || ct.IsCancellationRequested)
         {
@@ -235,18 +241,21 @@ public sealed class DashboardPageViewModel : NativePageViewModel, INotifyPropert
     /// </summary>
     public async Task LoadAutoPolicyAsync(CancellationToken ct = default)
     {
+        long policyVersion = ++_policyReadVersion;
         NativeIdentity? principal = _currentPrincipal?.Invoke();
-        if (principal is null || _continuation is null)
-        {
-            _scheduledDue = null;
-            _countdownLabel = "";
-            Changed(nameof(CountdownLabel));
-            return;
-        }
+        _policyActor = principal;
+        _scheduledDue = null;
+        _countdownLabel = "";
+        _autoPolicyError = "";
+        Changed(nameof(CountdownLabel), nameof(AutoPolicyError));
+        if (principal is null || _continuation is null ||
+            policyVersion != _policyReadVersion || ct.IsCancellationRequested ||
+            _currentPrincipal?.Invoke() != principal) return;
         try
         {
             var answer = await _continuation.ReadPolicyAsync(principal, ct);
-            if (_currentPrincipal?.Invoke() != principal) return;
+            if (policyVersion != _policyReadVersion || ct.IsCancellationRequested ||
+                _currentPrincipal?.Invoke() != principal) return;
             if (!TimeOnly.TryParseExact(answer.DueTimeLocal, "HH:mm",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out TimeOnly due))
                 throw new InvalidDataException("The canonical auto-attendance policy clock is invalid.");
@@ -257,11 +266,14 @@ public sealed class DashboardPageViewModel : NativePageViewModel, INotifyPropert
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
         {
+            if (policyVersion != _policyReadVersion || ct.IsCancellationRequested ||
+                _currentPrincipal?.Invoke() != principal) return;
             _scheduledDue = null;
             _countdownLabel = "";
             _autoPolicyError = "تعذر التحقق من وقت التحضير التلقائي المحفوظ؛ لم يُعرض موعد افتراضي.";
         }
-        Changed(nameof(CountdownLabel), nameof(AutoPolicyError));
+        if (policyVersion == _policyReadVersion && _currentPrincipal?.Invoke() == principal)
+            Changed(nameof(CountdownLabel), nameof(AutoPolicyError));
     }
 
     /// <summary>
@@ -271,7 +283,7 @@ public sealed class DashboardPageViewModel : NativePageViewModel, INotifyPropert
     /// </summary>
     public void TickClock(DateTime localNow)
     {
-        if (_currentPrincipal?.Invoke() is null || _scheduledDue is not { } due)
+        if (!HasCurrentPolicyActor || _scheduledDue is not { } due)
         {
             if (_countdownLabel != "")
             {
