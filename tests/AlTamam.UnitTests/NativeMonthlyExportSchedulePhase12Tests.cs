@@ -85,6 +85,9 @@ public sealed class NativeMonthlyExportSchedulePhase12Tests
     [InlineData("reopen")]
     [InlineData("session")]
     [InlineData("edit")]
+    [InlineData("time")]
+    [InlineData("enabled")]
+    [InlineData("roundtrip")]
     [InlineData("preview")]
     [InlineData("valid")]
     public void Monthly_folder_picker_rejects_stale_review_and_is_single_use(string change)
@@ -97,11 +100,38 @@ public sealed class NativeMonthlyExportSchedulePhase12Tests
         if(change=="reopen"){Assert.True(vm.Close());Assert.True(vm.Open(backend,Actor,snapshot,()=>live,()=>snapshot));}
         else if(change=="session")live=Actor with{SessionNonce="NONCE-B"};
         else if(change=="edit")vm.Directory=System.IO.Path.Combine(Folder,"changed");
+        else if(change=="time")vm.Time="22:00";
+        else if(change=="enabled")vm.Enabled=false;
+        else if(change=="roundtrip"){vm.Time="22:00";vm.Time="21:00";}
         else if(change=="preview")vm.Preview();
         string selected=System.IO.Path.Combine(Folder,"selected");
         Assert.Equal(change=="valid",apply!(selected));
         Assert.Equal(change=="valid",vm.Directory==selected);
         Assert.False(apply(selected));Assert.Equal(0,backend.Writes);
+    }
+
+    [Theory]
+    [InlineData("legacy-relative")]
+    [InlineData(@"Z:\Disconnected")]
+    public async Task Monthly_schedule_can_disable_with_unchanged_unavailable_saved_directory(string directory)
+    {
+        var before=new NativeAutomaticMonthlyExcelState(true,"21:00",directory,"2026-11-25","");
+        var snapshot=Data(Actor) with {MonthlyExport=before};
+        var backend=new Probe();var vm=new NativeMonthlyExportScheduleReview();
+        Assert.True(vm.Open(backend,Actor,snapshot,()=>Actor,()=>snapshot));
+        vm.Enabled=false;vm.Directory="new-relative";vm.Preview();
+        Assert.False(vm.CanConfirm);
+        vm.Directory=directory;vm.Preview();
+        Assert.True(vm.CanConfirm);
+        Assert.Contains("دون حذف",vm.Prepared!.EffectLabel);
+        await vm.ConfirmAsync();
+        Assert.Equal(1,backend.Writes);Assert.NotNull(vm.Receipt);
+        Assert.False(vm.Receipt!.Enabled);Assert.Equal(directory,vm.Receipt.Directory);
+        Assert.True(vm.Close());
+        var disabled=snapshot with {MonthlyExport=before with {Enabled=false}};
+        Assert.True(vm.Open(backend,Actor,disabled,()=>Actor,()=>disabled));
+        vm.Enabled=true;vm.Directory="new-relative";vm.Preview();
+        Assert.False(vm.CanConfirm);
     }
 
     private sealed class Probe:INativeMonthlyExportScheduleBackend
