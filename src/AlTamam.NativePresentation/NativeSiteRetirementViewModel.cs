@@ -113,7 +113,7 @@ public sealed class NativeSiteRetirementViewModel : INotifyPropertyChanged
     public async Task PreviewAsync(CancellationToken ct = default)
     {
         if (!CanPreview || _backend is null ||
-            _actor is not { } actor || _row is not { } site) return;
+            _actor is not { } actor || _row is not { } site || ct.IsCancellationRequested) return;
         int version = ++_generation;
         _pending?.Cancel();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -123,9 +123,12 @@ public sealed class NativeSiteRetirementViewModel : INotifyPropertyChanged
         _receipt = null;
         _impactConfirmed = false;
         _error = "";
-        Notify();
         try
         {
+            Notify();
+            if (version != _generation) return;
+            if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested) return;
             NativeSiteRetirementPreview result =
                 await _backend.PreviewRetirementAsync(
                     actor, site.SiteId, site.Revision, linked.Token);
@@ -160,27 +163,36 @@ public sealed class NativeSiteRetirementViewModel : INotifyPropertyChanged
     public async Task ConfirmAsync(CancellationToken ct = default)
     {
         if (!CanConfirm || _backend is null ||
-            _actor is not { } actor || _preview is not { } preview)
+            _actor is not { } actor || _preview is not { } preview || ct.IsCancellationRequested)
             return;
         int version = ++_generation;
         _pending?.Cancel();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending = linked;
-        _attempted = true; // BEFORE any await of a possibly durable write.
         _busy = true;
         _error = "";
         string operationId = Guid.NewGuid().ToString("N");
-        Notify();
         try
         {
+            Notify();
+            if (version != _generation) return;
+            if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested || !ReferenceEquals(_preview, preview) || !_impactConfirmed || !PreviewMatchesOriginalRow(preview))
+            {
+                _preview = null; _impactConfirmed = false;
+                _error = "ألغي التأكيد قبل إرسال العملية؛ أعد المعاينة.";
+                return;
+            }
+            _attempted = true; // Only immediately before canonical dispatch.
             NativeSiteRetirementReceipt result =
                 await _backend.CommitRetirementAsync(actor, preview,
                     operationId, linked.Token);
-            if (version != _generation || linked.IsCancellationRequested ||
-                !IsOriginalContextValid())
+            if (version != _generation) return;
+            if (linked.IsCancellationRequested || !IsOriginalContextValid())
             {
                 _uncertainActor = actor;
                 _uncertain = true;
+                if (!IsOriginalContextValid()) ForceCancel();
                 return;
             }
             if (result is null || result.SiteId != preview.SiteId ||
@@ -199,6 +211,13 @@ public sealed class NativeSiteRetirementViewModel : INotifyPropertyChanged
         {
             if (version == _generation)
             {
+                if (!IsOriginalContextValid()) { ForceCancel(); return; }
+                if (!_attempted)
+                {
+                    _preview = null; _impactConfirmed = false;
+                    _error = "ألغي التأكيد قبل إرسال العملية؛ أعد المعاينة.";
+                    return;
+                }
                 _uncertainActor = actor;
                 _uncertain = true;
                 _receipt = null;
