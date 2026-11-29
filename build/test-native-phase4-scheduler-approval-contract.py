@@ -124,6 +124,11 @@ def problems(contents):
     need("monthly_picker","CaptureDirectorySelection()")
     need("monthly_picker","IsLoaded && ReferenceEquals(DataContext,settings)")
     need("settings_templates","Overview.Snapshot.DirectoryRecoveryNotice")
+    need("settings_templates","Binding DataContext.LogoutCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}")
+    need("settings_templates",'Text="التمام اليومي"')
+    need("overview_tests","Settings_status_reflects_verified_snapshot_and_current_role")
+    need("settings_vm","if(Overview.Snapshot is {} snapshot)")
+    need("settings_vm","if(Overview.CanRead)")
     need("overview_tests","Settings_picker_result_is_single_use_and_bound_to_original_session_and_snapshot")
     need("overview_tests","Unavailable_output_directory_blocks_manual_backup_but_allows_explicit_recovery")
     for token in ("ReferenceEquals(Overview.Snapshot,_folderDraftSnapshot)",
@@ -984,6 +989,9 @@ if __name__=="__main__":
         ("monthly_tests","Monthly_schedule_can_disable_with_unchanged_unavailable_saved_directory"),
         ("monthly_picker","IsLoaded && ReferenceEquals(DataContext,settings)"),
         ("settings_templates","Overview.Snapshot.DirectoryRecoveryNotice"),
+        ("settings_templates","Binding DataContext.LogoutCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}"),
+        ("overview_tests","Settings_status_reflects_verified_snapshot_and_current_role"),
+        ("settings_vm","if(Overview.Snapshot is {} snapshot)"),
         ("catchup_admission","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;"),
         ("catchup_admission","if (!retry) { _uncertain = false; RevokePreview(); }"),
         ("policy_admission","if (!retry) { _uncertain=false; RevokeIntent(); }"),
