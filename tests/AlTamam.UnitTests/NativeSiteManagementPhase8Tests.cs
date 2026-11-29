@@ -170,6 +170,54 @@ public sealed class NativeSiteManagementPhase8Tests
         Assert.Equal(1, backend.Writes);
     }
 
+    [Theory]
+    [InlineData("create", "clear")]
+    [InlineData("create", "session")]
+    [InlineData("create", "cancel")]
+    [InlineData("rename", "clear")]
+    [InlineData("rename", "session")]
+    [InlineData("rename", "cancel")]
+    public async Task Site_catalogue_confirmation_rechecks_admission(string mode, string change)
+    {
+        var backend = new FakeBackend();
+        NativeIdentity? actor = Manager;
+        var vm = Create(backend, () => actor);
+        await vm.OpenAsync();
+        if (mode == "create") vm.BeginCreate();
+        else vm.BeginRename(vm.Sites[0]);
+        vm.DraftName = "موقع جديد";
+        vm.Review();
+        Assert.True(vm.CanConfirm);
+        int reads = backend.Reads;
+        using var ct = new CancellationTokenSource();
+        bool observed = false;
+        vm.PropertyChanged += (_, _) =>
+        {
+            if (observed || !vm.IsBusy) return;
+            observed = true;
+            if (change == "clear") vm.ForceCancel();
+            else if (change == "session") actor = Manager with { SessionNonce = "NEW" };
+            else ct.Cancel();
+        };
+        await vm.ConfirmAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(0, backend.Writes);
+        Assert.Equal(reads, backend.Reads);
+        Assert.False(vm.IsBusy);
+        Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Receipt);
+        Assert.False(vm.CanConfirm);
+        if (change == "cancel")
+        {
+            Assert.True(vm.IsOpen);
+            vm.Close();
+        }
+        Assert.False(vm.IsOpen);
+        actor = Manager;
+        await vm.OpenAsync();
+        Assert.True(vm.IsOpen); // No dispatch: do not lock the original session.
+    }
+
     private sealed class FakeBackend : INativeSiteCatalogBackend
     {
         public int Reads, Writes;
