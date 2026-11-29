@@ -86,9 +86,15 @@ public sealed class NativeAttendanceReviewViewModel : INotifyPropertyChanged
         _pending?.Cancel();
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending=linked;_draftAttempted=true;_savingDraft=true;_busy=true;
-        _savedDraftId="";_draftMessage="";Update();
+        _savedDraftId="";_draftMessage="";
+        bool dispatched=false;
         try
         {
+            Update();
+            if(version!=_generation)return;
+            if(!HasValidActor(actor)){ForceCancel();return;}
+            if(linked.IsCancellationRequested){_draftAttempted=false;return;}
+            dispatched=true;
             var receipt=await writer.SaveAttendanceDraftAsync(actor,intent,linked.Token);
             if(version!=_generation)return;
             if(!HasValidActor(actor)){ForceCancel();return;}
@@ -102,6 +108,12 @@ public sealed class NativeAttendanceReviewViewModel : INotifyPropertyChanged
             if(version==_generation)
             {
                 if(!HasValidActor(actor)){ForceCancel();return;}
+                if(!dispatched)
+                {
+                    _draftAttempted=false;
+                    _draftMessage="لم يرسل طلب حفظ المسودة.";
+                    return;
+                }
                 _draftMessage="لم يتم التحقق من حفظ المسودة. راجع قائمة المسودات بعد إغلاق المراجعة؛ لا إعادة إرسال تلقائية.";
             }
         }
@@ -222,12 +234,15 @@ public sealed class NativeAttendanceReviewViewModel : INotifyPropertyChanged
         _open = true;
         int version = ++_generation;
         _busy = true;
-        Update();
         try
         {
+            Update();
+            if (version != _generation) return;
+            if (!HasValidActor(actor) || ct.IsCancellationRequested) { ForceCancel(); return; }
             IReadOnlyList<NativeAttendanceStatusChoice> statuses =
                 await _backend.ReadChoicesAsync(actor, ct);
-            if (version != _generation || _liveActor?.Invoke() != actor) return;
+            if (version != _generation) return;
+            if (!HasValidActor(actor) || ct.IsCancellationRequested) { ForceCancel(); return; }
             // A server status cannot be offered twice with conflicting labels.
             if (statuses.Count > 300 || statuses.Any(x =>
                     string.IsNullOrWhiteSpace(x.StatusId) ||
@@ -236,8 +251,16 @@ public sealed class NativeAttendanceReviewViewModel : INotifyPropertyChanged
                 throw new InvalidDataException("Untrusted attendance status choices.");
             _choices = statuses;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { Cancel(); }
-        catch { if (version == _generation) _error = "تعذر تحميل حالات التحضير المعتمدة؛ لم يجر أي تعديل."; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        { if (version == _generation) ForceCancel(); }
+        catch
+        {
+            if (version == _generation)
+            {
+                if (!HasValidActor(actor) || ct.IsCancellationRequested) { ForceCancel(); return; }
+                _error = "تعذر تحميل حالات التحضير المعتمدة؛ لم يجر أي تعديل.";
+            }
+        }
         finally
         {
             if (version == _generation)
@@ -286,16 +309,20 @@ public sealed class NativeAttendanceReviewViewModel : INotifyPropertyChanged
         _pending = linked;
         _busy = true;
         _error = "";
-        Update();
         try
         {
+            Update();
+            if (version != _generation) return;
+            if (!HasValidActor(actor)) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested) return;
             NativeAttendanceRevisionPreview draft = _initial
                 ? await _backend.PreviewInitialAsync(actor, _businessDate, _site, _personIds,
                     _selectedStatusId, linked.Token, range)
                 : await _backend.PreviewAsync(actor, _businessDate, _site, _personIds, _selectedStatusId,
                     linked.Token, range);
-            if (version != _generation || linked.IsCancellationRequested ||
-                !HasValidActor(actor)) return;
+            if (version != _generation) return;
+            if (!HasValidActor(actor)) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested) return;
             string[] returned = draft.Persons.Select(x => x.PersonId)
                 .Order(StringComparer.Ordinal).ToArray();
             if (draft.IsInitial != _initial ||
@@ -316,11 +343,18 @@ public sealed class NativeAttendanceReviewViewModel : INotifyPropertyChanged
             // This ID MUST survive an ambiguous network/bridge response.
             _operationId = Guid.NewGuid().ToString("N");
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        {
+            if (version == _generation && !HasValidActor(actor)) ForceCancel();
+        }
         catch
         {
             if (version == _generation)
-                _error = "تعذر التحقق من معاينة الخادم أو تطابق الأفراد؛ لم يُحفظ أي تعديل.";
+            {
+                if (!HasValidActor(actor)) { ForceCancel(); return; }
+                if (!linked.IsCancellationRequested)
+                    _error = "تعذر التحقق من معاينة الخادم أو تطابق الأفراد؛ لم يُحفظ أي تعديل.";
+            }
         }
         finally
         {
@@ -343,16 +377,23 @@ public sealed class NativeAttendanceReviewViewModel : INotifyPropertyChanged
         int version = ++_generation;
         _committing = true;
         _busy = true;
+        string priorError = _error;
         _error = "";
-        Update();
+        bool dispatched = false;
         try
         {
+            Update();
+            if (version != _generation) return;
+            if (!HasValidActor(actor)) { ForceCancel(); return; }
+            if (ct.IsCancellationRequested) { _error = priorError; return; }
+            dispatched = true;
             // Only this explicit action makes the canonical audited write.
             // NEVER manufacture a new preview or operation ID on failure.
             NativeAttendanceCommitReceipt receipt = _initial
                 ? await _backend.CommitInitialAsync(actor, draft.PreviewToken, _operationId, ct)
                 : await _backend.CommitAsync(actor, draft.PreviewToken, _operationId, ct);
-            if (version != _generation || !HasValidActor(actor)) return;
+            if (version != _generation) return;
+            if (!HasValidActor(actor)) { ForceCancel(); return; }
             if (receipt.Count != _personIds.Length ||
                 string.IsNullOrWhiteSpace(receipt.AuditEventId))
                 throw new InvalidDataException("Could not verify complete attendance commit receipt.");
@@ -368,6 +409,8 @@ public sealed class NativeAttendanceReviewViewModel : INotifyPropertyChanged
         {
             if (version == _generation)
             {
+                if (!HasValidActor(actor)) { ForceCancel(); return; }
+                if (!dispatched) { _error = priorError; return; }
                 _unverifiedCommit = true;
                 _error = "انقطع طلب الاعتماد، وقد تكون العملية نُفذت؛ راجع السجل. إعادة التأكيد ستستخدم نفس معرف العملية.";
             }
@@ -376,6 +419,8 @@ public sealed class NativeAttendanceReviewViewModel : INotifyPropertyChanged
         {
             if (version == _generation)
             {
+                if (!HasValidActor(actor)) { ForceCancel(); return; }
+                if (!dispatched) { _error = priorError; return; }
                 _unverifiedCommit = true;
                 _error = "رد الاعتماد غير مؤكد، وقد تكون العملية حُفظت. لا تبدأ معاينة جديدة؛ أعد تأكيد نفس العملية فقط بعد مراجعة السجل.";
             }
