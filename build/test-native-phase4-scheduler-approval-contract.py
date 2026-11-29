@@ -120,6 +120,17 @@ def problems(contents):
     need("settings_templates","Overview.Snapshot.DirectoryRecoveryNotice")
     need("overview_tests","Settings_picker_result_is_single_use_and_bound_to_original_session_and_snapshot")
     need("overview_tests","Unavailable_output_directory_blocks_manual_backup_but_allows_explicit_recovery")
+    for token in ("ReferenceEquals(Overview.Snapshot,_folderDraftSnapshot)",
+                  "_backupActor?.Invoke()==_folderDraftActor",
+                  "if(!FolderDraftIsCurrent)ClearFolderDraft();",
+                  "NativeManualBackupReceipt.ValidDirectory(_folderDraft)",
+                  "if(!CanReviewTypedBackupFolder || CaptureBackupFolderSelection() is not {} apply)return;",
+                  "apply(BackupFolderDraft);"):
+        need("settings_vm",token)
+    need("restore_view","Binding BackupFolderDraft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged")
+    need("restore_view","Binding OpenTypedBackupFolderCommand")
+    need("overview_tests","Typed_shared_folder_uses_same_explicit_review_without_writing")
+    need("overview_tests","Typed_shared_folder_draft_is_revoked_with_original_snapshot")
     need("monthly_tests","Monthly_folder_picker_rejects_stale_review_and_is_single_use")
     for key,method,gate,dispatch in (
         ("catchup_admission","PreviewAsync(CancellationToken","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;","await _backend.PreviewCatchUpAsync"),
@@ -935,6 +946,13 @@ if __name__=="__main__":
         ("monthly_review","intent.Matches(result)"),
         ("settings_vm","generation==_selectionGeneration && _inspectionActor?.Invoke()==actor"),
         ("settings_vm","generation==_selectionGeneration && _backupActor?.Invoke()==actor"),
+        ("settings_vm","ReferenceEquals(Overview.Snapshot,_folderDraftSnapshot)"),
+        ("settings_vm","_backupActor?.Invoke()==_folderDraftActor"),
+        ("settings_vm","if(!FolderDraftIsCurrent)ClearFolderDraft();"),
+        ("settings_vm","NativeManualBackupReceipt.ValidDirectory(_folderDraft)"),
+        ("settings_vm","apply(BackupFolderDraft);"),
+        ("restore_view","Binding OpenTypedBackupFolderCommand"),
+        ("overview_tests","Typed_shared_folder_draft_is_revoked_with_original_snapshot"),
         ("monthly_review","generation!=_generation || _actor!=actor || !CanEdit"),
         ("monthly_picker","IsLoaded && ReferenceEquals(DataContext,settings)"),
         ("settings_templates","Overview.Snapshot.DirectoryRecoveryNotice"),
