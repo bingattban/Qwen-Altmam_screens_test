@@ -75,12 +75,59 @@ public sealed class NativeRosterRemovalCommitPhase12Tests
         vm.ForceCancel();Assert.Empty(vm.Options);Assert.Null(vm.Preview);
     }
 
+    [Theory]
+    [InlineData("preview","clear")]
+    [InlineData("preview","session")]
+    [InlineData("preview","scope")]
+    [InlineData("preview","cancel")]
+    [InlineData("confirm","clear")]
+    [InlineData("confirm","session")]
+    [InlineData("confirm","scope")]
+    [InlineData("confirm","cancel")]
+    public async Task Removal_admission_after_notification_never_dispatches_invalidated_request(string stage,string change)
+    {
+        var b=new Probe();var rows=Rows();NativeIdentity? live=Actor;
+        bool current=true;
+        var vm=new NativeRosterRemovalViewModel();
+        vm.AttachBackend(b,()=>live,row=>current && rows.Any(x=>ReferenceEquals(x,row)));
+        vm.Open(rows);vm.Options[0].IsSelected=true;vm.Reason="قرار إداري موثق";
+        if(stage=="confirm")
+        {
+            await vm.PreviewAsync();
+            vm.IdentityReviewed=true;vm.AccountSuspensionAcknowledged=true;
+            Assert.True(vm.CanConfirm);
+        }
+        using var ct=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_) =>
+        {
+            if(observed || !vm.IsBusy)return;
+            observed=true;
+            if(change=="clear")vm.ForceCancel();
+            else if(change=="session")live=Actor with {SessionNonce="NEW"};
+            else if(change=="scope")current=false;
+            else ct.Cancel();
+        };
+        if(stage=="preview")await vm.PreviewAsync(ct.Token);
+        else await vm.ConfirmAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(stage=="confirm"?1:0,b.Previews);
+        Assert.Equal(0,b.Commits);
+        Assert.False(vm.IsBusy);Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Preview);Assert.Null(vm.Receipt);
+        vm.ForceCancel();live=Actor;current=true;
+        vm.Open(rows);Assert.True(vm.IsOpen);
+    }
+
     private sealed class Probe:INativeRosterRemovalBackend
     {
-        public int Commits;public bool Block,Forged;
+        public int Commits,Previews;public bool Block,Forged;
         public Task<NativeRosterRemovalPreview> PreviewRosterRemovalAsync(NativeIdentity actor,IReadOnlyList<NativeRosterRemovalMember> members,CancellationToken ct=default)
-            =>Task.FromResult(new NativeRosterRemovalPreview(Today,new string('a',64),members.Sum(x=>x.Revision),
+        {
+            Previews++;
+            return Task.FromResult(new NativeRosterRemovalPreview(Today,new string('a',64),members.Sum(x=>x.Revision),
                 members.Select(x=>new NativeRosterRemovalCandidate(x,1,5,Block?"غير مؤهل":null)).ToArray()){SessionNonce=actor.SessionNonce});
+        }
         public Task<NativeRosterRemovalReceipt> CommitRosterRemovalAsync(NativeIdentity actor,NativeRosterRemovalPreview preview,string reason,string operationId,CancellationToken ct=default)
         {
             Commits++;
