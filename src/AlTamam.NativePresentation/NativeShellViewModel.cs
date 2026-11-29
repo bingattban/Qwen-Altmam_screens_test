@@ -59,7 +59,10 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
                     // Clicking the selected section is not a refresh or cancellation.
                     if (CurrentPage.Screen == screen) return;
                     if (screen != NativeScreen.Dashboard)
+                    {
+                        Dashboard.PersonLookup.Close();
                         Dashboard.AutoRegister.Close();
+                    }
                     if (screen != NativeScreen.DailyAttendance)
                     {
                         DailyAttendance.Review.Cancel();

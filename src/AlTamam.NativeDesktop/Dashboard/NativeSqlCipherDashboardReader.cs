@@ -18,7 +18,7 @@ namespace AlTamam.NativeDesktop.Dashboard;
 public sealed class NativeSqlCipherDashboardReader(
     BridgeSharedServices services, AlTamam.Infrastructure.Persistence.AlTamamDbContext database,
     NativeOperationDrainGate operations)
-    : INativeDashboardReader, INativeDashboardContinuationReader, INativeAttendanceReviewBackend,
+    : INativeDashboardReader, INativeDashboardContinuationReader, INativePersonLookupReader, INativeAttendanceReviewBackend,
       INativeMonthlyAttendanceReader, INativeMonthlyCellDetailsReader, INativeClosedDayCorrectionBackend, INativeHistoricalRangeBackend, INativeAdministrativeCatchUpBackend, INativeClosedDayPolicyBackend,
       INativeMonthlyExcelExportBackend, INativeMonthlyExcelProgressBackend, INativePersonnelDirectoryReader,
       INativePersonnelMutationBackend, INativePersonnelMovementBackend, INativeMovementArchiveBackend,
@@ -26,6 +26,35 @@ public sealed class NativeSqlCipherDashboardReader(
       INativeImportOutcomeHistoryBackend, INativePersonnelReportReader, INativeHistoricalPeriodReader,
       INativePersonnelGroupReportReader, INativePersonnelGroupExcelBackend, INativeIndividualExcelBackend, INativeAuditReader, INativeAuditDetailReader, INativeAuditEditBackend, INativeAuditHistoryReader, INativeAccountReader, INativeAccountCreateBackend, INativeAccountLifecycleBackend, INativeSettingsOverviewReader, INativeManualBackupBackend, INativeBackupScheduleBackend, INativeMonthlyExportScheduleBackend, INativeAttendanceClockBackend, INativeDefaultStatusBackend, INativeBackupInspectionBackend, INativeProgramDiagnosticsBackend, INativeThemeBackend, INativeRosterLayoutReader, INativeRosterColumnMutationBackend, INativeAttendanceDraftReader, INativeAttendanceDraftWriter, INativeAttendanceDraftDeleter
 {
+    // Screen_064 has the same read-only SearchPersons authority for all
+    // authenticated standard roles; no administrative write path is exposed.
+    public async Task<IReadOnlyList<NativePersonLookupRow>> SearchPeopleAsync(
+        NativeIdentity actor,string term,CancellationToken ct=default)
+    {
+        using var nativeOperation = operations.Enter();
+        if(string.IsNullOrWhiteSpace(term) || term.Length>100 || term.Any(char.IsControl))
+            throw new InvalidDataException("Invalid standalone person lookup.");
+        await VerifyContinuationIdentityAsync(actor,ct).ConfigureAwait(false);
+        var response=await services.SearchPersonsAsync(term,50,ct,activeOnly:false).ConfigureAwait(false);
+        await VerifyContinuationIdentityAsync(actor,ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        var data=RequiredObject(response,"SearchPersons(standalone)");
+        var rows=RequiredArray(data,"items");
+        if(rows.Count>50 || RequiredNumber(data,"count")!=rows.Count)
+            throw new InvalidDataException("Invalid standalone person lookup count.");
+        var result=rows.Select(node=>
+        {
+            var item=RequireObject(node);
+            return new NativePersonLookupRow(RequiredText(item,"personId"),
+                RequiredText(item,"serviceNumberA"),RequiredText(item,"displayName"),
+                RequiredText(item,"siteName"),checked((int)RequiredNumber(item,"organizationalStatus")));
+        }).ToArray();
+        if(result.Any(row=>!row.IsValid) ||
+            result.Select(row=>row.PersonId).Distinct(StringComparer.Ordinal).Count()!=result.Length)
+            throw new InvalidDataException("Invalid standalone person lookup rows.");
+        return Array.AsReadOnly(result);
+    }
+
     // Phase 11: canonical read-only audit query with the actual durable principal.
     public async Task<NativeAuditSnapshot> ReadAuditAsync(NativeIdentity actor,NativeAuditFilter filter,
         CancellationToken ct=default)

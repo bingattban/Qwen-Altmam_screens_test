@@ -118,6 +118,34 @@
                          Visibility="{Binding IsLoading, Converter={StaticResource VisibleIfTrue}}"
                          Foreground="{DynamicResource NativeAccentText}" Margin="4,0,4,7"/>
 
+            <Button Content="البحث الموحد عن فرد (قراءة فقط)" HorizontalAlignment="Right"
+                    Style="{StaticResource DashboardNeutral}" Command="{Binding PersonLookup.OpenCommand}"/>
+            <Border Visibility="{Binding PersonLookup.IsOpen, Converter={StaticResource VisibleIfTrue}}"
+                    BorderBrush="{DynamicResource NativeBorder}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="4,4,4,10">
+                <StackPanel>
+                    <TextBlock Text="بحث في سجل الأفراد — جميع الأوضاع التنظيمية" FontWeight="Bold"
+                               Foreground="{DynamicResource NativeText}" TextWrapping="Wrap"/>
+                    <TextBlock Text="للقراءة فقط؛ لا يعد اختيار نتيجة هنا اعتمادا لأي إجراء." Foreground="{DynamicResource NativeMuted}" TextWrapping="Wrap"/>
+                    <WrapPanel Margin="0,4">
+                        <TextBox Width="240" MaxLength="100" VerticalContentAlignment="Center"
+                                 Text="{Binding PersonLookup.Term, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="البحث الموحد بالاسم أو الرقم (ع)"/>
+                        <Button Content="بحث" Style="{StaticResource DashboardButton}" Command="{Binding PersonLookup.SearchCommand}"/>
+                        <Button Content="إغلاق" Style="{StaticResource DashboardNeutral}" Command="{Binding PersonLookup.CloseCommand}"/>
+                    </WrapPanel>
+                    <ProgressBar Height="4" IsIndeterminate="True" Visibility="{Binding PersonLookup.IsBusy, Converter={StaticResource VisibleIfTrue}}"/>
+                    <TextBlock Text="{Binding PersonLookup.Notice}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource NativeText}"/>
+                    <DataGrid ItemsSource="{Binding PersonLookup.Rows}" IsReadOnly="True" AutoGenerateColumns="False"
+                              CanUserAddRows="False" CanUserDeleteRows="False" HeadersVisibility="Column" Height="205">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="الرقم (ع)" Binding="{Binding ServiceNumberA}" Width="110"/>
+                            <DataGridTextColumn Header="الاسم" Binding="{Binding Name}" Width="2*"/>
+                            <DataGridTextColumn Header="الموقع" Binding="{Binding SiteName}" Width="*"/>
+                            <DataGridTextColumn Header="الوضع التنظيمي" Binding="{Binding StatusLabel}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </StackPanel>
+            </Border>
             <ItemsControl ItemsSource="{Binding Counters}" Margin="0,1,0,14">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>

@@ -25,6 +25,7 @@ public sealed class DashboardPageViewModel : NativePageViewModel, INotifyPropert
     private DateOnly? _loadedDate;
 
     public NativeAutoPreparedRegisterViewModel AutoRegister { get; } = new();
+    public NativePersonLookupViewModel PersonLookup { get; } = new();
     private bool HasCurrentPolicyActor => _policyActor is not null && _policyActor == _currentPrincipal?.Invoke();
     public string CountdownLabel => HasCurrentPolicyActor ? _countdownLabel : "";
     public string AutoPolicyError => HasCurrentPolicyActor ? _autoPolicyError : "";
@@ -107,6 +108,8 @@ public sealed class DashboardPageViewModel : NativePageViewModel, INotifyPropert
         if (_reader is not null) throw new InvalidOperationException("Native dashboard reader already initialized.");
         _reader = reader ?? throw new ArgumentNullException(nameof(reader));
         _currentPrincipal = currentPrincipal ?? throw new ArgumentNullException(nameof(currentPrincipal));
+        if(reader is INativePersonLookupReader lookup)
+            PersonLookup.Attach(lookup,currentPrincipal);
         if (reader is INativeDashboardContinuationReader extra)
         {
             _continuation = extra;
@@ -123,6 +126,7 @@ public sealed class DashboardPageViewModel : NativePageViewModel, INotifyPropert
         ++_policyReadVersion;
         _policyActor = null;
         _defaultStatusConfigured = null;
+        PersonLookup.Close();
         AutoRegister.Close();
         _scheduledDue = null;
         _countdownLabel = "";
@@ -162,6 +166,7 @@ public sealed class DashboardPageViewModel : NativePageViewModel, INotifyPropert
 
     public async Task RefreshAsync(CancellationToken ct = default)
     {
+        PersonLookup.NotifySessionChanged();
         NativeIdentity? principal = _currentPrincipal?.Invoke();
         if (principal is null || _reader is null)
         {

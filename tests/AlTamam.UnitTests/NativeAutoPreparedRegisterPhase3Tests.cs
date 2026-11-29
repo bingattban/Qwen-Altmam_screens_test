@@ -271,10 +271,103 @@ public sealed class NativeAutoPreparedRegisterPhase3Tests
         Assert.Equal(change=="invalid",!string.IsNullOrEmpty(page.AutoPolicyError));
     }
 
-    private sealed class Reader : INativeDashboardReader, INativeDashboardContinuationReader
+    [Theory]
+    [InlineData(UserRole.GeneralAdministration)]
+    [InlineData(UserRole.OrdinaryAdministration)]
+    [InlineData(UserRole.Supervisor)]
+    public async Task Unified_person_lookup_is_read_only_and_includes_departed_people(UserRole role)
+    {
+        var actor=Founder with {Role=role};
+        var fake=new Reader();
+        var page=new DashboardPageViewModel();
+        page.AttachReader(fake,()=>actor);
+        var vm=page.PersonLookup;
+        Assert.True(vm.OpenCommand.CanExecute(null));
+        vm.Open();vm.Term="  أحمد  ";
+        await vm.SearchAsync();
+        Assert.Equal("أحمد",fake.LookupTerm);
+        Assert.Equal(actor,fake.LookupActor);
+        Assert.Equal("مؤرشف",Assert.Single(vm.Rows).StatusLabel);
+        Assert.Equal(1,fake.LookupReads);
+        Assert.Empty(fake.RegisterCalls);
+        Assert.Equal(0,fake.SchedulerWrites);
+        page.Clear();
+        Assert.Empty(vm.Rows);Assert.False(vm.IsOpen);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("bad\nterm")]
+    public async Task Unified_lookup_invalid_term_never_reads(string term)
+    {
+        var fake=new Reader();
+        var page=new DashboardPageViewModel();
+        page.AttachReader(fake,()=>Founder);
+        var vm=page.PersonLookup;
+        vm.Open();vm.Term=term;await vm.SearchAsync();
+        Assert.Equal(0,fake.LookupReads);Assert.Empty(vm.Rows);
+        Assert.NotEmpty(vm.Notice);
+    }
+
+    [Theory]
+    [InlineData("close")]
+    [InlineData("edit")]
+    [InlineData("session")]
+    [InlineData("cancel")]
+    public async Task Unified_lookup_discards_invalidated_pending_result(string change)
+    {
+        var fake=new Reader();
+        NativeIdentity? actor=Founder;
+        var page=new DashboardPageViewModel();
+        page.AttachReader(fake,()=>actor);
+        var vm=page.PersonLookup;
+        vm.Open();vm.Term="أحمد";
+        var pending=new TaskCompletionSource<IReadOnlyList<NativePersonLookupRow>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.LookupPending=pending.Task;
+        using var ct=new CancellationTokenSource();
+        var read=vm.SearchAsync(ct.Token);
+        if(change=="close")vm.Close();
+        else if(change=="edit")vm.Term="محمد";
+        else if(change=="session")actor=Founder with {SessionNonce="NEW"};
+        else ct.Cancel();
+        pending.SetResult([new("P-1","123","أحمد","المركز",4)]);
+        await read;
+        Assert.Empty(vm.Rows);Assert.False(vm.IsBusy);
+        Assert.Equal(change is "edit" or "cancel",vm.IsOpen);
+    }
+
+    [Fact]
+    public async Task Unified_lookup_rejects_missing_session_and_duplicate_results()
+    {
+        var fake=new Reader();
+        NativeIdentity? actor=null;
+        var page=new DashboardPageViewModel();
+        page.AttachReader(fake,()=>actor);
+        var vm=page.PersonLookup;
+        vm.Open();await vm.SearchAsync();
+        Assert.False(vm.IsOpen);Assert.Equal(0,fake.LookupReads);
+        actor=Founder;vm.Open();vm.Term="أحمد";
+        fake.LookupPending=Task.FromResult<IReadOnlyList<NativePersonLookupRow>>(
+            [new("P-1","123","أحمد","المركز",1),new("P-1","123","أحمد","المركز",4)]);
+        await vm.SearchAsync();
+        Assert.Empty(vm.Rows);Assert.NotEmpty(vm.Notice);
+    }
+
+    private sealed class Reader : INativeDashboardReader, INativeDashboardContinuationReader, INativePersonLookupReader
     {
         public readonly List<NativeAutoRegisterFilter> RegisterCalls = [];
         public int PolicyReads { get; private set; }
+        public int LookupReads;
+        public string? LookupTerm;
+        public NativeIdentity? LookupActor;
+        public Task<IReadOnlyList<NativePersonLookupRow>>? LookupPending;
+        public Task<IReadOnlyList<NativePersonLookupRow>> SearchPeopleAsync(
+            NativeIdentity actor,string term,CancellationToken ct=default)
+        {
+            LookupReads++;LookupActor=actor;LookupTerm=term;
+            return LookupPending??Task.FromResult<IReadOnlyList<NativePersonLookupRow>>(
+                [new("P-1","123","أحمد","المركز",4)]);
+        }
         public int SchedulerWrites => 0; // Contract has no such API.
         public string DueTime { get; set; } = "08:00";
         public bool Configured { get; set; } = true;
