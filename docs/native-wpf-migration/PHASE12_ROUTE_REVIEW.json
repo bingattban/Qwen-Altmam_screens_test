@@ -825,12 +825,19 @@
     {
       "screenId": "screen_069",
       "routeKey": "EightPmScheduler",
-      "reviewStatus": "partial",
+      "reviewStatus": "candidate",
       "evidence": [
         "src/AlTamam.NativeDesktop/Scheduling/NativeDurableAttendanceScheduler.cs",
-        "src/AlTamam.NativePresentation/NativeDashboardContinuationContracts.cs"
+        "src/AlTamam.NativePresentation/NativeDashboardContinuationContracts.cs",
+        "src/AlTamam.NativePresentation/DashboardPageViewModel.cs",
+        "src/AlTamam.NativeDesktop/Views/NativeDashboardView.xaml",
+        "src/AlTamam.NativePresentation/NativeAttendanceClockReview.cs",
+        "src/AlTamam.NativePresentation/NativeDefaultStatusReview.cs",
+        "src/AlTamam.NativeDesktop/Views/NativeSectionTemplates.xaml",
+        "src/AlTamam.WebUI/screens/SharedScreens/EightPmScheduler/index.html",
+        "src/AlTamam.WebUI/assets/js/admin-settings.js"
       ],
-      "note": "Original durable scheduler and read-only policy/countdown; compare full original scheduler configuration and diagnostics route.",
+      "note": "Legacy shared route is an administration-only alias into settings, not a separate scheduler engine. Native reviewed independent due/lock/default configuration uses canonical services; original durable scheduler owns startup, daily run, catch-up and drain; dashboard read-only countdown is bound to current policy evidence and warns when the fallback is unconfigured without disabling valid carry-forward. Source surfaces identified; candidate only. Runtime due/lock/default change, missed-day recovery, clock rollback, failure/retry, diagnostic evidence and physical Windows interactions remain to verify. No assertion of completed run from countdown or configured policy.",
       "functionalParityVerified": false
     },
     {
