@@ -227,6 +227,51 @@ public sealed class NativePersonnelMutationsPhase8Tests
         Assert.True(vm.IsOpen);
     }
 
+    private static NativeCustomFieldValue[] CustomFields() =>
+        [new("FLD-RANK","الرتبة",1,5,"رقيب"),new("FLD-NOTE","ملاحظة",1,8,"")];
+
+    [Fact]
+    public void Custom_value_evidence_freezes_values_by_stable_id_and_revision()
+    {
+        var fields=CustomFields();
+        var snapshot=NativeCustomFieldValueSnapshot.Freeze(Manager,"PRN-1",5,"PRN-1",5,"أحمد","1234",true,1,fields);
+        fields[0]=fields[0] with {Value="changed"};
+        Assert.Equal("رقيب",snapshot.Fields[0].Value);
+        Assert.Equal("FLD-RANK",snapshot.Fields[0].ColumnId);
+        Assert.Equal("",snapshot.Fields[1].Value);
+        Assert.True(snapshot.Matches(Manager,"PRN-1",5));
+        Assert.False(snapshot.Matches(Manager with {SessionNonce="OTHER"},"PRN-1",5));
+        Assert.False(snapshot.Matches(Manager,"PRN-2",5));
+        Assert.False(snapshot.Matches(Manager,"PRN-1",6));
+    }
+
+    [Theory]
+    [InlineData("person")]
+    [InlineData("revision")]
+    [InlineData("inactive")]
+    [InlineData("archive")]
+    [InlineData("supervisor")]
+    [InlineData("system")]
+    [InlineData("duplicate")]
+    [InlineData("order")]
+    [InlineData("type")]
+    [InlineData("oversize")]
+    [InlineData("control")]
+    public void Custom_value_evidence_rejects_stale_or_invalid_scope(string change)
+    {
+        var fields=CustomFields();
+        if(change=="system")fields[0]=fields[0] with {ColumnId="FLD-SYS-NAME"};
+        if(change=="duplicate")fields[1]=fields[1] with {ColumnId=fields[0].ColumnId};
+        if(change=="order")fields[1]=fields[1] with {DisplayOrder=5};
+        if(change=="type")fields[0]=fields[0] with {FieldType=5};
+        if(change=="oversize")fields[0]=fields[0] with {Value=new string('x',251)};
+        if(change=="control")fields[0]=fields[0] with {Value="bad\nvalue"};
+        Assert.Throws<System.IO.InvalidDataException>(()=>NativeCustomFieldValueSnapshot.Freeze(
+            change=="supervisor"?Manager with {Role=UserRole.Supervisor}:Manager,
+            "PRN-1",5,change=="person"?"PRN-2":"PRN-1",change=="revision"?6:5,
+            "أحمد","1234",change!="inactive",change=="archive"?4:1,fields));
+    }
+
     private static NativePersonnelDisplayRow Person() =>
         new(1, "PRN-1", "1234", "رقيب", "أحمد", "المركز",
             "على القوة", true, 5, []);
