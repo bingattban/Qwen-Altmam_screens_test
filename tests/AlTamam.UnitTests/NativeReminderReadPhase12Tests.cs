@@ -41,4 +41,42 @@ public sealed class NativeReminderReadPhase12Tests
         var items=change=="duplicate"?new[]{item,item}:change=="limit"?Enumerable.Repeat(item,201).ToArray():new[]{item};
         Assert.Throws<System.IO.InvalidDataException>(()=>NativeReminderCatalogue.Freeze(Actor,items));
     }
+    private static readonly DateTime Now=new(2026,11,30,10,0,0);
+    [Theory]
+    [InlineData("session")]
+    [InlineData("row")]
+    [InlineData("past")]
+    [InlineData("date")]
+    [InlineData("name")]
+    [InlineData("subject")]
+    [InlineData("delete")]
+    public void Reviewed_reminder_rejects_invalid_or_stale_intent(string change)
+    {
+        var item=Item();var catalogue=NativeReminderCatalogue.Freeze(Actor,[item]);
+        var actor=change=="session"?Actor with {SessionNonce="OTHER"}:Actor;
+        var selected=change=="row"?item with {Name="changed"}:change=="delete"?null:item;
+        Assert.Null(NativeReminderReview.Prepare(catalogue,actor,selected,change=="delete",
+            change=="name"?"": "عنوان",change=="subject"?new string('x',2001):"محتوى",
+            change=="past"?"2026-11-30T09:00":change=="date"?"2026-02-30T12:00":"2026-12-01T10:30",Now));
+    }
+
+    [Theory]
+    [InlineData("add")]
+    [InlineData("edit")]
+    [InlineData("delete")]
+    public void Reviewed_reminder_checks_exact_saved_receipt(string action)
+    {
+        var item=Item();var catalogue=NativeReminderCatalogue.Freeze(Actor,[item]);
+        var review=Assert.IsType<NativeReminderReview>(NativeReminderReview.Prepare(catalogue,Actor,
+            action=="add"?null:item,action=="delete"," عنوان "," محتوى ","2026-12-02T11:00",Now));
+        var changed=new NativeReminderItem(action=="add"?"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":item.Id,
+            "عنوان","محتوى","2026-12-02T11:00",null,false,false);
+        NativeReminderItem[] rows=action=="delete"?[]:action=="add"?[item,changed]:[changed];
+        Assert.True(review.MatchesReceipt(NativeReminderCatalogue.Freeze(Actor,rows),Actor));
+        Assert.False(review.MatchesReceipt(catalogue,Actor));
+        Assert.False(review.MatchesReceipt(NativeReminderCatalogue.Freeze(Actor with {SessionNonce="OTHER"},rows),Actor));
+        if(action!="delete")
+            Assert.False(review.MatchesReceipt(NativeReminderCatalogue.Freeze(Actor,
+                rows.Select(x=>x.Id==changed.Id?x with {Completed=true}:x).ToArray()),Actor));
+    }
 }
