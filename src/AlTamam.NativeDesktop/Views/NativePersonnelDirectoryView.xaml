@@ -119,6 +119,10 @@
                         Command="{Binding OpenEditCommand}"
                         CommandParameter="{Binding SelectedItem, ElementName=PersonnelGrid}"
                         AutomationProperties.Name="بدء مراجعة تعديل هوية الفرد المحدد"/>
+                <Button Content="تعديل قيم الأعمدة الإضافية" Style="{StaticResource PersonnelButton}"
+                        VerticalAlignment="Bottom" Command="{Binding OpenCustomValuesCommand}"
+                        CommandParameter="{Binding SelectedItem, ElementName=PersonnelGrid}"
+                        AutomationProperties.Name="مراجعة قيم الأعمدة الإضافية للفرد المحدد"/>
                 <Button Content="نقل جماعي خارجي — الصفحة الحالية"
                         Style="{StaticResource PersonnelButton}" VerticalAlignment="Bottom"
                         Command="{Binding OpenBulkExternalTransferCommand}"
@@ -434,6 +438,55 @@
                         <WrapPanel>
                             <Button Content="معاينة الأرشفة" Command="{Binding PreviewCommand}" Padding="12,6" Margin="3"/>
                             <Button Content="تأكيد الأرشفة" Command="{Binding ConfirmCommand}" Padding="12,6" Margin="3"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+        <Grid Grid.RowSpan="5" Panel.ZIndex="260" Background="#B80F172A"
+              DataContext="{Binding CustomValues}" Visibility="{Binding IsOpen, Converter={StaticResource PersonnelVisible}}"
+              KeyboardNavigation.TabNavigation="Cycle">
+            <Border Background="{DynamicResource NativeSurface}" BorderBrush="{DynamicResource NativeBorder}"
+                    BorderThickness="1" CornerRadius="8" Padding="16" Margin="18">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="تعديل قيم الأعمدة الإضافية" FontSize="20" FontWeight="Bold"/>
+                        <TextBlock Text="{Binding PersonName}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding PersonNumber, StringFormat='الرقم (ع): {0}'}"/>
+                        <ProgressBar Height="5" IsIndeterminate="True" Visibility="{Binding IsBusy, Converter={StaticResource PersonnelVisible}}"/>
+                    </StackPanel>
+                    <Grid Grid.Row="1" Margin="0,8">
+                        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <DataGrid ItemsSource="{Binding Fields}" AutoGenerateColumns="False" CanUserAddRows="False"
+                                  CanUserDeleteRows="False" IsEnabled="{Binding CanEdit}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="العمود" Binding="{Binding Caption}" IsReadOnly="True" Width="*"/>
+                                <DataGridTextColumn Header="النوع" Binding="{Binding TypeLabel}" IsReadOnly="True" Width="100"/>
+                                <DataGridTextColumn Header="القيمة الحالية" Binding="{Binding OldValue}" IsReadOnly="True" Width="*"/>
+                                <DataGridTextColumn Header="القيمة المقترحة" Binding="{Binding NewValue, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <DataGrid Grid.Row="1" ItemsSource="{Binding Changes}" IsReadOnly="True" AutoGenerateColumns="False"
+                                  CanUserAddRows="False" Margin="0,8,0,0"
+                                  Visibility="{Binding HasReview, Converter={StaticResource PersonnelVisible}}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="العمود" Binding="{Binding Caption}" Width="*"/>
+                                <DataGridTextColumn Header="قبل الحفظ" Binding="{Binding OldValue}" Width="*"/>
+                                <DataGridTextColumn Header="بعد الحفظ" Binding="{Binding NewValue}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                    <StackPanel Grid.Row="2">
+                        <TextBlock Text="راجع القيم السابقة والجديدة. لا يتغير التحضير التاريخي، وتسجل التغييرات في سجل العمليات." TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding Error}" Foreground="{DynamicResource NativeDangerText}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Text="{Binding Completion}" TextWrapping="Wrap"/>
+                        <WrapPanel>
+                            <Button Content="معاينة القيم" Command="{Binding ReviewCommand}" Style="{StaticResource PersonnelButton}"/>
+                            <Button Content="تأكيد حفظ القيم" Command="{Binding ConfirmCommand}" Style="{StaticResource PersonnelButton}"/>
+                            <Button Content="إغلاق" Command="{Binding CloseCommand}" Style="{StaticResource PersonnelButton}"/>
                         </WrapPanel>
                     </StackPanel>
                 </Grid>
