@@ -384,9 +384,12 @@
                                  Visibility="{Binding Overview.IsLoading, Converter={StaticResource VisibilityIfTrue}}"/>
                     <TextBlock Text="{Binding Overview.Error}" Foreground="{DynamicResource NativeDangerText}" TextWrapping="Wrap"/>
                     <StackPanel Visibility="{Binding Overview.HasSnapshot, Converter={StaticResource VisibilityIfTrue}}">
-                        <TextBlock Text="الحساب والصلاحية" FontWeight="SemiBold" Margin="0,8,0,3"/>
+                        <TextBlock Text="الحساب والبرنامج" FontWeight="SemiBold" Margin="0,8,0,3"/>
+                        <TextBlock Text="التمام اليومي" FontWeight="Bold"/>
                         <TextBlock Text="{Binding Overview.Snapshot.Username}" TextWrapping="Wrap"/>
                         <TextBlock Text="{Binding Overview.Snapshot.RoleLabel}"/>
+                        <Button Content="تسجيل الخروج" HorizontalAlignment="Right" Padding="12,6" Margin="0,5"
+                                Command="{Binding DataContext.LogoutCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"/>
                         <TextBlock Text="مجلد النسخ الاحتياطي المحفوظ" FontWeight="SemiBold" Margin="0,8,0,3"/>
                         <TextBlock Text="{Binding Overview.Snapshot.BackupDirectory}" TextWrapping="Wrap" FlowDirection="LeftToRight"/>
                         <TextBlock Text="{Binding Overview.Snapshot.DirectoryLabel}" TextWrapping="Wrap"/>
