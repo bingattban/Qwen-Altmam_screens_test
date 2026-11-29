@@ -126,13 +126,17 @@ public sealed class NativePersonnelSeparationViewModel : INotifyPropertyChanged
         _preview = null;
         _approvedDraft = null;
         _error = "";
-        Notify();
         try
         {
+            Notify();
+            if (version != _generation) return;
+            if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested) return;
             NativePersonnelSeparationPreview result =
                 await _backend.PreviewSeparationAsync(actor, draft, linked.Token);
-            if (version != _generation || linked.IsCancellationRequested) return;
+            if (version != _generation) return;
             if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested) return;
             ValidatePreview(result, draft);
             _preview = result;
             _approvedDraft = draft;
@@ -140,11 +144,17 @@ public sealed class NativePersonnelSeparationViewModel : INotifyPropertyChanged
             _delayCts = new CancellationTokenSource();
             _ = UnlockApprovalAfterDelayAsync(version, result, _delayCts.Token);
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        {
+            if (version == _generation && !IsOriginalContextValid()) ForceCancel();
+        }
         catch
         {
             if (version == _generation)
-                _error = "تعذرت معاينة الفصل؛ تغيّر الفرد أو موقعه أو حالة اليوم. لم تُحفظ أي حركة.";
+            {
+                if (!IsOriginalContextValid()) { ForceCancel(); return; }
+                if (!linked.IsCancellationRequested) _error = "تعذرت معاينة الفصل؛ تغيّر الفرد أو موقعه أو حالة اليوم. لم تُحفظ أي حركة.";
+            }
         }
         finally
         {
@@ -183,22 +193,27 @@ public sealed class NativePersonnelSeparationViewModel : INotifyPropertyChanged
         CancelDelay();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending = linked;
-        _attempted = true;
         _busy = true;
         _error = "";
         string operationId = Guid.NewGuid().ToString("N");
-        Notify();
         try
         {
-            NativePersonnelSeparationReceipt receipt =
-                await _backend.CommitSeparationAsync(actor, preview, operationId, linked.Token);
-            if (version != _generation || linked.IsCancellationRequested ||
-                !IsOriginalContextValid())
+            Notify();
+            if (version != _generation) return;
+            if (!IsOriginalContextValid() || linked.IsCancellationRequested ||
+                !ReferenceEquals(_preview, preview) || CurrentDraft() != _approvedDraft ||
+                preview.BusinessDate != DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
             {
-                _uncertainActor = actor;
-                _uncertain = true;
+                ForceCancel();
                 return;
             }
+            _attempted = true;
+            NativePersonnelSeparationReceipt receipt =
+                await _backend.CommitSeparationAsync(actor, preview, operationId, linked.Token);
+            if (version != _generation) return;
+            if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested)
+                throw new InvalidDataException("Unverified separation receipt.");
             if (!receipt.Separated || receipt.PersonId != preview.Draft.PersonId ||
                 receipt.BusinessDate != preview.BusinessDate ||
                 string.IsNullOrWhiteSpace(receipt.MovementId) ||
@@ -212,6 +227,7 @@ public sealed class NativePersonnelSeparationViewModel : INotifyPropertyChanged
         {
             if (version == _generation)
             {
+                if (!_attempted || !IsOriginalContextValid()) { ForceCancel(); return; }
                 _uncertainActor = actor;
                 _uncertain = true;
                 _preview = null;

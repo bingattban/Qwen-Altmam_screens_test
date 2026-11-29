@@ -103,6 +103,16 @@ def problems(files):
         "receipt.BusinessDate != preview.BusinessDate"
     ):
         require("vm", t)
+    # Screen_065: no dispatch before the original scope is revalidated after UI notification.
+    approval=files["vm"].split("public async Task ConfirmAsync(",1)[-1].split("public void Close()",1)[0]
+    ordered=("Notify();","if (version != _generation) return;",
+             "if (!IsOriginalContextValid() || linked.IsCancellationRequested ||",
+             "_attempted = true;", "await _backend.CommitSeparationAsync")
+    positions=[approval.find(token) for token in ordered]
+    if min(positions)<0 or positions!=sorted(positions):
+        errors.append("Personnel confirmation admission order invalid")
+    if "Separation_admission_after_notification_never_dispatches_invalidated_request" not in files["tests"]:
+        errors.append("Missing personnel admission regression")
     if files["vm"].count("await _backend.CommitSeparationAsync") != 1:
         errors.append("vm: exactly one explicit write call is permitted")
 
@@ -197,6 +207,14 @@ def problems(files):
                   "_attempted=true", "NativeRosterRemovalEvidence.ValidateReceipt(preview,receipt)",
                   "_uncertainActor=actor", "actor!=_uncertainActor", "public void ForceCancel()"):
         require("removal_vm",token)
+    approval=files["removal_vm"].split("public async Task ConfirmAsync(",1)[-1].split("private void Invalidate()",1)[0]
+    ordered=("Notify();","if(generation!=_generation)return;",
+             "if(!ContextValid || linked.IsCancellationRequested ||",
+             "_attempted=true;","await _backend.CommitRosterRemovalAsync")
+    positions=[approval.find(token) for token in ordered]
+    if min(positions)<0 or positions!=sorted(positions):
+        errors.append("Roster removal admission order invalid")
+    require("removal_commit_tests","Removal_admission_after_notification_never_dispatches_invalidated_request")
     require("roster_service",'payload.ContainsKey("expectedVersions")')
     require("roster_service",'ReadLong(row,"rowVersion",-1)!=memberExpectedVersions[ids[i]]')
     require("removal_sql_tests","ArchiveExplicitReviewedVersions_RejectsEqualSumForgeryBeforeAnyWrite")
@@ -239,6 +257,10 @@ if __name__ == "__main__":
     if issues:
         raise SystemExit("PHASE8 PERSONNEL SEPARATION FAIL:\n" + "\n".join(issues))
     for key, token in (
+        ("vm", "if (!IsOriginalContextValid() || linked.IsCancellationRequested ||"),
+        ("tests", "Separation_admission_after_notification_never_dispatches_invalidated_request"),
+        ("removal_vm", "if(!ContextValid || linked.IsCancellationRequested ||"),
+        ("removal_commit_tests", "Removal_admission_after_notification_never_dispatches_invalidated_request"),
         ("backend", "preview.SessionNonce!=actor.SessionNonce"),
         ("backend", ".RemoveAsync(principal,"),
         ("backend", '["expectedVersions"]=versions'),

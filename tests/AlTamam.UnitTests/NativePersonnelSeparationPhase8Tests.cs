@@ -172,6 +172,52 @@ public sealed class NativePersonnelSeparationPhase8Tests
         Assert.False(vm.IsOpen); // ambiguous operation locks this same session
     }
 
+    [Theory]
+    [InlineData("preview","clear")]
+    [InlineData("preview","session")]
+    [InlineData("preview","scope")]
+    [InlineData("preview","cancel")]
+    [InlineData("confirm","clear")]
+    [InlineData("confirm","session")]
+    [InlineData("confirm","scope")]
+    [InlineData("confirm","cancel")]
+    public async Task Separation_admission_after_notification_never_dispatches_invalidated_request(string stage,string change)
+    {
+        var backend=new FakeBackend();
+        NativeIdentity? actor=Manager;
+        var row=Person();
+        bool current=true;
+        var vm=Create(backend,()=>actor,x=>current && ReferenceEquals(x,row));
+        vm.Open(row,"SITE-A",Sites);vm.FormReason="سبب فصل رسمي موثق";
+        if(stage=="confirm")
+        {
+            await vm.PreviewAsync();
+            await WaitForApprovalAsync(vm);
+        }
+        bool observed=false;
+        using var ct=new CancellationTokenSource();
+        vm.PropertyChanged+=(_,_) =>
+        {
+            if(observed || !vm.IsBusy)return;
+            observed=true;
+            if(change=="clear")vm.ForceCancel();
+            else if(change=="session")actor=Manager with {SessionNonce="NEW"};
+            else if(change=="scope")current=false;
+            else ct.Cancel();
+        };
+        if(stage=="preview")await vm.PreviewAsync(ct.Token);
+        else await vm.ConfirmAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(stage=="confirm"?1:0,backend.Previews);
+        Assert.Equal(0,backend.Writes);
+        Assert.False(vm.IsBusy);Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Preview);Assert.Null(vm.Receipt);
+        vm.ForceCancel();
+        actor=Manager;current=true;
+        vm.Open(row,"SITE-A",Sites);vm.FormReason="سبب فصل رسمي موثق";
+        Assert.True(vm.IsOpen);
+    }
+
     private sealed class FakeBackend : INativePersonnelSeparationBackend
     {
         public int Previews, Writes;

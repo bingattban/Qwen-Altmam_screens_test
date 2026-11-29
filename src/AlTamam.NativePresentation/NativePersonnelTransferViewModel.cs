@@ -144,21 +144,31 @@ public sealed class NativePersonnelTransferViewModel : INotifyPropertyChanged
         _preview = null;
         _approvedDraft = null;
         _error = "";
-        Notify();
         try
         {
-            var result = await _backend.PreviewMovementAsync(actor, draft, linked.Token);
-            if (generation != _generation || linked.IsCancellationRequested) return;
+            Notify();
+            if (generation != _generation) return;
             if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested) return;
+            var result = await _backend.PreviewMovementAsync(actor, draft, linked.Token);
+            if (generation != _generation) return;
+            if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested) return;
             ValidatePreview(result, draft);
             _preview = result;
             _approvedDraft = draft;
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        {
+            if (generation == _generation && !IsOriginalContextValid()) ForceCancel();
+        }
         catch
         {
             if (generation == _generation)
-                _error = "تعذرت معاينة النقل أو تغيرت بيانات الفرد أو موقعه؛ لم تحفظ أي حركة.";
+            {
+                if (!IsOriginalContextValid()) { ForceCancel(); return; }
+                if (!linked.IsCancellationRequested) _error = "تعذرت معاينة النقل أو تغيرت بيانات الفرد أو موقعه؛ لم تحفظ أي حركة.";
+            }
         }
         finally
         {
@@ -179,22 +189,27 @@ public sealed class NativePersonnelTransferViewModel : INotifyPropertyChanged
         _pending?.Cancel();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending = linked;
-        _attempted = true;
         _busy = true;
         _error = "";
         string operationId = Guid.NewGuid().ToString("N");
-        Notify();
         try
         {
-            var receipt = await _backend.CommitMovementAsync(
-                actor, preview, operationId, linked.Token);
-            if (generation != _generation || linked.IsCancellationRequested ||
-                !IsOriginalContextValid())
+            Notify();
+            if (generation != _generation) return;
+            if (!IsOriginalContextValid() || linked.IsCancellationRequested ||
+                !ReferenceEquals(_preview, preview) || CurrentDraft() != _approvedDraft ||
+                preview.BusinessDate != DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
             {
-                _uncertainActor = actor;
-                _uncertain = true;
+                ForceCancel();
                 return;
             }
+            _attempted = true;
+            var receipt = await _backend.CommitMovementAsync(
+                actor, preview, operationId, linked.Token);
+            if (generation != _generation) return;
+            if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested)
+                throw new InvalidDataException("Unverified movement receipt.");
             if (receipt.IsExternal != preview.Draft.IsExternal ||
                 receipt.BusinessDate != preview.BusinessDate ||
                 receipt.DestinationName != preview.DestinationName ||
@@ -208,6 +223,7 @@ public sealed class NativePersonnelTransferViewModel : INotifyPropertyChanged
         {
             if (generation == _generation)
             {
+                if (!_attempted || !IsOriginalContextValid()) { ForceCancel(); return; }
                 _uncertainActor = actor;
                 _uncertain = true;
                 _preview = null;

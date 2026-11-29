@@ -80,12 +80,17 @@ public sealed class NativeRosterRemovalViewModel:INotifyPropertyChanged
         var members=Selection();
         int generation=++_generation;
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _pending=linked;_busy=true;_preview=null;_identityReviewed=_accountAcknowledged=false;_error="";Notify();
+        _pending=linked;_busy=true;_preview=null;_identityReviewed=_accountAcknowledged=false;_error="";
         try
         {
-            var result=await _backend.PreviewRosterRemovalAsync(actor,members,linked.Token);
-            if(generation!=_generation || linked.IsCancellationRequested)return;
+            Notify();
+            if(generation!=_generation)return;
             if(!ContextValid){ForceCancel();return;}
+            if(linked.IsCancellationRequested)return;
+            var result=await _backend.PreviewRosterRemovalAsync(actor,members,linked.Token);
+            if(generation!=_generation)return;
+            if(!ContextValid){ForceCancel();return;}
+            if(linked.IsCancellationRequested)return;
             if(result.SessionNonce!=actor.SessionNonce)throw new InvalidDataException("Removal session mismatch.");
             _preview=NativeRosterRemovalEvidence.ValidateAndFreeze(members,result,Today);
         }
@@ -98,9 +103,16 @@ public sealed class NativeRosterRemovalViewModel:INotifyPropertyChanged
         if(!CanConfirm || _backend is null || _actor is not {} actor || _preview is not {} preview)return;
         int generation=++_generation;
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _pending=linked;_busy=true;_attempted=true;Notify();
+        _pending=linked;_busy=true;
         try
         {
+            Notify();
+            if(generation!=_generation)return;
+            if(!ContextValid || linked.IsCancellationRequested ||
+                !ReferenceEquals(_preview,preview) || !_identityReviewed || !_accountAcknowledged ||
+                preview.BusinessDate!=Today || !preview.Candidates.Select(x=>x.Member).SequenceEqual(Selection()))
+            {ForceCancel();return;}
+            _attempted=true;
             var receipt=await _backend.CommitRosterRemovalAsync(actor,preview,_reason.Trim(),Guid.NewGuid().ToString("N"),linked.Token);
             if(generation!=_generation)return;
             if(linked.IsCancellationRequested || !ContextValid){ForceCancel();return;}
@@ -111,6 +123,7 @@ public sealed class NativeRosterRemovalViewModel:INotifyPropertyChanged
         {
             if(generation==_generation)
             {
+                if(!_attempted || !ContextValid){ForceCancel();return;}
                 _uncertainActor=actor;_uncertain=true;_preview=null;
                 _error="لم يتم إثبات نتيجة الأرشفة؛ راجع سجل العمليات والكشف المؤرشف قبل أي إجراء جديد. لن تتكرر العملية في هذه الجلسة.";
             }
