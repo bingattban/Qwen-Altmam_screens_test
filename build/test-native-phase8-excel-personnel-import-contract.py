@@ -72,6 +72,42 @@ def inspect(files):
     ):
         require("vm", snippet)
 
+    # Recheck after notification and before each original service call.
+    for method, boundary, ordered in (
+        ("LoadWorkbookAsync", "public async Task ConfirmAsync(", (
+            "Notify();",
+            "if (version != _generation) return;",
+            "if (!CanReadOriginalActor(actor)) { ForceCancel(); return; }",
+            "if (linked.IsCancellationRequested || _allSheets != allSheets) return;",
+            "await _backend.StageAndPreviewAsync(")),
+        ("ConfirmAsync", "private void RevokeUnsentReview()", (
+            "Notify();",
+            "if (version != _generation) return;",
+            "if (!CanReadOriginalActor(actor)) { ForceCancel(); return; }",
+            "if (linked.IsCancellationRequested || !ReferenceEquals(_review, review)",
+            "_attempted = true;",
+            "await _backend.CommitAsync(")),
+    ):
+        body = files["vm"].split("public async Task " + method + "(", 1)[-1].split(boundary, 1)[0]
+        body = body.split("try\n", 1)[-1]
+        positions = [body.find(token) for token in ordered]
+        if min(positions) < 0 or positions != sorted(positions):
+            errs.append("vm: unsafe " + method + " admission order")
+    picker = files["filepicker"]
+    ordered = ("vm.CaptureWorkbookSelection()", "picker.ShowDialog()", "!selection()",
+               "await File.ReadAllBytesAsync(", "|| !selection()) return;",
+               "await vm.LoadWorkbookAsync(file.Name, bytes)")
+    # Distinguish the second validity check from the check before file I/O.
+    positions = [picker.find(token) for token in ordered[:4]]
+    positions.extend(picker.find(token, positions[-1] + 1) for token in ordered[4:])
+    if min(positions) < 0 or positions != sorted(positions):
+        errs.append("filepicker: unsafe modal/read admission order")
+    require("vm", "version == _generation")
+    require("vm", "CanReadOriginalActor(actor) && _allSheets == allSheets")
+    require("tests", "Import_rechecks_admission_after_notification")
+    require("tests", "Workbook_picker_selection_is_bound_to_original_opening")
+    require("tests", "Late_import_receipt_cannot_repaint_closed_dialog")
+
     for snippet in (
         "INativeExcelPersonnelImportBackend",
         "new ExcelPersonnelImportService(database)",
@@ -207,6 +243,13 @@ if __name__ == "__main__":
         ("adapter", "JsonNode.DeepEquals(analysis[field], preview[field])"),
         ("original", "BridgePreviewTokens.ConsumeAsync("),
         ("vm", "_attempted = true"),
+        ("vm", "if (linked.IsCancellationRequested || _allSheets != allSheets) return;"),
+        ("vm", "if (linked.IsCancellationRequested || !ReferenceEquals(_review, review)"),
+        ("filepicker", "vm.CaptureWorkbookSelection()"),
+        ("filepicker", "|| !selection()) return;"),
+        ("tests", "Workbook_picker_selection_is_bound_to_original_opening"),
+        ("tests", "Import_rechecks_admission_after_notification"),
+        ("tests", "Late_import_receipt_cannot_repaint_closed_dialog"),
         ("vm", "review.Collisions.Count != review.SimilarNameCount"),
         ("admin", "ExcelImport.AttachBackend("),
         ("shell", "Administration.ExcelImport.ForceCancel()"),

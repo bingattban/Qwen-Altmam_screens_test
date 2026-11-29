@@ -141,21 +141,33 @@ public sealed class NativeExcelPersonnelImportViewModel : INotifyPropertyChanged
         Notify();
     }
 
+    // Bind a modal picker and asynchronous local read to its original opening.
+    public Func<bool>? CaptureWorkbookSelection()
+    {
+        if (!CanSelect || _actor is not { } actor) return null;
+        int version = _generation;
+        bool allSheets = _allSheets;
+        return () => CanSelect && version == _generation &&
+            CanReadOriginalActor(actor) && _allSheets == allSheets;
+    }
+
     public async Task LoadWorkbookAsync(string fileName, byte[] workbook,
         CancellationToken ct = default)
     {
-        if (!CanSelect) return;
+        if (!CanSelect || _actor is not { } actor || _backend is null ||
+            ct.IsCancellationRequested) return;
+        bool allSheets = _allSheets;
         // Invalidate any earlier approved preview FIRST, even if this new file
         // is malformed. Never reuse an obsolete review or signed one-use token.
         int version = ++_generation;
         _pending?.Cancel();
+        _pending = null;
         _review = null;
         _receipt = null;
         _reviewedPeople = false;
         _approvedSites = false;
         _reviewedSimilarNames = false;
         _error = "";
-        Notify();
         if (fileName is not { Length: >= 6 and <= 180 } ||
             !fileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) ||
             fileName.Any(char.IsControl) ||
@@ -165,15 +177,17 @@ public sealed class NativeExcelPersonnelImportViewModel : INotifyPropertyChanged
             Notify();
             return;
         }
-        if (_actor is not { } actor || _backend is null) return;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending = linked;
         _busy = true;
-        Notify();
         try
         {
+            Notify();
+            if (version != _generation) return;
+            if (!CanReadOriginalActor(actor)) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested || _allSheets != allSheets) return;
             NativeExcelImportReview preview = await _backend.StageAndPreviewAsync(
-                actor, fileName, workbook, _allSheets, linked.Token);
+                actor, fileName, workbook, allSheets, linked.Token);
             if (version != _generation || linked.IsCancellationRequested) return;
             if (!CanReadOriginalActor(actor)) { ForceCancel(); return; }
             // The signed canonical preview must contain every accepted row.
@@ -204,7 +218,7 @@ public sealed class NativeExcelPersonnelImportViewModel : INotifyPropertyChanged
             {
                 _pending = null;
                 _busy = false;
-                Notify();
+                if (!CanReadOriginalActor(actor)) ForceCancel(); else Notify();
             }
         }
     }
@@ -212,26 +226,39 @@ public sealed class NativeExcelPersonnelImportViewModel : INotifyPropertyChanged
     public async Task ConfirmAsync(CancellationToken ct = default)
     {
         if (!CanCommit || _backend is null ||
-            _actor is not { } actor || _review is not { } review)
-            return;
+            _actor is not { } actor || _review is not { } review ||
+            ct.IsCancellationRequested) return;
+        bool allSheets = _allSheets;
         int version = ++_generation;
         _pending?.Cancel();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending = linked;
-        _attempted = true; // BEFORE first awaited original SQLCipher transaction.
         _busy = true;
         _error = "";
         string operationId = Guid.NewGuid().ToString("N");
-        Notify();
         try
         {
+            Notify();
+            if (version != _generation) return;
+            if (!CanReadOriginalActor(actor)) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested || !ReferenceEquals(_review, review) ||
+                _allSheets != allSheets || review.NewCount <= 0 ||
+                review.CustomUpdateCount != 0 || review.NewPeople.Count != review.NewCount ||
+                !_reviewedPeople || (review.NewSites.Count != 0 && !_approvedSites) ||
+                (review.SimilarNameCount != 0 && !_reviewedSimilarNames))
+            {
+                RevokeUnsentReview();
+                return;
+            }
+            _attempted = true; // Only immediately before the original SQLCipher transaction.
             var outcome = await _backend.CommitAsync(
                 actor, review, operationId, linked.Token);
-            if (version != _generation || linked.IsCancellationRequested ||
-                !CanReadOriginalActor(actor))
+            if (version != _generation) return;
+            if (linked.IsCancellationRequested || !CanReadOriginalActor(actor))
             {
                 _uncertainActor = actor;
                 _uncertain = true;
+                if (!CanReadOriginalActor(actor)) ForceCancel();
                 return;
             }
             if (outcome is null ||
@@ -253,6 +280,8 @@ public sealed class NativeExcelPersonnelImportViewModel : INotifyPropertyChanged
         {
             if (version == _generation)
             {
+                if (!CanReadOriginalActor(actor)) { ForceCancel(); return; }
+                if (!_attempted) { RevokeUnsentReview(); return; }
                 _uncertainActor = actor;
                 _uncertain = true;
                 _receipt = null;
@@ -272,6 +301,15 @@ public sealed class NativeExcelPersonnelImportViewModel : INotifyPropertyChanged
                 Notify();
             }
         }
+    }
+
+    private void RevokeUnsentReview()
+    {
+        _review = null;
+        _reviewedPeople = false;
+        _approvedSites = false;
+        _reviewedSimilarNames = false;
+        _error = "ألغي التأكيد قبل إرسال الاستيراد؛ أعد معاينة الملف.";
     }
 
     public void Close()
