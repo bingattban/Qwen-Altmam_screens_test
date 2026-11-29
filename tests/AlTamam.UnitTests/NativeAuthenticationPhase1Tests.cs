@@ -396,6 +396,70 @@ public sealed class NativeAuthenticationPhase1Tests
         }
     }
 
+    [Theory]
+    [InlineData("expired", false)]
+    [InlineData("mismatch", false)]
+    [InlineData("read-failed", false)]
+    [InlineData("refresh-failed", false)]
+    [InlineData("read-failed", true)]
+    [InlineData("refresh-failed", true)]
+    public async Task Invalidated_session_requires_exact_durable_cleanup_before_reentry(string reason, bool cleanupFails)
+    {
+        var backend = new FakeBackend();
+        var vm = new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        Assert.True(await vm.LoginAsync("founder", "Abc123"));
+        var revoke = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.PendingRevoke = revoke;
+        Task invalidation;
+        if (reason == "refresh-failed")
+        {
+            backend.PendingRefresh = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var refresh = backend.PendingRefresh;
+            invalidation = vm.RecordGenuineUserActivityAsync();
+            refresh.SetException(new System.IO.IOException("Refresh failed"));
+        }
+        else
+        {
+            var read = new TaskCompletionSource<NativeIdentity?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            backend.PendingResolve = read;
+            invalidation = vm.VerifyCurrentSessionAsync();
+            if (reason == "read-failed") read.SetException(new System.IO.IOException("Read failed"));
+            else if (reason == "expired") read.SetResult(null);
+            else read.SetResult(new NativeIdentity("OTHER", "other", UserRole.Supervisor, "OTHER_NONCE"));
+        }
+
+        // Wait for the exact revocation dispatch without sleeps or wall-clock timing.
+        await backend.RevokeDispatched.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(invalidation.IsCompleted);
+        Assert.False(vm.IsAuthenticated);
+        Assert.False(vm.IsReady);
+        Assert.False(vm.NavigateCommand.CanExecute(NativeScreen.Dashboard));
+        Assert.False(await vm.LoginAsync("founder", "Abc123"));
+        await vm.VerifyCurrentSessionAsync();
+        await vm.RecordGenuineUserActivityAsync();
+        Assert.Equal(1, backend.Revocations);
+        Assert.Equal("NATIVE_NONCE", backend.LastRevokedNonce);
+        Assert.False(backend.LastRevokeTokenCancelled);
+        if (cleanupFails) revoke.SetException(new System.IO.IOException("Cleanup failed"));
+        else revoke.SetResult(true);
+        await invalidation;
+        Assert.False(vm.IsAuthenticated);
+        Assert.Equal(!cleanupFails, vm.IsReady);
+        if (cleanupFails)
+        {
+            Assert.Contains("أعد تشغيل", vm.LoginError);
+            Assert.False(await vm.LoginAsync("founder", "Abc123"));
+            Assert.Equal(1, backend.Logins);
+        }
+        else
+        {
+            backend.Principal = new NativeIdentity("USR-2", "second", UserRole.Supervisor, "SECOND_NONCE");
+            Assert.True(await vm.LoginAsync("second", "Abc123"));
+            Assert.Equal("second", vm.Username);
+        }
+    }
+
     private sealed class FakeBackend : INativeAuthenticationBackend
     {
         public bool IsProvisioned { get; set; } = true;
@@ -411,6 +475,7 @@ public sealed class NativeAuthenticationPhase1Tests
         public TaskCompletionSource<NativeIdentity?>? PendingResolve {get;set;}
         public TaskCompletionSource<bool>? PendingRefresh {get;set;}
         public TaskCompletionSource<bool>? PendingRevoke {get;set;}
+        public TaskCompletionSource<bool> RevokeDispatched { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool LastWasFirstRun { get; private set; }
         public string LastFullName { get; private set; } = "";
         public string? LastRevokedNonce { get; private set; }
@@ -458,6 +523,7 @@ public sealed class NativeAuthenticationPhase1Tests
             LastRevokedNonce = nonce;
             Revocations++;
             LastRevokeTokenCancelled = ct.IsCancellationRequested;
+            RevokeDispatched.TrySetResult(true);
             var pending = PendingRevoke;
             PendingRevoke = null;
             if (pending is not null) return pending.Task;
