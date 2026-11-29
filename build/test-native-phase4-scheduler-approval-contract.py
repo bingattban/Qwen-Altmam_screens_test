@@ -605,11 +605,23 @@ def problems(contents):
                     errors.append("Diagnostics identity/drain invariant missing: "+token)
     for token in ("RoleAuthorizationPolicy.CanPerformStandardOperations(actor.Role)",
                   "generation!=_generation || pending.IsCancellationRequested || Authorized!=actor",
-                  "Information is not null?_integrity:null",
-                  "if(!CanRun || (check && Information is null)",
+                  "_integrityActor is not null && _integrityActor==Authorized?_integrity:null",
+                  "if(!CanRun || _backend is not { } backend ||",
+                  "CheckCommand=new NativeCommand(_=>_ = CheckAsync(),_=>CanRun);",
+                  "_integrityActor=actor; _integrity=result;",
+                  "_integrity=null; _integrityActor=null;",
                   "_pending?.Cancel()", "NotifyAvailability()"):
         need("diagnostics_vm",token)
     need("diagnostics_tests","Diagnostics_rechecks_admission_after_observer_notification")
+    for token in ("Integrity_can_run_independently_of_program_information",
+                  "Standalone_integrity_result_is_revoked_on_session_change_and_clear",
+                  "Metadata_failure_does_not_block_standalone_integrity_but_review_gate_does"):
+        need("diagnostics_tests",token)
+    templates=contents["settings_templates"]
+    integrity_at=templates.find("Binding Diagnostics.IntegrityLabel")
+    info_at=templates.find("Binding Diagnostics.HasInformation")
+    if not (0<=integrity_at<info_at):
+        errors.append("Standalone integrity status must be visible before metadata-dependent panel")
     diag=contents["diagnostics_vm"].split("private async Task RunAsync(",1)
     if len(diag)!=2:
         errors.append("Native diagnostics admission method missing")
@@ -919,6 +931,11 @@ if __name__=="__main__":
         ("diagnostics_vm","_pending=pending; _busy=true;"),
         ("diagnostics_vm","if (generation!=_generation || pending.IsCancellationRequested || Authorized!=actor) return;"),
         ("diagnostics_tests","Diagnostics_rechecks_admission_after_observer_notification"),
+        ("diagnostics_vm","_integrityActor is not null && _integrityActor==Authorized?_integrity:null"),
+        ("diagnostics_vm","CheckCommand=new NativeCommand(_=>_ = CheckAsync(),_=>CanRun);"),
+        ("diagnostics_vm","_integrityActor=actor; _integrity=result;"),
+        ("diagnostics_vm","_integrity=null; _integrityActor=null;"),
+        ("diagnostics_tests","Integrity_can_run_independently_of_program_information"),
         ("theme_vm","result.Theme!=theme"),
         ("theme_vm","_pending=pending; _savingTheme=true;"),
         ("theme_vm","if (generation!=_generation || pending.IsCancellationRequested || Authorized!=actor) return;"),

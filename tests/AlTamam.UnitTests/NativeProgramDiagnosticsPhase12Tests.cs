@@ -134,6 +134,69 @@ public sealed class NativeProgramDiagnosticsPhase12Tests
         else Assert.Equal(Info(),vm.Information);
     }
 
+    [Theory]
+    [InlineData(UserRole.GeneralAdministration)]
+    [InlineData(UserRole.OrdinaryAdministration)]
+    [InlineData(UserRole.Supervisor)]
+    public async Task Integrity_can_run_independently_of_program_information(UserRole role)
+    {
+        var actor=Actor with {Role=role};
+        var backend=new Probe();
+        var vm=new NativeProgramDiagnosticsViewModel();
+        vm.Attach(backend,()=>actor,()=>true);
+        Assert.Null(vm.Information);
+        Assert.True(vm.CheckCommand.CanExecute(null));
+        await vm.CheckAsync();
+        Assert.Equal(0,backend.Reads);
+        Assert.Equal(1,backend.Checks);
+        Assert.Null(vm.Information);
+        Assert.Equal(NativeIntegrityStatus.Passed,vm.Integrity);
+    }
+
+    [Fact]
+    public async Task Standalone_integrity_result_is_revoked_on_session_change_and_clear()
+    {
+        NativeIdentity? actor=Actor;
+        var vm=new NativeProgramDiagnosticsViewModel();
+        var backend=new Probe();
+        vm.Attach(backend,()=>actor,()=>true);
+        await vm.CheckAsync();
+        Assert.Equal(NativeIntegrityStatus.Passed,vm.Integrity);
+        actor=Actor with {SessionNonce="N2"};
+        Assert.Null(vm.Integrity);
+        var pending=new TaskCompletionSource<NativeIntegrityStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.Pending=pending.Task;
+        var check=vm.CheckAsync();
+        actor=null;
+        vm.Clear();
+        pending.SetResult(NativeIntegrityStatus.Passed);
+        await check;
+        Assert.Null(vm.Integrity);
+        Assert.False(vm.IsBusy);
+        Assert.False(vm.CheckCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Metadata_failure_does_not_block_standalone_integrity_but_review_gate_does()
+    {
+        bool allowed=true;
+        var backend=new Probe {Information=Info() with {Version="unknown"}};
+        var vm=new NativeProgramDiagnosticsViewModel();
+        vm.Attach(backend,()=>Actor,()=>allowed);
+        await vm.RefreshAsync();
+        Assert.Null(vm.Information);
+        Assert.NotEmpty(vm.Error);
+        allowed=false;
+        await vm.CheckAsync();
+        Assert.Equal(0,backend.Checks);
+        allowed=true;
+        await vm.CheckAsync();
+        Assert.Equal(1,backend.Checks);
+        Assert.Equal(NativeIntegrityStatus.Passed,vm.Integrity);
+        Assert.Empty(vm.Error);
+        Assert.Null(vm.Information);
+    }
+
     private sealed class Probe:INativeProgramDiagnosticsBackend
     {
         public NativeProgramInformation Information=Info();

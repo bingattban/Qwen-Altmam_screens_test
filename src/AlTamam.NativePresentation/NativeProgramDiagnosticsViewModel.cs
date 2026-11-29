@@ -28,6 +28,7 @@ public sealed class NativeProgramDiagnosticsViewModel : INotifyPropertyChanged
     private NativeIdentity? _bound;
     private NativeProgramInformation? _information;
     private NativeIntegrityStatus? _integrity;
+    private NativeIdentity? _integrityActor;
     private CancellationTokenSource? _pending;
     private long _generation;
     private bool _busy;
@@ -35,7 +36,7 @@ public sealed class NativeProgramDiagnosticsViewModel : INotifyPropertyChanged
     public NativeProgramDiagnosticsViewModel()
     {
         RefreshCommand=new NativeCommand(_=>_ = RefreshAsync(),_=>CanRun);
-        CheckCommand=new NativeCommand(_=>_ = CheckAsync(),_=>CanRun && Information is not null);
+        CheckCommand=new NativeCommand(_=>_ = CheckAsync(),_=>CanRun);
     }
     private NativeIdentity? Authorized=>_actor?.Invoke() is { } actor &&
         RoleAuthorizationPolicy.CanPerformStandardOperations(actor.Role)?actor:null;
@@ -43,7 +44,7 @@ public sealed class NativeProgramDiagnosticsViewModel : INotifyPropertyChanged
     public bool IsBusy=>_busy;
     public NativeProgramInformation? Information=>_bound is not null && _bound==Authorized?_information:null;
     public bool HasInformation=>Information is not null;
-    public NativeIntegrityStatus? Integrity=>Information is not null?_integrity:null;
+    public NativeIntegrityStatus? Integrity=>_integrityActor is not null && _integrityActor==Authorized?_integrity:null;
     public string IntegrityLabel=>Integrity switch
     {
         NativeIntegrityStatus.Passed=>"اجتاز فحص سلامة قاعدة البيانات",
@@ -63,11 +64,11 @@ public sealed class NativeProgramDiagnosticsViewModel : INotifyPropertyChanged
     public Task CheckAsync(CancellationToken ct=default)=>RunAsync(true,ct);
     private async Task RunAsync(bool check,CancellationToken ct)
     {
-        if(!CanRun || (check && Information is null) || _backend is not { } backend ||
+        if(!CanRun || _backend is not { } backend ||
             Authorized is not { } actor) return;
         long generation=++_generation;
         using var pending=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _pending=pending; _busy=true; _error=""; _integrity=null;
+        _pending=pending; _busy=true; _error=""; _integrity=null; _integrityActor=null;
         if(!check) { _information=null; _bound=null; }
         try
         {
@@ -79,7 +80,7 @@ public sealed class NativeProgramDiagnosticsViewModel : INotifyPropertyChanged
                 var result=await backend.CheckDatabaseIntegrityAsync(actor,pending.Token);
                 if(generation!=_generation || pending.IsCancellationRequested || Authorized!=actor) return;
                 if(!Enum.IsDefined(result)) throw new InvalidOperationException("Invalid integrity result.");
-                _integrity=result;
+                _integrityActor=actor; _integrity=result;
             }
             else
             {
@@ -106,7 +107,7 @@ public sealed class NativeProgramDiagnosticsViewModel : INotifyPropertyChanged
     public void Clear()
     {
         ++_generation; _pending?.Cancel(); _pending=null; _bound=null;
-        _information=null; _integrity=null; _error=""; _busy=false; Notify();
+        _information=null; _integrity=null; _integrityActor=null; _error=""; _busy=false; Notify();
     }
     public void Notify()
     {
