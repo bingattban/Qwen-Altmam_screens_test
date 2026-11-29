@@ -118,6 +118,24 @@ class ReminderContract(unittest.TestCase):
         self.assertIn("ReferenceEquals(item,previous)",contract)
         self.assertIn("Reviewed_reminder_checks_exact_saved_receipt",tests)
 
+    def test_native_management_requires_explicit_review_and_scrubs_session(self):
+        vm=(ROOT / "src/AlTamam.NativePresentation/NativeReminderManagementViewModel.cs").read_text(encoding="utf-8")
+        shell=(ROOT / "src/AlTamam.NativePresentation/NativeShellViewModel.cs").read_text(encoding="utf-8")
+        xaml=(ROOT / "src/AlTamam.NativeDesktop/MainWindow.xaml").read_text(encoding="utf-8")
+        body=vm.split("public async Task ConfirmAsync(",1)[1].split("public void Clear()",1)[0]
+        tokens=("Notify();","if(version!=_generation)return;","if(!Current){Clear();return;}",
+                "linked.IsCancellationRequested || !ReferenceEquals(_review,review)",
+                "_attempted=true;","await _writer.CommitReminderAsync(","review.MatchesReceipt(saved,actor)")
+        positions=[body.find(t) for t in tokens]
+        self.assertGreaterEqual(min(positions),0)
+        self.assertEqual(positions,sorted(positions))
+        self.assertIn("actor!=_uncertainActor",vm)
+        self.assertIn("Reminders.Clear();",shell)
+        self.assertIn("!Reminders.IsOpen",shell)
+        self.assertIn('Command="{Binding Reminders.OpenCommand}"',xaml)
+        self.assertIn('Command="{Binding ConfirmCommand}"',xaml)
+        self.assertIn('Text="{Binding ReviewText}"',xaml)
+
     def test_browser_module_is_syntax_checked_and_top_right(self):
         path = UI / "assets/js/reminders.js"
         js = path.read_text(encoding="utf-8")
