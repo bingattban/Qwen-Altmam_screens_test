@@ -349,17 +349,21 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
         bool foundingAttempt = _isFirstRun;
         NativeIdentity? issued = null;
         bool admitted = false;
+        bool signInDispatched = false;
+        bool signInReturned = false;
         IsBusySet(true);
         try
         {
             ct.ThrowIfCancellationRequested();
             // The backend enforces one-time founder intent, Argon2id, lockout,
             // and server-side role/roster checks using existing audited services.
+            signInDispatched = true;
             NativeLoginResult answer = await backend.SignInAsync(
                 username, password, _isFirstRun,
                 _isFirstRun ? confirmation : "",
                 _isFirstRun ? fullName.Trim() : "", ct);
             issued = answer.Identity;
+            signInReturned = true;
             ct.ThrowIfCancellationRequested();
             if (answer.Identity is null)
             {
@@ -404,6 +408,14 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
             // A nonce returned by authentication but never admitted must be
             // revoked even if the original UI cancellation token was cancelled.
             // Failure is ambiguous; do not permit another login in this process.
+            if (signInDispatched && !signInReturned)
+            {
+                // A thrown/cancelled backend call is not an explicit rejection.
+                // Its durable outcome was not returned; startup must reconcile it.
+                _isReady = false;
+                Changed(nameof(IsReady));
+                Fail("تعذر تأكيد نتيجة تسجيل الدخول؛ أعد تشغيل البرنامج قبل المحاولة.");
+            }
             if (issued is not null && !admitted)
             {
                 try
