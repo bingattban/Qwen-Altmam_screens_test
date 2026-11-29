@@ -40,6 +40,7 @@ FILES={
  "policy_admission":"src/AlTamam.NativePresentation/NativeClosedDayPolicyReview.cs",
  "historical_admission":"src/AlTamam.NativePresentation/NativeHistoricalPeriodReview.cs",
  "catchup_admission_tests":"tests/AlTamam.UnitTests/NativeAdministrativeCatchUpPhase10Tests.cs",
+ "catchup_status_tests":"tests/AlTamam.UnitTests/NativeAdministrativeCatchUpReviewPhase10Tests.cs",
  "historical_admission_tests":"tests/AlTamam.UnitTests/NativeHistoricalSettingsPhase10Tests.cs",
  "theme_vm":"src/AlTamam.NativePresentation/NativeSettingsOverview.cs",
  "overview_tests":"tests/AlTamam.UnitTests/NativeSettingsOverviewPhase12Tests.cs",
@@ -129,6 +130,13 @@ def problems(contents):
     need("overview_tests","Settings_status_reflects_verified_snapshot_and_current_role")
     need("settings_vm","if(Overview.Snapshot is {} snapshot)")
     need("settings_vm","if(Overview.CanRead)")
+    need("catchup_status_tests","Settings_status_and_connection_follow_live_authorized_session")
+    need("catchup_status_tests","Settings_partial_services_preserve_role_status_without_overview")
+    for token in ("var actor = _liveActor?.Invoke() ?? _policyActor?.Invoke() ?? _historicalActor?.Invoke();",
+                  "if(actor is not null && !Authorized(actor))",
+                  "if(HasCatchUpAccess && HasPolicyAccess)",
+                  "if(HasPolicyAccess)", "if(HasCatchUpAccess)"):
+        need("settings_vm",token)
     need("overview_tests","Settings_picker_result_is_single_use_and_bound_to_original_session_and_snapshot")
     need("overview_tests","Unavailable_output_directory_blocks_manual_backup_but_allows_explicit_recovery")
     for token in ("ReferenceEquals(Overview.Snapshot,_folderDraftSnapshot)",
@@ -992,6 +1000,12 @@ if __name__=="__main__":
         ("settings_templates","Binding DataContext.LogoutCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}"),
         ("overview_tests","Settings_status_reflects_verified_snapshot_and_current_role"),
         ("settings_vm","if(Overview.Snapshot is {} snapshot)"),
+        ("settings_vm","var actor = _liveActor?.Invoke() ?? _policyActor?.Invoke() ?? _historicalActor?.Invoke();"),
+        ("settings_vm","if(actor is not null && !Authorized(actor))"),
+        ("settings_vm","if(HasCatchUpAccess && HasPolicyAccess)"),
+        ("settings_vm","if(HasPolicyAccess)"),
+        ("settings_vm","if(HasCatchUpAccess)"),
+        ("catchup_status_tests","Settings_partial_services_preserve_role_status_without_overview"),
         ("catchup_admission","if (generation != _generation || linked.IsCancellationRequested || !ContextValid()) return;"),
         ("catchup_admission","if (!retry) { _uncertain = false; RevokePreview(); }"),
         ("policy_admission","if (!retry) { _uncertain=false; RevokeIntent(); }"),
