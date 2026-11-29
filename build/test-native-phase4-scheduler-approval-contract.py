@@ -838,6 +838,31 @@ def problems(contents):
                   "returned.SequenceEqual(_personIds", "ForceCancel()", "IsCommitting", "draft.IsInitial != _initial",
                   "_backend.PreviewInitialAsync(", "_backend.CommitInitialAsync("):
         need("review_vm",token)
+    review=contents["review_vm"]
+    for method,boundary,ordered in (
+        ("SaveDraftAsync","public bool IsInitial",("Update();","if(version!=_generation)return;",
+            "if(!HasValidActor(actor)){ForceCancel();return;}",
+            "if(linked.IsCancellationRequested){_draftAttempted=false;return;}",
+            "dispatched=true;","await writer.SaveAttendanceDraftAsync")),
+        ("OpenCoreAsync","public void ChooseStatus",("Update();","if (version != _generation) return;",
+            "if (!HasValidActor(actor) || ct.IsCancellationRequested) { ForceCancel(); return; }",
+            "await _backend.ReadChoicesAsync")),
+        ("PreviewAsync","public async Task ConfirmAsync",("Update();","if (version != _generation) return;",
+            "if (!HasValidActor(actor)) { ForceCancel(); return; }","if (linked.IsCancellationRequested) return;",
+            "await _backend.PreviewInitialAsync")),
+        ("ConfirmAsync","public void Cancel()",("Update();","if (version != _generation) return;",
+            "if (!HasValidActor(actor)) { ForceCancel(); return; }",
+            "if (ct.IsCancellationRequested) { _error = priorError; return; }",
+            "dispatched = true;","await _backend.CommitInitialAsync")),
+    ):
+        body=review.split("Task "+method+"(",1)[-1].split(boundary,1)[0]
+        body=body.split("try",1)[-1]
+        positions=[body.find(token) for token in ordered]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append(f"Attendance {method}: dispatch must follow notification and live admission")
+    need("review_tests","Attendance_admission_rechecks_after_loading_notification")
+    need("review_tests","Cancelled_retry_before_dispatch_preserves_original_ambiguous_intent")
+    need("review_xaml","للإجازة والإذن حدد تاريخي البداية والنهاية قبل حفظ المسودة")
     for token in ("INativeAttendanceReviewBackend", "ReadChoicesAsync(",
                   "_review.PreviewAsync(", "_review.CommitAsync(", "SavedStatusId",
                   "NativeAttendanceDateRange? range = null",
@@ -1095,6 +1120,12 @@ if __name__=="__main__":
         ("review_backend","actualStart != validatedRange?.StartDate"),
         ("reader","_review.PreviewAsync(actor, date, site, people, statusId, ct, range)"),
         ("review_vm","draft.PreviewToken, _operationId"),
+        ("review_vm","if (ct.IsCancellationRequested) { _error = priorError; return; }"),
+        ("review_vm","if(linked.IsCancellationRequested){_draftAttempted=false;return;}"),
+        ("review_vm","if (!HasValidActor(actor) || ct.IsCancellationRequested) { ForceCancel(); return; }"),
+        ("review_tests","Attendance_admission_rechecks_after_loading_notification"),
+        ("review_tests","Cancelled_retry_before_dispatch_preserves_original_ambiguous_intent"),
+        ("review_xaml","للإجازة والإذن حدد تاريخي البداية والنهاية قبل حفظ المسودة"),
         ("register_vm","Review.ForceCancel()"),
         ("review_xaml","ConfirmCommand"),
         ("release","dotnet publish src/AlTamam.DesktopHost/AlTamam.DesktopHost.csproj")
