@@ -87,6 +87,23 @@ def evaluate(files):
     ):
         need("adapter", needle)
 
+    files("tests", "Site_retirement_rechecks_admission")
+    confirmation = evaluate["vm"].split("public async Task ConfirmAsync(", 1)[-1].split("public void ", 1)[0]
+    ordered = ("Notify();", "if (version != _generation) return;",
+               "if (!IsOriginalContextValid()) { ForceCancel(); return; }",
+               "if (linked.IsCancellationRequested || !ReferenceEquals(_preview, preview)",
+               "_attempted = true;", "await _backend.CommitRetirementAsync(")
+    positions = [confirmation.find(token) for token in ordered]
+    if min(positions) < 0 or positions != sorted(positions):
+        errors.append("vm: unsafe confirmation admission order")
+    preview = evaluate["vm"].split("public async Task PreviewAsync(", 1)[-1].split("public async Task ConfirmAsync(", 1)[0]
+    ordered = ("Notify();", "if (version != _generation) return;",
+               "if (!IsOriginalContextValid()) { ForceCancel(); return; }",
+               "if (linked.IsCancellationRequested) return;", "await _backend.PreviewRetirementAsync(")
+    positions = [preview.find(token) for token in ordered]
+    if min(positions) < 0 or positions != sorted(positions):
+        errors.append("vm: unsafe preview admission order")
+
     for needle in (
         "RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role)",
         "_onPage?.Invoke(site) == true",
