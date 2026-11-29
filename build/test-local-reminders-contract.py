@@ -143,6 +143,36 @@ class ReminderContract(unittest.TestCase):
         self.assertIn('Command="{Binding ConfirmCommand}"',xaml)
         self.assertIn('Text="{Binding ReviewText}"',xaml)
 
+    def test_native_due_delivery_uses_shared_poll_and_reviewed_acknowledgement(self):
+        source=(HOST / "Reminders/LocalReminderService.cs").read_text(encoding="utf-8")
+        backend=(ROOT / "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs").read_text(encoding="utf-8")
+        vm=(ROOT / "src/AlTamam.NativePresentation/NativeReminderDeliveryViewModel.cs").read_text(encoding="utf-8")
+        host=(ROOT / "src/AlTamam.NativeDesktop/MainWindow.xaml.cs").read_text(encoding="utf-8")
+        shell=(ROOT / "src/AlTamam.NativePresentation/NativeShellViewModel.cs").read_text(encoding="utf-8")
+        xaml=(ROOT / "src/AlTamam.NativeDesktop/MainWindow.xaml").read_text(encoding="utf-8")
+        for token in ('ExecuteAsync("poll"', 'onDue:items=>due=items', 'command is ("dismiss" or "snooze")',
+                      "reviewedDue>DateTime.Now", "onDue?.Invoke(Array.AsReadOnly(dueEvidence))"):
+            self.assertIn(token,source)
+        for token in ("_reminders.PollNativeAsync(principal,linked.Token)",
+                      "_reminders.AcknowledgeNativeAsync(principal,expected,snooze,linked.Token)",
+                      "NativeReminderInbox.MatchesAcknowledgement"):
+            self.assertIn(token,backend)
+        body=vm.split("public async Task AcknowledgeAsync(",1)[1].split("public void Clear()",1)[0]
+        def valid(text):
+            tokens=("Notify();","if(version!=_generation)return;","if(!Current){Clear();return;}",
+                    "!Allowed || linked.IsCancellationRequested || !ReferenceEquals(CurrentNotice,notice)",
+                    "dispatched=true;","await _backend.AcknowledgeReminderAsync(")
+            positions=[text.find(t) for t in tokens]
+            return min(positions)>=0 and positions==sorted(positions)
+        self.assertTrue(valid(body))
+        for token in ("!Allowed || linked.IsCancellationRequested", "dispatched=true;", "if(!Current){Clear();return;}"):
+            self.assertFalse(valid(body.replace(token,"REMOVED")))
+        self.assertIn("ReminderDelivery.Clear();",shell)
+        self.assertIn("_reminderTimer.Stop();",host)
+        self.assertIn("ReminderDelivery.PollAsync()",host)
+        self.assertIn('Command="{Binding SnoozeCommand}"',xaml)
+        self.assertIn('Command="{Binding DismissCommand}"',xaml)
+
     def test_browser_module_is_syntax_checked_and_top_right(self):
         path = UI / "assets/js/reminders.js"
         js = path.read_text(encoding="utf-8")
