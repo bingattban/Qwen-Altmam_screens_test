@@ -45,6 +45,27 @@ class NativeRestoreHostContract(unittest.TestCase):
         for script in (ROOT / "src/AlTamam.WebUI/assets/js").glob("*.js"):
             self.assertNotIn('.invoke("RestoreDatabaseAtomically"', script.read_text(encoding="utf-8"))
 
+    def test_native_restore_final_modal_rechecks_original_review_on_both_sides(self):
+        host = (ROOT / "src/AlTamam.NativeDesktop/MainWindow.xaml.cs").read_text(encoding="utf-8")
+        method = host.split("internal async Task RequestRestoreAsync", 1)[1].split(
+            "internal async Task RequestBackupUpgradeAsync", 1)[0]
+        callback = method.split("(prepared,ct)=>Dispatcher.InvokeAsync", 1)[1].split("}).Task,", 1)[0]
+        def valid(source):
+            before, sep, after = source.partition("if(!NativeRestoreConfirmationDialog.ConfirmFinal(this,prepared)) return false;")
+            return bool(sep) and all(token in before and token in after for token in (
+                "ct.IsCancellationRequested",
+                "ReferenceEquals(_viewModel.CurrentPage,settings)",
+                "settings.Inspection.MatchesRestoreIntent(intent)",
+            )) and "return !ct.IsCancellationRequested" in after
+        self.assertTrue(valid(callback))
+        for token in ("ct.IsCancellationRequested",
+                      "ReferenceEquals(_viewModel.CurrentPage,settings)",
+                      "settings.Inspection.MatchesRestoreIntent(intent)"):
+            self.assertFalse(valid(callback.replace(token, "REMOVED", 1)))
+            index = callback.rfind(token)
+            self.assertFalse(valid(callback[:index] + "REMOVED" + callback[index+len(token):]))
+        self.assertFalse(valid(callback.replace("if(!NativeRestoreConfirmationDialog.ConfirmFinal(this,prepared)) return false;", "")))
+
     def test_native_backup_upgrade_is_separate_from_restore_and_requires_review(self):
         native = ROOT / "src/AlTamam.NativeDesktop"
         view = (native / "Views/NativeManualBackupView.xaml").read_text(encoding="utf-8")
