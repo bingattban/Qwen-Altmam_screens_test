@@ -103,9 +103,13 @@ public sealed class NativeAccountCreateReview : INotifyPropertyChanged
         }
         int generation=_generation;
         using var pending=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _pending=pending; _searching=true; Notify();
+        _pending=pending; _searching=true;
         try
         {
+            Notify();
+            if(generation!=_generation) return;
+            if(!ContextValid()) { ForceClear(); return; }
+            if(pending.IsCancellationRequested) return;
             var result=await _backend.SearchAccountPeopleAsync(actor,term,pending.Token);
             if(generation!=_generation || pending.IsCancellationRequested || !ContextValid()) return;
             if(result is null || !result.Matches(term))
@@ -151,16 +155,30 @@ public sealed class NativeAccountCreateReview : INotifyPropertyChanged
             _error="كلمتا المرور يجب أن تتطابقا وتحتويا على ثلاثة أحرف إنجليزية وثلاثة أرقام على الأقل دون مسافات."; Notify(); return;
         }
         int generation=++_generation;
-        _busy=true; _uncertain=true; _error=""; Notify();
+        bool retry=_uncertain, dispatched=false;
+        string priorError=_error;
+        _busy=true; _error="";
         try
         {
+            Notify();
+            if(generation!=_generation) return;
+            if(!ContextValid()) { ForceClear(); return; }
+            if(!ReferenceEquals(Prepared,intent) || ct.IsCancellationRequested)
+            {
+                if(retry) { _error=priorError; return; }
+                Prepared=null;
+                _error="ألغيت العملية قبل إرسالها؛ أعد المعاينة.";
+                return;
+            }
+            _uncertain=true;
+            dispatched=true;
             var receipt=await _backend.CreateAccountAsync(actor,intent,password,confirmation,ct);
             if(generation!=_generation || !ContextValid()) return;
-            if(receipt is null || !receipt.Matches(intent) || receipt.UserId==actor.UserId)
+            if(ct.IsCancellationRequested || receipt is null || !receipt.Matches(intent) || receipt.UserId==actor.UserId)
                 throw new InvalidOperationException("Unverified account creation receipt.");
             Receipt=receipt; Prepared=null; _uncertain=false;
         }
-        catch(NativeAccountCreateRejectedException)
+        catch(NativeAccountCreateRejectedException) when(dispatched)
         {
             if(generation==_generation && ContextValid())
             {
@@ -170,7 +188,16 @@ public sealed class NativeAccountCreateReview : INotifyPropertyChanged
         catch
         {
             if(generation==_generation && ContextValid())
-                _error="نتيجة الإنشاء غير مؤكدة. أعد تأكيد العملية نفسها بكلمة المرور الأصلية.";
+            {
+                if(!dispatched && !retry)
+                {
+                    Prepared=null;
+                    _error="ألغيت العملية قبل إرسالها؛ أعد المعاينة.";
+                }
+                else _error=dispatched
+                    ?"نتيجة الإنشاء غير مؤكدة. أعد تأكيد العملية نفسها بكلمة المرور الأصلية."
+                    :priorError;
+            }
         }
         finally
         {

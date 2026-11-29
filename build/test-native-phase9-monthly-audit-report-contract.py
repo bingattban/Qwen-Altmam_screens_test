@@ -91,7 +91,9 @@ REQUIRED = {
                          "NativeAccountCreateIntent.ValidPassword(password,confirmation)", "_uncertain=true",
                          "result.Matches(intent)", "bool retry=_uncertain", "if(!retry)",
                          "ApplyAccountActionAsync(actor,intent,password,ct)"),
-    "lifecycle_tests": ("Lifecycle_intent_and_receipt_enforce_scope_revision_and_action",
+    "lifecycle_tests": ("Lifecycle_confirmation_rechecks_context_after_notification",
+                        "Lifecycle_cancelled_retry_preserves_original_intent",
+                        "Lifecycle_intent_and_receipt_enforce_scope_revision_and_action",
                         "Review_requires_exact_row_preview_and_password_confirmation",
                         "Activation_review_uses_exact_operation_on_retry",
                         "Review_distinguishes_stale_rejection_and_ambiguous_reactivation",
@@ -106,7 +108,10 @@ REQUIRED = {
     "create_review": ("ReferenceEquals(person,value)", "generation!=_generation", "_uncertain=true",
                       "receipt.Matches(intent)", "NativeAccountCreateRejectedException", "Prepared=intent",
                       "CreateAccountAsync(actor,intent,password,confirmation,ct)"),
-    "create_tests": ("Create_intent_validates_role_active_person_password_and_receipt",
+    "create_tests": ("Create_search_rechecks_context_after_notification",
+                     "Create_confirmation_rechecks_context_after_notification",
+                     "Create_cancelled_retry_preserves_original_intent",
+                     "Create_intent_validates_role_active_person_password_and_receipt",
                      "Create_requires_current_search_selection_explicit_review_and_password_confirmation",
                      "Create_ambiguous_commit_freezes_nonsecret_intent_and_reuses_operation_id",
                      "Create_search_late_result_cannot_repaint_after_scope_change",
@@ -324,6 +329,31 @@ def validate(files):
     positions = [audit.find(token) for token in ordered]
     if min(positions) < 0 or positions != sorted(positions):
         errors.append("audit_edit_review: unsafe confirmation admission order")
+    # Account requests cannot dispatch after a synchronous UI observer invalidates the intent.
+    for key, method, boundary, ordered in (
+        ("lifecycle_review", "ConfirmAsync", "public bool Close()", (
+            "Notify();", "if(generation!=_generation) return;",
+            "if(!ContextValid()) { ForceClear(); return; }",
+            "if(!ReferenceEquals(Prepared,intent) || ct.IsCancellationRequested)",
+            "_uncertain=true;", "dispatched=true;", "ApplyAccountActionAsync(actor,intent,password,ct)")),
+        ("create_review", "ConfirmAsync", "public bool Close()", (
+            "Notify();", "if(generation!=_generation) return;",
+            "if(!ContextValid()) { ForceClear(); return; }",
+            "if(!ReferenceEquals(Prepared,intent) || ct.IsCancellationRequested)",
+            "_uncertain=true;", "dispatched=true;", "CreateAccountAsync(actor,intent,password,confirmation,ct)")),
+        ("create_review", "SearchAsync", "public void Preview()", (
+            "_pending=pending; _searching=true;", "Notify();",
+            "if(generation!=_generation) return;", "if(!ContextValid()) { ForceClear(); return; }",
+            "if(pending.IsCancellationRequested) return;", "SearchAccountPeopleAsync(actor,term,pending.Token)")),
+    ):
+        body = files[key].split("public async Task " + method + "(", 1)[-1].split(boundary, 1)[0]
+        # Early invalid-input notifications precede admission; inspect from the protected try.
+        body = body.split("try\n", 1)[-1]
+        if method == "SearchAsync":
+            ordered = ordered[1:]
+        positions = [body.find(token) for token in ordered]
+        if min(positions) < 0 or positions != sorted(positions):
+            errors.append(key + ": unsafe " + method + " admission order")
     # Modal dialogs pump messages. Require capture before ShowDialog and
     # guarded dispatch afterwards, rather than the obsolete direct call.
     for method, capture, selection in (
@@ -425,6 +455,16 @@ if __name__ == "__main__":
         ("account_vm", "AuthorizedActor!=actor"),
         ("lifecycle_contract", "Revision==intent.Row.Revision+1"),
         ("lifecycle_review", "bool retry=_uncertain"),
+        ("lifecycle_review", "if(!ReferenceEquals(Prepared,intent) || ct.IsCancellationRequested)"),
+        ("lifecycle_review", "dispatched=true;"),
+        ("lifecycle_tests", "Lifecycle_confirmation_rechecks_context_after_notification"),
+        ("lifecycle_tests", "Lifecycle_cancelled_retry_preserves_original_intent"),
+        ("create_review", "if(pending.IsCancellationRequested) return;"),
+        ("create_review", "if(!ReferenceEquals(Prepared,intent) || ct.IsCancellationRequested)"),
+        ("create_review", "dispatched=true;"),
+        ("create_tests", "Create_search_rechecks_context_after_notification"),
+        ("create_tests", "Create_confirmation_rechecks_context_after_notification"),
+        ("create_tests", "Create_cancelled_retry_preserves_original_intent"),
         ("lifecycle_tests", "Review_distinguishes_stale_rejection_and_ambiguous_reactivation"),
         ("adapter", "service.ReactivateAsync(payload,principal,ct)"),
         ("audit_shell", "!Accounts.Lifecycle.IsOpen"),

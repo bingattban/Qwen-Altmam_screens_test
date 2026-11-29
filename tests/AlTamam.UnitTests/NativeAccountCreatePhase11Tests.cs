@@ -138,14 +138,100 @@ public sealed class NativeAccountCreatePhase11Tests
         Assert.True(vm.Close());
     }
 
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("term")]
+    [InlineData("cancel")]
+    public async Task Create_search_rechecks_context_after_notification(string change)
+    {
+        var backend=new Backend();
+        var vm=new NativeAccountCreateReview();
+        NativeIdentity? actor=Admin;
+        Assert.True(vm.Open(backend,Admin,()=>actor));
+        vm.Term="اسم";
+        using var ct=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_) =>
+        {
+            if(observed || !vm.IsSearching) return;
+            observed=true;
+            if(change=="clear") vm.ForceClear();
+            else if(change=="session") actor=Admin with { SessionNonce="NEW" };
+            else if(change=="term") vm.Term="آخر";
+            else ct.Cancel();
+        };
+        await vm.SearchAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(0,backend.Searches);
+        Assert.False(vm.IsSearching); Assert.Empty(vm.People); Assert.Null(vm.SelectedPerson);
+    }
+
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("cancel")]
+    public async Task Create_confirmation_rechecks_context_after_notification(string change)
+    {
+        var backend=new Backend();
+        var vm=new NativeAccountCreateReview();
+        NativeIdentity? actor=Admin;
+        Assert.True(vm.Open(backend,Admin,()=>actor));
+        vm.Term="اسم"; await vm.SearchAsync(); vm.SelectedPerson=Assert.Single(vm.People);
+        vm.Username="newuser"; vm.Role=UserRole.Supervisor; vm.Preview();
+        Assert.True(vm.CanConfirm);
+        using var ct=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_) =>
+        {
+            if(observed || !vm.IsBusy) return;
+            observed=true;
+            if(change=="clear") vm.ForceClear();
+            else if(change=="session") actor=Admin with { SessionNonce="NEW" };
+            else ct.Cancel();
+        };
+        await vm.ConfirmAsync("abc123","abc123",ct.Token);
+        Assert.True(observed);
+        Assert.Empty(backend.Intents);
+        Assert.False(vm.IsBusy); Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Prepared); Assert.Null(vm.Receipt);
+        if(change=="cancel") Assert.True(vm.CanEdit);
+    }
+
+    [Fact]
+    public async Task Create_cancelled_retry_preserves_original_intent()
+    {
+        var backend=new Backend { Fail=true };
+        var vm=new NativeAccountCreateReview();
+        Assert.True(vm.Open(backend,Admin,()=>Admin));
+        vm.Term="اسم"; await vm.SearchAsync(); vm.SelectedPerson=Assert.Single(vm.People);
+        vm.Username="newuser"; vm.Role=UserRole.Supervisor; vm.Preview();
+        await vm.ConfirmAsync("abc123","abc123");
+        var original=Assert.Single(backend.Intents);
+        string error=vm.Error;
+        using var ct=new CancellationTokenSource();
+        vm.PropertyChanged+=(_,_) => { if(vm.IsBusy) ct.Cancel(); };
+        await vm.ConfirmAsync("abc123","abc123",ct.Token);
+        Assert.Single(backend.Intents);
+        Assert.Same(original,vm.Prepared); Assert.Equal(error,vm.Error);
+        Assert.True(vm.HasUnverifiedCommit); Assert.False(vm.Close());
+        backend.Fail=false;
+        await vm.ConfirmAsync("abc123","abc123");
+        Assert.Equal(original,backend.Intents[1]); Assert.NotNull(vm.Receipt);
+    }
+
     private sealed class Backend : INativeAccountCreateBackend
     {
         public List<NativeAccountCreateIntent> Intents=[];
         public bool Fail,Forged,Rejected;
+        public int Searches;
         public Task<NativeAccountPersonSearch>? Pending;
         public Task<NativeAccountCreateReceipt>? CommitPending;
         public Task<NativeAccountPersonSearch> SearchAccountPeopleAsync(NativeIdentity actor,string term,CancellationToken ct=default)
-            =>Pending??Task.FromResult(new NativeAccountPersonSearch(term,[Person]));
+        {
+            Searches++;
+            return Pending??Task.FromResult(new NativeAccountPersonSearch(term,[Person]));
+        }
         public NativeAccountCreateReceipt Receipt(NativeAccountCreateIntent intent)=>
             new("USR-2",intent.Username,intent.Role,intent.Person.PersonId);
         public Task<NativeAccountCreateReceipt> CreateAccountAsync(NativeIdentity actor,NativeAccountCreateIntent intent,

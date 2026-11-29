@@ -150,6 +150,78 @@ public sealed class NativeAccountLifecyclePhase11Tests
         Assert.True(vm.ReactivateCommand.CanExecute(disabled));
     }
 
+    [Theory]
+    [InlineData(NativeAccountAction.ChangePassword,"clear")]
+    [InlineData(NativeAccountAction.ChangePassword,"session")]
+    [InlineData(NativeAccountAction.ChangePassword,"row")]
+    [InlineData(NativeAccountAction.ChangePassword,"cancel")]
+    [InlineData(NativeAccountAction.Deactivate,"clear")]
+    [InlineData(NativeAccountAction.Deactivate,"session")]
+    [InlineData(NativeAccountAction.Deactivate,"row")]
+    [InlineData(NativeAccountAction.Deactivate,"cancel")]
+    [InlineData(NativeAccountAction.Reactivate,"clear")]
+    [InlineData(NativeAccountAction.Reactivate,"session")]
+    [InlineData(NativeAccountAction.Reactivate,"row")]
+    [InlineData(NativeAccountAction.Reactivate,"cancel")]
+    public async Task Lifecycle_confirmation_rechecks_context_after_notification(NativeAccountAction action,string change)
+    {
+        var backend=new Backend();
+        var vm=new NativeAccountLifecycleReview();
+        NativeIdentity? actor=Admin;
+        var row=Row with { Active=action!=NativeAccountAction.Reactivate };
+        NativeAccountRow? current=row;
+        Assert.True(vm.Open(backend,Admin,row,action,()=>actor,()=>current));
+        if(action==NativeAccountAction.Reactivate) vm.Reason="عاد إلى القوة";
+        vm.Preview();
+        Assert.True(vm.CanConfirm);
+        using var ct=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_) =>
+        {
+            if(observed || !vm.IsBusy) return;
+            observed=true;
+            if(change=="clear") vm.ForceClear();
+            else if(change=="session") actor=Admin with { SessionNonce="NEW" };
+            else if(change=="row") current=null;
+            else ct.Cancel();
+        };
+        string password=action==NativeAccountAction.ChangePassword?"abc123":"";
+        await vm.ConfirmAsync(password,password,ct.Token);
+        Assert.True(observed);
+        Assert.Empty(backend.Intents);
+        Assert.False(vm.IsBusy); Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Prepared); Assert.Null(vm.Receipt);
+        Assert.Equal(change=="cancel",vm.NeedsReload);
+    }
+
+    [Theory]
+    [InlineData(NativeAccountAction.ChangePassword)]
+    [InlineData(NativeAccountAction.Deactivate)]
+    [InlineData(NativeAccountAction.Reactivate)]
+    public async Task Lifecycle_cancelled_retry_preserves_original_intent(NativeAccountAction action)
+    {
+        var backend=new Backend { Fail=true };
+        var vm=new NativeAccountLifecycleReview();
+        var row=Row with { Active=action!=NativeAccountAction.Reactivate };
+        Assert.True(vm.Open(backend,Admin,row,action,()=>Admin,()=>row));
+        if(action==NativeAccountAction.Reactivate) vm.Reason="عاد إلى القوة";
+        vm.Preview();
+        string password=action==NativeAccountAction.ChangePassword?"abc123":"";
+        await vm.ConfirmAsync(password,password);
+        var original=Assert.Single(backend.Intents);
+        string error=vm.Error;
+        using var ct=new CancellationTokenSource();
+        vm.PropertyChanged+=(_,_) => { if(vm.IsBusy) ct.Cancel(); };
+        await vm.ConfirmAsync(password,password,ct.Token);
+        Assert.Single(backend.Intents);
+        Assert.Same(original,vm.Prepared);
+        Assert.Equal(error,vm.Error);
+        Assert.True(vm.HasUnverifiedCommit); Assert.False(vm.Close());
+        backend.Fail=false;
+        await vm.ConfirmAsync(password,password);
+        Assert.Equal(original,backend.Intents[1]); Assert.NotNull(vm.Receipt);
+    }
+
     private sealed class Backend : INativeAccountLifecycleBackend, INativeAccountReader
     {
         public List<NativeAccountLifecycleIntent> Intents=[];
