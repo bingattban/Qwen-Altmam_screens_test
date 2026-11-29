@@ -46,7 +46,7 @@ public sealed class NativeReminderDeliveryPhase12Tests
         var backend=new Backend{Lose=true};var vm=new NativeReminderDeliveryViewModel();
         vm.Attach(backend,()=>Actor,()=>true);
         await vm.PollAsync();await vm.AcknowledgeAsync(false);
-        Assert.False(vm.HasNotice);Assert.NotEmpty(vm.Error);
+        Assert.False(vm.HasNotice);Assert.True(vm.HasStatus);Assert.NotEmpty(vm.Error);
         await vm.AcknowledgeAsync(false);Assert.Equal(1,backend.Acks);
         await vm.PollAsync();Assert.True(vm.HasNotice);Assert.Equal(1,backend.Acks);
     }
@@ -69,13 +69,27 @@ public sealed class NativeReminderDeliveryPhase12Tests
         if(change=="undelivered")n=n with {Item=n.Item with {Delivered=false}};
         Assert.Throws<System.IO.InvalidDataException>(()=>NativeReminderInbox.Freeze(Actor,change=="duplicate"?[n,n]:[n]));
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rejected_due_action_clears_stale_notice_but_shows_conflict(bool snooze)
+    {
+        var backend=new Backend{Reject=true};var vm=new NativeReminderDeliveryViewModel();
+        vm.Attach(backend,()=>Actor,()=>true);
+        await vm.PollAsync();await vm.AcknowledgeAsync(snooze);
+        Assert.False(vm.HasNotice);Assert.True(vm.HasStatus);Assert.Contains("تعارض",vm.Error);
+        await vm.AcknowledgeAsync(snooze);Assert.Equal(1,backend.Acks);
+        await vm.PollAsync();Assert.True(vm.HasNotice);Assert.Empty(vm.Error);
+        vm.Clear();Assert.False(vm.HasStatus);
+    }
     private sealed class Backend:INativeReminderDelivery
     {
-        public int Acks;public bool Snooze,Lose;
+        public int Acks;public bool Snooze,Lose,Reject;
         public TaskCompletionSource<NativeReminderInbox>? Pending;
         public Task<NativeReminderInbox> PollRemindersAsync(NativeIdentity actor,CancellationToken ct=default)=>
             Pending?.Task??Task.FromResult(NativeReminderInbox.Freeze(actor,[Notice()]));
         public Task AcknowledgeReminderAsync(NativeIdentity actor,NativeReminderNotice notice,bool snooze,CancellationToken ct=default)
-        { Acks++;Snooze=snooze;if(Lose)throw new System.IO.IOException("Lost reply");return Task.CompletedTask; }
+        { Acks++;Snooze=snooze;if(Reject)throw new NativeReminderRejectedException("ConflictStale");
+          if(Lose)throw new System.IO.IOException("Lost reply");return Task.CompletedTask; }
     }
 }
