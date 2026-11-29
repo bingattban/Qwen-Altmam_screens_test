@@ -83,6 +83,25 @@ def problems(files):
         "CommittedAndClosed", "CanConfirm",
     ):
         require("vm", token)
+    require("tests", "Personnel_identity_rechecks_admission_after_notification")
+    for method, boundary, ordered in (
+        ("PreviewAsync", "public async Task ConfirmAsync(", (
+            "Notify();", "if (version != _generation) return;",
+            "if (!IsOriginalContextValid()) { ForceCancel(); return; }",
+            "if (linked.IsCancellationRequested || CurrentDraft() != draft) return;",
+            "await _backend.PreviewAsync(")),
+        ("ConfirmAsync", "public void Close()", (
+            "Notify();", "if (version != _generation) return;",
+            "if (!IsOriginalContextValid()) { ForceCancel(); return; }",
+            "if (linked.IsCancellationRequested || !ReferenceEquals(_preview, preview)",
+            "_writeAttempted = true;", "await _backend.CommitAsync(")),
+    ):
+        body = files["vm"].split("public async Task " + method + "(", 1)[-1].split(boundary, 1)[0]
+        body = body.split("try\n", 1)[-1]
+        positions = [body.find(token) for token in ordered]
+        if min(positions) < 0 or positions != sorted(positions):
+            errors.append("vm: unsafe " + method + " admission order")
+
     if "await _backend.CommitAsync(actor, preview, operationId" not in files["vm"]:
         errors.append("Canonical write must use the immutable one-time operationId.")
     if files["vm"].count("await _backend.CommitAsync") != 1:
@@ -147,6 +166,9 @@ if __name__ == "__main__":
         ("backend", '["operationId"] = operationId'),
         ("backend", "VerifyPersonnelManagerAsync(actor, ct)"),
         ("vm", "HasUnverifiedCommit"),
+        ("vm", "if (linked.IsCancellationRequested || CurrentDraft() != draft) return;"),
+        ("vm", "if (linked.IsCancellationRequested || !ReferenceEquals(_preview, preview)"),
+        ("tests", "Personnel_identity_rechecks_admission_after_notification"),
         ("vm", "_unverifiedActor = actor"),
         ("vm", "ValidatePreview(authoritative, draft)"),
         ("directory", "Mutation.ForceCancel()"),
