@@ -73,7 +73,7 @@ class ReminderContract(unittest.TestCase):
             self.assertIn(token,read)
         for token in ("SaveAsync(", "Delivered = true", "SystemSounds", "ExecuteAsync("):
             self.assertNotIn(token,read)
-        method = backend.split("public async Task<NativeReminderCatalogue> ReadRemindersAsync(",1)[1].split("public Task RefreshIdleDeadlineAsync(",1)[0]
+        method = backend.split("public async Task<NativeReminderCatalogue> ReadRemindersAsync(",1)[1].split("public async Task<NativeReminderCatalogue> CommitReminderAsync(",1)[0]
         def valid(text):
             tokens = ("_operations.Enter()", "_services.ResolveSessionAsync(actor.SessionNonce,ct)",
                       "principal.SessionNonce!=actor.SessionNonce", "principal.SessionRevocation",
@@ -89,6 +89,34 @@ class ReminderContract(unittest.TestCase):
             self.assertFalse(valid(method.replace(token,"REMOVED")))
         self.assertIn("Array.AsReadOnly(copy)",contract)
         self.assertIn("items.Count>200",contract)
+
+    def test_reviewed_native_crud_reuses_single_gated_writer(self):
+        source=(HOST / "Reminders/LocalReminderService.cs").read_text(encoding="utf-8")
+        backend=(ROOT / "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs").read_text(encoding="utf-8")
+        contract=(ROOT / "src/AlTamam.NativePresentation/NativeReminderReadContracts.cs").read_text(encoding="utf-8")
+        tests=(ROOT / "tests/AlTamam.UnitTests/NativeReminderReadPhase12Tests.cs").read_text(encoding="utf-8")
+        body=source.split("private async Task<object> ExecuteAsync(",1)[1]
+        def ordered(text):
+            tokens=("_gate.WaitAsync(ct)", "ReadAsync(ct)", "if(reviewed &&",
+                    "!MatchesReminder(existing,expected)", 'if (command == "upsert")',
+                    "ct.ThrowIfCancellationRequested();", "await SaveAsync(data, ct)", "onSaved?.Invoke")
+            # poll has its own save, so check the mutation tail after the reviewed guard
+            cursor=0
+            for token in tokens:
+                cursor=text.find(token,cursor)
+                if cursor<0:return False
+                cursor+=len(token)
+            return True
+        self.assertTrue(ordered(body))
+        for token in ("!MatchesReminder(existing,expected)", "onSaved?.Invoke"):
+            self.assertFalse(ordered(body.replace(token,"REMOVED")))
+        self.assertIn("current.Completed==expected.Completed",source)
+        self.assertIn("principal.SessionRevocation",source)
+        self.assertIn("cancellationToken.ThrowIfCancellationRequested();",source)
+        self.assertIn("CommitNativeReviewAsync(principal",backend)
+        self.assertIn("review.MatchesReceipt(saved,actor)",backend)
+        self.assertIn("ReferenceEquals(item,previous)",contract)
+        self.assertIn("Reviewed_reminder_checks_exact_saved_receipt",tests)
 
     def test_browser_module_is_syntax_checked_and_top_right(self):
         path = UI / "assets/js/reminders.js"
