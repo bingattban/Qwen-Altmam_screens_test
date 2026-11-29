@@ -105,6 +105,8 @@
                            AutomationProperties.LiveSetting="Polite"
                            FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
             </Border>
+            <TextBlock Text="{Binding AutoPolicyNotice}" Foreground="{DynamicResource NativeWarningText}"
+                       AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" FontSize="12" Margin="6,0,6,4"/>
             <TextBlock Text="{Binding AutoPolicyError}" Foreground="{DynamicResource NativeDangerText}"
                        TextWrapping="Wrap" FontSize="12" Margin="6,0,6,4"/>
             <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource NativeMuted}"

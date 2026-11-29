@@ -227,12 +227,57 @@ public sealed class NativeAutoPreparedRegisterPhase3Tests
         Assert.Contains("09:15",page.CountdownLabel);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Policy_fallback_notice_matches_canonical_configuration_without_blocking_clock(bool configured)
+    {
+        var fake=new Reader {Configured=configured,DueTime="09:15"};
+        var page=new DashboardPageViewModel();
+        page.AttachReader(fake,()=>Founder);
+        await page.LoadAutoPolicyAsync();
+        page.TickClock(new DateTime(2026,11,22,9,14,59));
+        Assert.Contains("00:00:01",page.CountdownLabel);
+        Assert.Equal(!configured,page.AutoPolicyNotice.Contains("لا توجد حالة افتراضية صالحة",StringComparison.Ordinal));
+        Assert.Empty(page.AutoPolicyError);
+        Assert.Equal(0,fake.SchedulerWrites);
+    }
+
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("refresh")]
+    [InlineData("invalid")]
+    public async Task Fallback_notice_never_survives_invalidated_policy_evidence(string change)
+    {
+        var fake=new Reader {Configured=false};
+        NativeIdentity? actor=Founder;
+        var page=new DashboardPageViewModel();
+        page.AttachReader(fake,()=>actor);
+        await page.LoadAutoPolicyAsync();
+        Assert.NotEmpty(page.AutoPolicyNotice);
+        if(change=="clear")page.Clear();
+        else if(change=="session")actor=Founder with {SessionNonce="NEW"};
+        else
+        {
+            var pending=new TaskCompletionSource<NativeAutoAttendancePolicy>(TaskCreationOptions.RunContinuationsAsynchronously);
+            fake.PolicyPending=pending.Task;
+            var read=page.LoadAutoPolicyAsync();
+            Assert.Empty(page.AutoPolicyNotice);
+            pending.SetResult(new(change=="invalid"?"25:61":"08:00",true));
+            await read;
+        }
+        Assert.Empty(page.AutoPolicyNotice);
+        Assert.Equal(change=="invalid",!string.IsNullOrEmpty(page.AutoPolicyError));
+    }
+
     private sealed class Reader : INativeDashboardReader, INativeDashboardContinuationReader
     {
         public readonly List<NativeAutoRegisterFilter> RegisterCalls = [];
         public int PolicyReads { get; private set; }
         public int SchedulerWrites => 0; // Contract has no such API.
         public string DueTime { get; set; } = "08:00";
+        public bool Configured { get; set; } = true;
         public Task<NativeAutoRegisterPage>? Delayed;
         public Task<NativeAutoAttendancePolicy>? PolicyPending;
 
@@ -245,7 +290,7 @@ public sealed class NativeAutoPreparedRegisterPhase3Tests
             NativeIdentity principal, CancellationToken ct = default)
         {
             PolicyReads++;
-            return PolicyPending??Task.FromResult(new NativeAutoAttendancePolicy(DueTime, true));
+            return PolicyPending??Task.FromResult(new NativeAutoAttendancePolicy(DueTime, Configured));
         }
 
         public async Task<NativeAutoRegisterPage> ReadAutoRegisterAsync(
