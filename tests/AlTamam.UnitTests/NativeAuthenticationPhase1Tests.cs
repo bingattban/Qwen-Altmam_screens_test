@@ -182,6 +182,28 @@ public sealed class NativeAuthenticationPhase1Tests
     }
 
     [Fact]
+    public async Task Cancelled_sign_in_reply_revokes_nonce_before_resolving()
+    {
+        var backend = new FakeBackend();
+        var vm = new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        using var cts = new CancellationTokenSource();
+        var pending = new TaskCompletionSource<NativeLoginResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.PendingSignIn = pending;
+        var login = vm.LoginAsync("founder", "Abc123", ct: cts.Token);
+        Assert.False(login.IsCompleted);
+        cts.Cancel();
+        pending.SetResult(new NativeLoginResult(backend.Principal, null));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => login);
+        Assert.Equal(0, backend.Resolves);
+        Assert.Equal("NATIVE_NONCE", backend.LastRevokedNonce);
+        Assert.Equal(1, backend.Revocations);
+        Assert.False(backend.LastRevokeTokenCancelled);
+        Assert.False(vm.IsAuthenticated);
+        Assert.False(vm.IsBusy);
+    }
+
+    [Fact]
     public async Task Cancelled_login_after_issuance_revokes_unadmitted_nonce()
     {
         var backend = new FakeBackend();
@@ -204,9 +226,10 @@ public sealed class NativeAuthenticationPhase1Tests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Unconfirmed_login_revokes_issued_nonce_exactly_once(bool resolverThrows)
+    [InlineData("null")]
+    [InlineData("mismatch")]
+    [InlineData("exception")]
+    public async Task Unconfirmed_login_revokes_issued_nonce_exactly_once(string outcome)
     {
         var backend = new FakeBackend();
         var vm = new NativeShellViewModel();
@@ -214,8 +237,10 @@ public sealed class NativeAuthenticationPhase1Tests
         var pending = new TaskCompletionSource<NativeIdentity?>(TaskCreationOptions.RunContinuationsAsynchronously);
         backend.PendingResolve = pending;
         var login = vm.LoginAsync("founder", "Abc123");
-        if (resolverThrows) pending.SetException(new System.IO.IOException("Resolver failed"));
-        else pending.SetResult(backend.Principal with { SessionNonce = "OTHER_NONCE" });
+        if (outcome == "exception") pending.SetException(new System.IO.IOException("Resolver failed"));
+        else if (outcome == "null") pending.SetResult(null);
+        else pending.SetResult(new NativeIdentity(backend.Principal.UserId, backend.Principal.Username,
+            backend.Principal.Role, "OTHER_NONCE"));
         Assert.False(await login);
         Assert.Equal("NATIVE_NONCE", backend.LastRevokedNonce);
         Assert.Equal(1, backend.Revocations);
@@ -281,6 +306,7 @@ public sealed class NativeAuthenticationPhase1Tests
         public int Logins { get; private set; }
         public int Refreshes { get; private set; }
         public int Resolves {get;private set;}
+        public TaskCompletionSource<NativeLoginResult>? PendingSignIn {get;set;}
         public TaskCompletionSource<NativeIdentity?>? PendingResolve {get;set;}
         public TaskCompletionSource<bool>? PendingRefresh {get;set;}
         public bool LastWasFirstRun { get; private set; }
@@ -302,6 +328,9 @@ public sealed class NativeAuthenticationPhase1Tests
             LastWasFirstRun = firstRun;
             if (firstRun) IsProvisioned = true;
             LastFullName = fullName;
+            var pending = PendingSignIn;
+            PendingSignIn = null;
+            if (pending is not null) return pending.Task;
             return Task.FromResult(Error is null
                 ? new NativeLoginResult(Principal, null)
                 : new NativeLoginResult(null, Error));
