@@ -144,6 +144,8 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
             if(e.PropertyName==nameof(MonthlyAttendance.Excel.IsExporting))_navigateCommand.NotifyAvailabilityChanged();
         };
         Settings.PropertyChanged += (_, _) => _navigateCommand.NotifyAvailabilityChanged();
+        Reminders.PropertyChanged += (_, _) => _navigateCommand.NotifyAvailabilityChanged();
+        _navigateCommand.CanExecuteChanged += (_, _) => Reminders.NotifyEntry();
         Audit.Edit.PropertyChanged += (_, _) => _navigateCommand.NotifyAvailabilityChanged();
         Accounts.Create.PropertyChanged += (_, _) => _navigateCommand.NotifyAvailabilityChanged();
         Accounts.Lifecycle.PropertyChanged += (_, _) => _navigateCommand.NotifyAvailabilityChanged();
@@ -155,6 +157,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     public DashboardPageViewModel Dashboard { get; }
     public DailyAttendancePageViewModel DailyAttendance { get; }
     public MonthlyAttendancePageViewModel MonthlyAttendance { get; }
+    public NativeReminderManagementViewModel Reminders {get;}=new();
     public AdministrationPageViewModel Administration { get; }
     public SettingsPageViewModel Settings { get; }
     public NativeAuditPageViewModel Audit { get; }
@@ -275,7 +278,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     }
 
     private bool CanNavigate(NativeScreen screen)
-        => IsAuthenticated && _pages.ContainsKey(screen) &&
+        => IsAuthenticated && !Reminders.IsOpen && _pages.ContainsKey(screen) &&
            _active is { } identity && RoleAuthorizationPolicy.CanPerformStandardOperations(identity.Role) &&
            (screen != NativeScreen.Accounts || Accounts.CanRead &&
             (!ReferenceEquals(CurrentPage,Administration) || Administration.CanLeaveForHistoricalReview)) &&
@@ -300,6 +303,9 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
         ArgumentNullException.ThrowIfNull(backend);
         if (_backend is not null) throw new InvalidOperationException("Native auth is already initialized.");
         _backend = backend;
+        if(backend is INativeReminderReader reminderReader && backend is INativeReminderWriter reminderWriter)
+            Reminders.Attach(reminderReader,reminderWriter,()=>_active,()=>!IsBusy &&
+                CanNavigate(NativeScreen.Dashboard) && CanNavigate(NativeScreen.DailyAttendance));
         IsBusySet(true);
         try
         {
@@ -454,6 +460,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
         MonthlyAttendance.Clear();
         Administration.Clear();
         _active = null;
+        Reminders.Clear();
         Accounts.Clear();
         Audit.Clear();
         Settings.Clear();
@@ -477,6 +484,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     {
         _isBusy = value;
         Changed(nameof(IsBusy));
+        Reminders.NotifyEntry();
         Reports.NotifyAvailability();
         _logoutCommand.NotifyAvailabilityChanged();
         _openAdministrativeHistoricalCommand.NotifyAvailabilityChanged();
@@ -485,6 +493,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
 
     private void Changed(params string[] properties)
     {
+        Reminders.NotifyEntry();
         foreach (string property in properties)
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
     }
