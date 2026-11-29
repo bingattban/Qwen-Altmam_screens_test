@@ -448,6 +448,34 @@ public sealed class NativeSettingsOverviewPhase12Tests
         Assert.False(page.Backup.IsOpen);
     }
 
+    [Theory]
+    [InlineData(UserRole.GeneralAdministration)]
+    [InlineData(UserRole.OrdinaryAdministration)]
+    [InlineData(UserRole.Supervisor)]
+    public async Task Settings_status_reflects_verified_snapshot_and_current_role(UserRole role)
+    {
+        NativeIdentity? actor=Actor with {Role=role};
+        var page=new SettingsPageViewModel();
+        var reader=new Reader();
+        page.Overview.Attach(reader,()=>actor);
+        Assert.Contains("لم تتوفر قراءة مؤكدة",page.StatusMessage);
+        var pending=new TaskCompletionSource<NativeSettingsOverview>(TaskCreationOptions.RunContinuationsAsynchronously);
+        reader.Pending=pending.Task;
+        var refresh=page.Overview.RefreshAsync();
+        Assert.Contains("جار قراءة",page.StatusMessage);
+        pending.SetResult(Data(actor!));
+        await refresh;
+        Assert.Contains("الإعدادات المحفوظة متاحة حسب صلاحيات الحساب",page.StatusMessage);
+        Assert.Equal(role==UserRole.Supervisor,page.StatusMessage.Contains("للإدارة فقط",StringComparison.Ordinal));
+        Assert.DoesNotContain("قيد التحويل",page.StatusMessage);
+        actor=actor! with {SessionNonce="NONCE-B"};
+        Assert.Null(page.Overview.Snapshot);
+        Assert.Contains("لم تتوفر قراءة مؤكدة",page.StatusMessage);
+        actor=null;
+        page.Clear();
+        Assert.Contains("لم يتم تسجيل الدخول",page.StatusMessage);
+    }
+
     private sealed class PickerProbe:INativeManualBackupBackend,INativeBackupInspectionBackend
     {
         public Task<NativeManualBackupReceipt> CreateManualBackupAsync(NativeIdentity actor,string directory,CancellationToken ct=default)=>throw new InvalidOperationException("No write expected");
