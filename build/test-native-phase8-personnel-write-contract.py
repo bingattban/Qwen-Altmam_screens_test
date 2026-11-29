@@ -17,6 +17,7 @@ FILES = {
     "canonical": "src/AlTamam.Application/Bridge/PersonRosterService.cs",
     "custom_policy": "src/AlTamam.Domain/Policies/CustomFieldValuePolicy.cs",
     "custom_writer": "src/AlTamam.Application/Bridge/RosterCustomFieldValueService.cs",
+    "custom_sql_tests": "tests/AlTamam.Tests/Bridge/ReviewedCustomFieldValueTests.cs",
     "archived": "src/AlTamam.Application/Bridge/ArchivedReturnService.cs",
     "directory": "src/AlTamam.NativePresentation/AdministrationPageViewModel.cs",
     "shell": "src/AlTamam.NativePresentation/NativeShellViewModel.cs",
@@ -90,7 +91,7 @@ def problems(files):
                   'StartsWith("FLD-SYS-",StringComparison.OrdinalIgnoreCase)',
                   "fields.Count>64", "Array.AsReadOnly(copy)", "Actor==actor && PersonId==personId && Revision==revision"):
         require("contracts",token)
-    custom_read = files["backend"].split("public async Task<NativeCustomFieldValueSnapshot> ReadCustomFieldValuesAsync(",1)[-1].split("public async Task<NativePersonnelProfile> ReadProfileAsync(",1)[0]
+    custom_read = files["backend"].split("public async Task<NativeCustomFieldValueSnapshot> ReadCustomFieldValuesAsync(",1)[-1].split("public async Task<NativeCustomFieldValueReceipt> CommitCustomFieldValuesAsync(",1)[0]
     ordered = ("using var nativeOperation = operations.Enter();",
                "await VerifyPersonnelManagerAsync(actor,ct)", "ResolveSitesPrincipalAsync(actor,ct)",
                "CreateLinkedTokenSource(ct,principal.SessionRevocation)",
@@ -117,6 +118,25 @@ def problems(files):
         require("custom_policy",token)
     require("custom_writer","CustomFieldValuePolicy.TryCanonicalize(input,kind,out result)")
     require("custom_writer","if(!TryCanonicalize(raw,type,out string normalized))")
+    require("custom_writer",'payload?.ContainsKey("reviewedFields")==true')
+    require("custom_writer","reviewedFields.Count!=values.Count")
+    require("custom_writer",'row["oldValue"]?.GetValue<string>()==prior')
+    require("custom_writer",'row["newValue"]?.GetValue<string>()==normalized')
+    require("custom_writer",'row["displayOrder"]?.GetValue<int>()==order')
+    writer=files["custom_writer"].split("internal static async Task<BridgeResponse> SaveInTransactionAsync(",1)[-1]
+    order=("MatchesReviewedField(reviewedFields[fieldId]","UPDATE Persons SET RowVersion=RowVersion+1",
+           "INSERT INTO CustomFieldValues", "BridgeAuditWriter.WriteAsync(")
+    positions=[writer.find(token) for token in order]
+    if min(positions)<0 or positions!=sorted(positions):
+        errors.append("Reviewed metadata/value guard must precede all canonical writes.")
+    commit=files["backend"].split("public async Task<NativeCustomFieldValueReceipt> CommitCustomFieldValuesAsync(",1)[-1].split("public async Task<NativePersonnelProfile> ReadProfileAsync(",1)[0]
+    for token in ("review.Snapshot.Matches(actor", "ResolveSitesPrincipalAsync(actor,ct)",
+                  "CreateLinkedTokenSource(ct,principal.SessionRevocation)", '["reviewedFields"]=reviewedFields',
+                  ".UpdateCustomFieldValuesAsync(principal,payload,lifetime.Token)", "receipt.Matches(review)"):
+        if token not in commit: errors.append("Custom value commit invariant missing: "+token)
+    require("contracts","interface INativeCustomFieldValueWriter")
+    require("custom_sql_tests","Changed_review_rejects_entire_batch_before_revision_or_audit")
+    require("custom_sql_tests","Reviewed_batch_commits_once_and_legacy_payload_remains_supported")
     for token in ("sealed class NativeCustomFieldValueReview", "snapshot.Matches(liveActor,personId,revision)",
                   "new Dictionary<string,string>(StringComparer.Ordinal)", "input.TryAdd(pair.Key,pair.Value)",
                   "CustomFieldValuePolicy.TryCanonicalize(raw,field.FieldType,out string normalized)",
@@ -216,6 +236,11 @@ if __name__ == "__main__":
         ("tests", "Personnel_identity_rechecks_admission_after_notification"),
         ("contracts", "revision!=expectedRevision"),
         ("custom_writer", "CustomFieldValuePolicy.TryCanonicalize(input,kind,out result)"),
+        ("custom_writer", "MatchesReviewedField(reviewedFields[fieldId]"),
+        ("custom_writer", 'row["oldValue"]?.GetValue<string>()==prior'),
+        ("backend", '["reviewedFields"]=reviewedFields'),
+        ("backend", "receipt.Matches(review)"),
+        ("custom_sql_tests", "Changed_review_rejects_entire_batch_before_revision_or_audit"),
         ("custom_policy", "DateOnly.TryParseExact"),
         ("contracts", "CustomFieldValuePolicy.TryCanonicalize(raw,field.FieldType,out string normalized)"),
         ("contracts", "current.Fields.SequenceEqual(Snapshot.Fields)"),
