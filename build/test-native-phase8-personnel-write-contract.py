@@ -134,6 +134,8 @@ def problems(files):
                   "CreateLinkedTokenSource(ct,principal.SessionRevocation)", '["reviewedFields"]=reviewedFields',
                   ".UpdateCustomFieldValuesAsync(principal,payload,lifetime.Token)", "receipt.Matches(review)"):
         if token not in commit: errors.append("Custom value commit invariant missing: "+token)
+    if "new AlTamam.Application.Roster.RosterAuthorizedCommands(database)" not in commit or "services.Time" in commit:
+        errors.append("Native custom values must use the public authorized command constructor, not Application-internal Time.")
     require("contracts","interface INativeCustomFieldValueWriter")
     require("custom_sql_tests","Changed_review_rejects_entire_batch_before_revision_or_audit")
     require("custom_sql_tests","Reviewed_batch_commits_once_and_legacy_payload_remains_supported")
@@ -240,6 +242,7 @@ if __name__ == "__main__":
         ("custom_writer", 'row["oldValue"]?.GetValue<string>()==prior'),
         ("backend", '["reviewedFields"]=reviewedFields'),
         ("backend", "receipt.Matches(review)"),
+        ("backend", "new AlTamam.Application.Roster.RosterAuthorizedCommands(database)\n            .UpdateCustomFieldValuesAsync("),
         ("custom_sql_tests", "Changed_review_rejects_entire_batch_before_revision_or_audit"),
         ("custom_policy", "DateOnly.TryParseExact"),
         ("contracts", "CustomFieldValuePolicy.TryCanonicalize(raw,field.FieldType,out string normalized)"),
