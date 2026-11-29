@@ -211,7 +211,7 @@ def problems(contents):
     need("closed_vm","if (!retry)\n                {\n                    _uncertain = false;\n                    Preview = null;")
     for key,method,admission,dispatch in (
         ("manual_backup_review","public async Task ConfirmAsync(","if (ct.IsCancellationRequested || !ContextValid())","await _backend.SaveBackupDirectoryAsync("),
-        ("backup_schedule_review","public async Task ConfirmAsync(","if (ct.IsCancellationRequested || !ContextValid())","await _backend.SaveBackupScheduleAsync("),
+        ("backup_schedule_review","public async Task ConfirmAsync(","if (ct.IsCancellationRequested || !ContextValid() || !ReferenceEquals(Prepared,intent))","await _backend.SaveBackupScheduleAsync("),
         ("restore_review","private async Task RunAsync(","if (pending.IsCancellationRequested || !IsOpen)","await inspect(pending.Token)"),
     ):
         part=contents[key].split(method,1)
@@ -221,6 +221,8 @@ def problems(contents):
         body=part[1].split("public bool Close()",1)[0]
         tokens=("long generation=++_generation;","try\n        {\n            Notify();",
                 "if (generation!=_generation)return;",admission,dispatch)
+        if key!="restore_review":
+            tokens=tokens[:-1]+("_uncertain=true; dispatched=true;",tokens[-1])
         positions=[body.find(token) for token in tokens]
         if min(positions)<0 or positions!=sorted(positions):
             errors.append("Backup must recheck admission before dispatch: "+key)
@@ -1037,7 +1039,9 @@ if __name__=="__main__":
         ("historical_admission","if (generation!=_generation || linked.IsCancellationRequested || !ContextValid() || _scopeLocked?.Invoke()==true) return;"),
         ("historical_admission_tests","Historical_read_never_dispatches_after_observer_invalidation"),
         ("manual_backup_review","if (ct.IsCancellationRequested || !ContextValid())"),
-        ("backup_schedule_review","if (ct.IsCancellationRequested || !ContextValid())"),
+        ("backup_schedule_review","if (ct.IsCancellationRequested || !ContextValid() || !ReferenceEquals(Prepared,intent))"),
+        ("backup_schedule_review","_uncertain=true; dispatched=true;"),
+        ("manual_backup_review","_uncertain=true; dispatched=true;"),
         ("restore_review","if (pending.IsCancellationRequested || !IsOpen)"),
         ("backup_schedule_review","if(!retry)\n                {\n                    NeedsReload=true; Prepared=null; _uncertain=false;"),
         ("backup_schedule_ui_tests","Schedule_cancelled_retry_preserves_prior_uncertain_intent"),

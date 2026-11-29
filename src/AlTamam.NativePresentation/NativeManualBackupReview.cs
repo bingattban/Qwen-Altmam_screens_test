@@ -90,7 +90,8 @@ public sealed class NativeManualBackupReview : INotifyPropertyChanged
     {
         if(!CanConfirm || _backend is null || _actor is not { } actor || ct.IsCancellationRequested) return;
         long generation=++_generation;
-        _busy=true; _uncertain=true; Error="";
+        bool dispatched=false;
+        _busy=true; Error="";
         try
         {
             Notify();
@@ -101,10 +102,16 @@ public sealed class NativeManualBackupReview : INotifyPropertyChanged
                 Error="لم يرسل الطلب. أغلق المراجعة وحدّث الإعدادات.";
                 return;
             }
+            _uncertain=true; dispatched=true;
             if(IsFolderChange)
             {
                 string saved=await _backend.SaveBackupDirectoryAsync(actor,Directory,ct);
-                if(generation!=_generation || !ContextValid()) return;
+                if(generation!=_generation) return;
+                if(!ContextValid())
+                {
+                    Error="تغيرت الإعدادات بعد إرسال الطلب. تحقق من المجلد وسجل العمليات قبل أي محاولة جديدة.";
+                    return;
+                }
                 if(!NativeManualBackupReceipt.SameDirectory(saved,Directory))
                     throw new InvalidOperationException("Unverified directory receipt.");
                 SavedDirectory=saved;
@@ -112,25 +119,39 @@ public sealed class NativeManualBackupReview : INotifyPropertyChanged
             else
             {
                 var result=await _backend.CreateManualBackupAsync(actor,Directory,ct);
-                if(generation!=_generation || !ContextValid()) return;
+                if(generation!=_generation) return;
+                if(!ContextValid())
+                {
+                    Error="تغيرت الإعدادات بعد إرسال الطلب. تحقق من المجلد وسجل العمليات قبل أي محاولة جديدة.";
+                    return;
+                }
                 if(result is null || !result.Matches(Directory))
                     throw new InvalidOperationException("Unverified backup receipt.");
                 Receipt=result;
             }
             _uncertain=false;
         }
-        catch(NativeBackupRejectedException)
+        catch(NativeBackupRejectedException) when(dispatched)
         {
             if(generation==_generation && ContextValid())
             {
                 _uncertain=false; NeedsReload=true;
                 Error="رفضت الخدمة المسار قبل التنفيذ. أغلق المراجعة لتحديث الإعدادات.";
             }
+            else if(generation==_generation && IsOpen)
+                Error="تغيرت الإعدادات بعد إرسال الطلب. تحقق من المجلد وسجل العمليات قبل أي محاولة جديدة.";
         }
         catch
         {
-            if(generation==_generation && ContextValid())
-                Error="النتيجة غير مؤكدة. لا تكرر العملية. سجل الخروج ثم تحقق من المجلد وسجل العمليات قبل أي محاولة جديدة.";
+            if(generation==_generation && IsOpen)
+            {
+                if(!dispatched)
+                {
+                    _uncertain=false; NeedsReload=true;
+                    Error="لم يرسل الطلب. أغلق المراجعة وحدّث الإعدادات.";
+                }
+                else Error="النتيجة غير مؤكدة. لا تكرر العملية. سجل الخروج ثم تحقق من المجلد وسجل العمليات قبل أي محاولة جديدة.";
+            }
         }
         finally
         {

@@ -163,6 +163,58 @@ public sealed class NativeBackupSchedulePhase12Tests
         Assert.False(vm.IsBusy);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Schedule_observer_failure_before_dispatch_preserves_only_real_uncertainty(bool retry)
+    {
+        var backend=new Backend {Fail=retry}; var vm=new NativeBackupScheduleReview();
+        var snapshot=Snapshot(Admin);
+        Assert.True(vm.Open(backend,Admin,snapshot,()=>Admin,()=>snapshot));
+        vm.Time="17:00"; vm.Preview();
+        var prepared=vm.Prepared;
+        if(retry) await vm.ConfirmAsync();
+        string priorError=vm.Error;
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(vm.IsBusy) throw new NativeBackupScheduleRejectedException();
+        };
+        await vm.ConfirmAsync();
+        Assert.Equal(retry?1:0,backend.Intents.Count);
+        Assert.False(vm.IsBusy); Assert.Null(vm.Receipt);
+        Assert.Equal(retry,vm.HasUnverifiedCommit);
+        Assert.Equal(!retry,vm.NeedsReload);
+        if(retry)
+        {
+            Assert.Same(prepared,vm.Prepared); Assert.Equal(priorError,vm.Error);
+            Assert.False(vm.CanClose);
+        }
+        else { Assert.Null(vm.Prepared); Assert.True(vm.Close()); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Schedule_snapshot_change_after_dispatch_retains_visible_uncertainty(bool lostReply)
+    {
+        var backend=new Backend(); var vm=new NativeBackupScheduleReview();
+        var snapshot=Snapshot(Admin); var current=snapshot;
+        Assert.True(vm.Open(backend,Admin,snapshot,()=>Admin,()=>current));
+        vm.Time="17:00"; vm.Preview();
+        var intent=vm.Prepared;
+        var pending=new TaskCompletionSource<NativeBackupScheduleReceipt>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.Pending=pending.Task;
+        var task=vm.ConfirmAsync();
+        Assert.Single(backend.Intents);
+        current=snapshot with {Theme="dark"};
+        if(lostReply) pending.SetException(new IOException("Lost response"));
+        else pending.SetResult(new(true,"17:00",0));
+        await task;
+        Assert.True(vm.HasUnverifiedCommit); Assert.NotEmpty(vm.Error);
+        Assert.Same(intent,vm.Prepared); Assert.Null(vm.Receipt);
+        Assert.False(vm.CanClose); Assert.False(vm.CanConfirm); Assert.False(vm.IsBusy);
+    }
+
     private sealed class Backend:INativeBackupScheduleBackend
     {
         public List<NativeBackupScheduleIntent> Intents=[];
