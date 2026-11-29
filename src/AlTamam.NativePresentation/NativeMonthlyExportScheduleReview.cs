@@ -66,6 +66,25 @@ public sealed class NativeMonthlyExportScheduleReview:INotifyPropertyChanged
     public bool Enabled {get=>IsOpen && _enabled;set{if(CanEdit && _enabled!=value){_enabled=value;Invalidate();}}}
     public string Time {get=>IsOpen?_time:"";set{if(CanEdit && _time!=value){_time=value??"";Invalidate();}}}
     public string Directory {get=>IsOpen?_directory:"";set{if(CanEdit && _directory!=value){_directory=value??"";Invalidate();}}}
+    public Func<string,bool>? CaptureDirectorySelection()
+    {
+        if(!CanEdit || _actor is not {} actor)return null;
+        long generation=_generation;
+        var before=_snapshot;
+        var directory=_directory;
+        var prepared=_prepared;
+        bool used=false;
+        return selected=>
+        {
+            if(used)return false;
+            used=true;
+            if(generation!=_generation || _actor!=actor || !CanEdit ||
+                !ReferenceEquals(_snapshot,before) || _directory!=directory ||
+                !ReferenceEquals(_prepared,prepared) || !NativeManualBackupReceipt.ValidDirectory(selected))return false;
+            Directory=selected;
+            return true;
+        };
+    }
     private void Invalidate(){_prepared=null;_error="";Notify();}
     public bool Open(INativeMonthlyExportScheduleBackend backend,NativeIdentity actor,NativeSettingsOverview snapshot,
         Func<NativeIdentity?> live,Func<NativeSettingsOverview?> current)

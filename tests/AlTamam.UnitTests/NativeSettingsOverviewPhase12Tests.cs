@@ -250,6 +250,64 @@ public sealed class NativeSettingsOverviewPhase12Tests
         Assert.Equal(Data(Actor),vm.Snapshot);
     }
 
+    [Theory]
+    [InlineData(false,"clear")]
+    [InlineData(false,"session")]
+    [InlineData(false,"refresh")]
+    [InlineData(false,"valid")]
+    [InlineData(true,"clear")]
+    [InlineData(true,"session")]
+    [InlineData(true,"refresh")]
+    [InlineData(true,"valid")]
+    public async Task Settings_picker_result_is_single_use_and_bound_to_original_session_and_snapshot(bool inspection,string change)
+    {
+        var settings=new SettingsPageViewModel();
+        NativeIdentity? actor=Actor;
+        var reader=new Reader();
+        var backend=new PickerProbe();
+        settings.Overview.Attach(reader,()=>actor);
+        settings.AttachManualBackup(backend,()=>actor);
+        settings.AttachBackupInspection(backend,()=>actor);
+        await settings.Overview.RefreshAsync();
+        var apply=inspection?settings.CaptureInspectionSelection():settings.CaptureBackupFolderSelection();
+        Assert.NotNull(apply);
+        if(change=="clear"){settings.Clear();await settings.Overview.RefreshAsync();}
+        else if(change=="session"){actor=Actor with{SessionNonce="NONCE-B"};await settings.Overview.RefreshAsync();}
+        else if(change=="refresh")await settings.Overview.RefreshAsync();
+        string directory=System.IO.Path.GetTempPath();
+        string selection=inspection?System.IO.Path.Combine(directory,"test.dbbackup"):directory;
+        bool valid=change=="valid";
+        Assert.Equal(valid,apply!(selection));
+        Assert.Equal(valid,inspection?settings.Inspection.IsOpen:settings.Backup.IsOpen);
+        if(valid){if(inspection)settings.Inspection.Close();else settings.Backup.Close();}
+        Assert.False(apply(selection));
+    }
+
+    [Fact]
+    public async Task Unavailable_output_directory_blocks_manual_backup_but_allows_explicit_recovery()
+    {
+        var settings=new SettingsPageViewModel();
+        var reader=new Reader{Pending=Task.FromResult(Data(Actor) with {DirectoryAvailable=false})};
+        settings.Overview.Attach(reader,()=>Actor);
+        settings.AttachManualBackup(new PickerProbe(),()=>Actor);
+        await settings.Overview.RefreshAsync();
+        Assert.NotEmpty(settings.Overview.Snapshot!.DirectoryRecoveryNotice);
+        Assert.Empty(Data(Actor).DirectoryRecoveryNotice);
+        Assert.False(settings.OpenManualBackupCommand.CanExecute(null));
+        var apply=settings.CaptureBackupFolderSelection();Assert.NotNull(apply);
+        Assert.True(apply!(System.IO.Path.GetTempPath()));
+        Assert.True(settings.Backup.IsFolderChange);
+        Assert.Null(settings.Backup.Receipt);
+    }
+
+    private sealed class PickerProbe:INativeManualBackupBackend,INativeBackupInspectionBackend
+    {
+        public Task<NativeManualBackupReceipt> CreateManualBackupAsync(NativeIdentity actor,string directory,CancellationToken ct=default)=>throw new InvalidOperationException("No write expected");
+        public Task<string> SaveBackupDirectoryAsync(NativeIdentity actor,string directory,CancellationToken ct=default)=>throw new InvalidOperationException("No write expected");
+        public Task<NativeBackupInspection> InspectBackupAsync(NativeIdentity actor,string path,CancellationToken ct=default)=>throw new InvalidOperationException("No inspection expected");
+        public Task<NativeRestoreComparison> PreviewBackupRestoreAsync(NativeIdentity actor,NativeBackupInspection evidence,CancellationToken ct=default)=>throw new InvalidOperationException("No preview expected");
+    }
+
     private sealed class DiagnosticProbe:INativeProgramDiagnosticsBackend
     {
         public Task<NativeProgramInformation>? Pending;

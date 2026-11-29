@@ -23,6 +23,7 @@ PATHS = {
     "manual_backup_tests": "tests/AlTamam.UnitTests/NativeManualBackupPhase12Tests.cs",
     "manual_backup_view": "src/AlTamam.NativeDesktop/Views/NativeManualBackupView.xaml",
     "manual_backup_code": "src/AlTamam.NativeDesktop/Views/NativeManualBackupView.xaml.cs",
+    "settings_picker_vm": "src/AlTamam.NativePresentation/NativePageViewModels.cs",
     "manual_backup_service": "src/AlTamam.Application/Bridge/SettingsReadBackupService.cs",
     "settings_overview": "src/AlTamam.NativePresentation/NativeSettingsOverview.cs",
     "settings_overview_tests": "tests/AlTamam.UnitTests/NativeSettingsOverviewPhase12Tests.cs",
@@ -142,7 +143,15 @@ REQUIRED = {
                             "Rejected_or_stale_destination_requires_refresh_without_automatic_retry",
                             "Late_backup_receipt_is_discarded_after_session_change"),
     "manual_backup_view": ("Binding Backup.ConfirmCommand", "Binding Backup.Receipt.Sha256", 'Click="OnChooseFolder"', 'Click="OnChooseBackup"', "Binding Inspection.InspectCommand", "Binding Inspection.PreviewCommand"),
-    "manual_backup_code": ("new OpenFolderDialog", "settings.OpenBackupReview(picker.FolderName)", "new OpenFileDialog", "settings.OpenInspection(picker.FileName)"),
+    "manual_backup_code": ("new OpenFolderDialog", "settings.CaptureBackupFolderSelection()",
+                           "new OpenFileDialog", "settings.CaptureInspectionSelection()",
+                           "IsLoaded && ReferenceEquals(DataContext,settings)",
+                           "apply(picker.FolderName)", "apply(picker.FileName)"),
+    "settings_picker_vm": ("++_selectionGeneration;", "if(used)return false;", "used=true;",
+                           "generation==_selectionGeneration && _inspectionActor?.Invoke()==actor",
+                           "generation==_selectionGeneration && _backupActor?.Invoke()==actor",
+                           "ReferenceEquals(Overview.Snapshot,snapshot) && OpenInspection(path)",
+                           "ReferenceEquals(Overview.Snapshot,snapshot) && OpenBackupReview(directory)"),
     "manual_backup_service": ("expectedDirectory is not null", "CreateVerifiedEncryptedBackupAsync(destination,ct)"),
     "settings_overview": ("CanPerformStandardOperations(actor.Role)", "Username==actor.Username", "Role==actor.Role",
                           "generation!=_generation", "Authorized!=actor", "result.Matches(actor)", "_pending?.Cancel()",
@@ -150,7 +159,8 @@ REQUIRED = {
     "settings_overview_tests": ("Overview_validates_identity_schedule_and_retention_without_claiming_scheduler_running",
                                 "Overview_reads_all_authorized_roles_and_clears_on_exit",
                                 "Overview_denies_missing_session_and_rejects_wrong_identity",
-                                "Overview_discards_late_result_after_navigation_or_session_change"),
+                                "Overview_discards_late_result_after_navigation_or_session_change",
+                                "Settings_picker_result_is_single_use_and_bound_to_original_session_and_snapshot"),
     "account_contract": ("CanAccessUsersManagement(role)", "CanCreateAccountWithRole(actorRole,role)",
                          "actor.Role!=UserRole.OrdinaryAdministration || Role==UserRole.Supervisor",
                          "actor.UserId!=UserId", "!ids.Add(row.UserId)", "row.Index!=offset+i+1"),
@@ -303,6 +313,26 @@ def validate(files):
         for token in tokens:
             if token not in files[key]:
                 errors.append(f"{key}: missing original report invariant: {token}")
+    # Modal dialogs pump messages. Require capture before ShowDialog and
+    # guarded dispatch afterwards, rather than the obsolete direct call.
+    for method, capture, selection in (
+        ("OnChooseBackup", "CaptureInspectionSelection", "FileName"),
+        ("OnChooseFolder", "CaptureBackupFolderSelection", "FolderName"),
+    ):
+        part = files["manual_backup_code"].split("private void " + method + "(", 1)
+        if len(part) != 2:
+            errors.append("manual_backup_code: missing picker handler " + method)
+            continue
+        body = part[1].split("\n    private ", 1)[0]
+        ordered = ("settings." + capture + "() is not {} apply",
+                   "picker.ShowDialog(", "if(selected==true && IsLoaded && ReferenceEquals(DataContext,settings))",
+                   "apply(picker." + selection + ")")
+        positions = [body.find(token) for token in ordered]
+        if min(positions) < 0 or positions != sorted(positions):
+            errors.append("manual_backup_code: unsafe modal dispatch " + method)
+    for direct in ("settings.OpenBackupReview(", "settings.OpenInspection("):
+        if direct in files["manual_backup_code"]:
+            errors.append("manual_backup_code: bypass of captured selection: " + direct)
     if "new AuditOverlayService(database,services.Time)" in files["adapter"]:
         errors.append("adapter: internal BridgeSharedServices.Time is not accessible from NativeDesktop")
     for key in ("contracts", "viewmodel", "view", "audit_contracts", "audit_list", "audit_template", "audit_detail", "audit_edit_contract", "audit_edit_review", "audit_history_contract", "audit_history_vm", "account_contract", "account_vm", "create_contract", "create_review", "create_view", "create_code", "lifecycle_contract", "lifecycle_review", "lifecycle_view", "lifecycle_code"):
@@ -357,6 +387,18 @@ if __name__ == "__main__":
         ("manual_backup", "result.Matches(Directory)"),
         ("manual_backup_tests", "Ambiguous_backup_cannot_be_repeated_or_reported_as_success"),
         ("manual_backup_view", "Binding Backup.Receipt.Sha256"),
+        ("manual_backup_code", "settings.CaptureInspectionSelection()"),
+        ("manual_backup_code", "settings.CaptureBackupFolderSelection()"),
+        ("manual_backup_code", "IsLoaded && ReferenceEquals(DataContext,settings)"),
+        ("manual_backup_code", "apply(picker.FileName)"),
+        ("manual_backup_code", "apply(picker.FolderName)"),
+        ("settings_picker_vm", "++_selectionGeneration;"),
+        ("settings_picker_vm", "if(used)return false;"),
+        ("settings_picker_vm", "generation==_selectionGeneration && _inspectionActor?.Invoke()==actor"),
+        ("settings_picker_vm", "generation==_selectionGeneration && _backupActor?.Invoke()==actor"),
+        ("settings_picker_vm", "ReferenceEquals(Overview.Snapshot,snapshot) && OpenInspection(path)"),
+        ("settings_picker_vm", "ReferenceEquals(Overview.Snapshot,snapshot) && OpenBackupReview(directory)"),
+        ("settings_overview_tests", "Settings_picker_result_is_single_use_and_bound_to_original_session_and_snapshot"),
         ("adapter", "new BackupInspectionService(database).VerifyAsync(path,ct)"),
         ("settings_overview", "Authorized!=actor"),
         ("settings_overview_tests", "Overview_discards_late_result_after_navigation_or_session_change"),
@@ -428,4 +470,10 @@ if __name__ == "__main__":
         replaced[key] = replaced[key].replace(needle, "FORGED_BY_NEGATIVE_PATH_TEST")
         if not validate(replaced):
             raise SystemExit(f"Missing negative-path enforcement: {key} {needle}")
+    for direct in ("settings.OpenBackupReview(picker.FolderName);",
+                   "settings.OpenInspection(picker.FileName);"):
+        replaced = dict(SOURCE)
+        replaced["manual_backup_code"] += "\n" + direct
+        if not any("bypass of captured selection" in error for error in validate(replaced)):
+            raise SystemExit("Missing direct picker bypass rejection: " + direct)
     print("PASS: original immutable monthly aggregates and paged actor audit evidence")

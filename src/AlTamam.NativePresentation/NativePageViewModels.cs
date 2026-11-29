@@ -75,6 +75,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     private Func<NativeIdentity?>? _inspectionActor;
     private Func<NativeIdentity?>? _scheduleActor;
     private Func<NativeIdentity?>? _backupActor;
+    private long _selectionGeneration;
     public SettingsPageViewModel() : base(NativeScreen.Settings, "الإعدادات")
     {
         CloseInspectionCommand=new NativeCommand(_=>Inspection.Close(),_=>Inspection.IsOpen);
@@ -215,6 +216,35 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     }
     public bool OpenInspection(string path)=>CanOpenInspection && _inspectionBackend is { } backend &&
         _inspectionActor?.Invoke() is { } actor && Inspection.Open(backend,actor,_inspectionActor,path);
+    // Windows modal dialogs pump messages: a result belongs only to the session
+    // and settings snapshot that admitted the picker, never a later login.
+    public Func<string,bool>? CaptureInspectionSelection()
+    {
+        if(!CanOpenInspection || _inspectionActor?.Invoke() is not {} actor)return null;
+        var snapshot=Overview.Snapshot;
+        long generation=_selectionGeneration;
+        bool used=false;
+        return path=>
+        {
+            if(used)return false;
+            used=true;
+            return generation==_selectionGeneration && _inspectionActor?.Invoke()==actor &&
+                ReferenceEquals(Overview.Snapshot,snapshot) && OpenInspection(path);
+        };
+    }
+    public Func<string,bool>? CaptureBackupFolderSelection()
+    {
+        if(!CanOpenBackup || _backupActor?.Invoke() is not {} actor || Overview.Snapshot is not {} snapshot)return null;
+        long generation=_selectionGeneration;
+        bool used=false;
+        return directory=>
+        {
+            if(used)return false;
+            used=true;
+            return generation==_selectionGeneration && _backupActor?.Invoke()==actor &&
+                ReferenceEquals(Overview.Snapshot,snapshot) && OpenBackupReview(directory);
+        };
+    }
     public NativeCommand OpenScheduleCommand { get; }
     public NativeCommand CloseScheduleCommand { get; }
     public bool CanOpenSchedule=>!IsReviewOpen && !Overview.IsLoading && _scheduleBackend is not null &&
@@ -420,6 +450,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     }
     public void Clear()
     {
+        ++_selectionGeneration;
         Inspection.ForceClear();
         Schedule.ForceClear();
         MonthlyExportSchedule.ForceClear();

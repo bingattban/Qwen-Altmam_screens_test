@@ -81,6 +81,29 @@ public sealed class NativeMonthlyExportSchedulePhase12Tests
         else Assert.False(vm.IsOpen);
     }
 
+    [Theory]
+    [InlineData("reopen")]
+    [InlineData("session")]
+    [InlineData("edit")]
+    [InlineData("preview")]
+    [InlineData("valid")]
+    public void Monthly_folder_picker_rejects_stale_review_and_is_single_use(string change)
+    {
+        var vm=new NativeMonthlyExportScheduleReview();var backend=new Probe();
+        var snapshot=Data(Actor);NativeIdentity? live=Actor;
+        Assert.True(vm.Open(backend,Actor,snapshot,()=>live,()=>snapshot));
+        vm.Enabled=true;vm.Directory=Folder;
+        var apply=vm.CaptureDirectorySelection();Assert.NotNull(apply);
+        if(change=="reopen"){Assert.True(vm.Close());Assert.True(vm.Open(backend,Actor,snapshot,()=>live,()=>snapshot));}
+        else if(change=="session")live=Actor with{SessionNonce="NONCE-B"};
+        else if(change=="edit")vm.Directory=System.IO.Path.Combine(Folder,"changed");
+        else if(change=="preview")vm.Preview();
+        string selected=System.IO.Path.Combine(Folder,"selected");
+        Assert.Equal(change=="valid",apply!(selected));
+        Assert.Equal(change=="valid",vm.Directory==selected);
+        Assert.False(apply(selected));Assert.Equal(0,backend.Writes);
+    }
+
     private sealed class Probe:INativeMonthlyExportScheduleBackend
     {
         public int Writes;public bool Forged;
