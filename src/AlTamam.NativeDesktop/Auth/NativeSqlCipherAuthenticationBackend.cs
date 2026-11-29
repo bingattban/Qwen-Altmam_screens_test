@@ -18,7 +18,7 @@ namespace AlTamam.NativeDesktop.Auth;
 /// write the encrypted database simultaneously. This pilot never simulates
 /// authentication, bypasses founding-account policy or stores a password.
 /// </summary>
-public sealed class NativeSqlCipherAuthenticationBackend : INativeAuthenticationBackend, INativeReminderReader, IDisposable, IAsyncDisposable
+public sealed class NativeSqlCipherAuthenticationBackend : INativeAuthenticationBackend, INativeReminderReader, INativeReminderWriter, IDisposable, IAsyncDisposable
 {
     private readonly AlTamamDbContext _database;
     private readonly BridgeSharedServices _services;
@@ -175,6 +175,37 @@ public sealed class NativeSqlCipherAuthenticationBackend : INativeAuthentication
         linked.Token.ThrowIfCancellationRequested();
         return NativeReminderCatalogue.Freeze(actor,rows.Select(item=>new NativeReminderItem(
             item.Id,item.Name,item.Subject,item.DueLocal,item.SnoozedUntilLocal,item.Delivered,item.Completed)).ToArray());
+    }
+
+    public async Task<NativeReminderCatalogue> CommitReminderAsync(NativeIdentity actor,
+        NativeReminderReview review,CancellationToken ct=default)
+    {
+        using var nativeOperation=_operations.Enter();
+        if(review is null || !review.Catalogue.Matches(actor))throw new InvalidDataException("Invalid review actor.");
+        var principal=await _services.ResolveSessionAsync(actor.SessionNonce,ct).ConfigureAwait(false);
+        if(principal is null || principal.UserId!=actor.UserId || principal.Username!=actor.Username ||
+            principal.Role!=actor.Role || principal.SessionNonce!=actor.SessionNonce)
+            throw new UnauthorizedAccessException("Reminder actor changed.");
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,principal.SessionRevocation);
+        var previous=review.Previous;
+        var expected=previous is null?null:new AlTamam.DesktopHost.Reminders.LocalReminderService.Reminder
+        {
+            Id=previous.Id,Name=previous.Name,Subject=previous.Subject,DueLocal=previous.DueLocal,
+            SnoozedUntilLocal=previous.SnoozedUntilLocal,Delivered=previous.Delivered,Completed=previous.Completed
+        };
+        var payload=System.Text.Json.JsonSerializer.SerializeToElement(new{
+            id=previous?.Id??"",name=review.Name,subject=review.Subject,dueLocal=review.DueLocal});
+        linked.Token.ThrowIfCancellationRequested();
+        var rows=await _reminders.CommitNativeReviewAsync(principal,review.Delete?"delete":"upsert",payload,expected,linked.Token).ConfigureAwait(false);
+        var current=await _services.ResolveSessionAsync(actor.SessionNonce,linked.Token).ConfigureAwait(false);
+        if(current is null || current.UserId!=actor.UserId || current.Username!=actor.Username ||
+            current.Role!=actor.Role || current.SessionNonce!=actor.SessionNonce)
+            throw new UnauthorizedAccessException("Reminder session ended.");
+        linked.Token.ThrowIfCancellationRequested();
+        var saved=NativeReminderCatalogue.Freeze(actor,rows.Select(item=>new NativeReminderItem(
+            item.Id,item.Name,item.Subject,item.DueLocal,item.SnoozedUntilLocal,item.Delivered,item.Completed)).ToArray());
+        if(!review.MatchesReceipt(saved,actor))throw new InvalidDataException("Unverified reminder receipt.");
+        return saved;
     }
 
     public Task RefreshIdleDeadlineAsync(string nonce, CancellationToken ct = default)
