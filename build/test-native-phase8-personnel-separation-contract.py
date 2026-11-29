@@ -103,6 +103,16 @@ def problems(files):
         "receipt.BusinessDate != preview.BusinessDate"
     ):
         require("vm", t)
+    # Screen_065: no dispatch before the original scope is revalidated after UI notification.
+    approval=files["vm"].split("public async Task ConfirmAsync(",1)[-1].split("public void Close()",1)[0]
+    ordered=("Notify();","if (version != _generation) return;",
+             "if (!IsOriginalContextValid() || linked.IsCancellationRequested ||",
+             "_attempted = true;", "await _backend.CommitSeparationAsync")
+    positions=[approval.find(token) for token in ordered]
+    if min(positions)<0 or positions!=sorted(positions):
+        errors.append("Personnel confirmation admission order invalid")
+    if "Separation_admission_after_notification_never_dispatches_invalidated_request" not in files["tests"]:
+        errors.append("Missing personnel admission regression")
     if files["vm"].count("await _backend.CommitSeparationAsync") != 1:
         errors.append("vm: exactly one explicit write call is permitted")
 
