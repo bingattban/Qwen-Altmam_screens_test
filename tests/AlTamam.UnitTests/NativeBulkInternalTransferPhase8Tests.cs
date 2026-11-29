@@ -215,6 +215,78 @@ public sealed class NativeBulkInternalTransferPhase8Tests
         Assert.Equal(0, backend.Writes);
     }
 
+    [Theory]
+    [InlineData("preview","clear")]
+    [InlineData("preview","session")]
+    [InlineData("preview","scope")]
+    [InlineData("preview","cancel")]
+    [InlineData("confirm","clear")]
+    [InlineData("confirm","session")]
+    [InlineData("confirm","scope")]
+    [InlineData("confirm","cancel")]
+    public async Task Internal_batch_admission_rechecks_after_notification(string stage,string change)
+    {
+        var backend=new FakeBackend();
+        NativeIdentity? actor=Manager;
+        var rows=new[] {Row("PRN-A"),Row("PRN-B")};
+        bool current=true;
+        var vm=Make(backend,()=>actor,r=>current && rows.Contains(r));
+        vm.Open(rows,"SITE-SOURCE",Sites);
+        foreach(var option in vm.Options)option.IsSelected=true;
+        vm.DestinationSiteId = "SITE-TARGET";
+        if(stage=="confirm")
+        {
+            await vm.PreviewAsync();
+            vm.ReviewAcknowledged = true;
+            Assert.True(vm.CanConfirm);
+        }
+        using var ct=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_) =>
+        {
+            if(observed || !vm.IsBusy)return;
+            observed=true;
+            if(change=="clear")vm.ForceCancel();
+            else if(change=="session")actor=Manager with {SessionNonce="NEW"};
+            else if(change=="scope")current=false;
+            else ct.Cancel();
+        };
+        if(stage=="preview")await vm.PreviewAsync(ct.Token);
+        else await vm.ConfirmAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(stage=="confirm"?1:0,backend.Previews);
+        Assert.Equal(0,backend.Writes);
+        Assert.False(vm.IsBusy);Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Preview);Assert.Null(vm.Receipt);
+        vm.ForceCancel();actor=Manager;current=true;
+        vm.Open(rows,"SITE-SOURCE",Sites);
+        Assert.True(vm.IsOpen);
+        Assert.Equal(0,vm.SelectedCount);
+    }
+
+    [Fact]
+    public async Task Internal_stale_option_cannot_revoke_new_review()
+    {
+        var backend=new FakeBackend();
+        var rows=new[] {Row("PRN-A")};
+        var vm=Make(backend,()=>Manager,rows.Contains);
+        vm.Open(rows,"SITE-SOURCE",Sites);
+        var stale=Assert.Single(vm.Options);
+        vm.Close();
+        vm.Open(rows,"SITE-SOURCE",Sites);
+        vm.Options[0].IsSelected=true;
+        vm.DestinationSiteId = "SITE-TARGET";
+        await vm.PreviewAsync();
+        vm.ReviewAcknowledged = true;
+        var preview=vm.Preview;
+        Assert.NotNull(preview);Assert.True(vm.CanConfirm);
+        stale.IsSelected=true;
+        Assert.False(stale.IsSelected);
+        Assert.Same(preview,vm.Preview);Assert.True(vm.CanConfirm);
+        await vm.ConfirmAsync();
+        Assert.Equal(1,backend.Writes);
+    }
+
     private sealed class FakeBackend : INativeBulkInternalTransferBackend
     {
         public int Previews, Writes;
