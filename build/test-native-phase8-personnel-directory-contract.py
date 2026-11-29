@@ -132,6 +132,20 @@ def problems(files):
         positions=[body.find(token) for token in ordered]
         if min(positions)<0 or positions!=sorted(positions):
             failures.append("Profile dispatch must follow observer/session/selection admission checks")
+    for token in ("Roster_revoke_precedes_child_close_notifications_and_rejects_old_row",
+                  "Roster_dispatch_rechecks_after_loading_and_catalogue_notifications",
+                  "Roster_late_result_or_failure_scrubs_replaced_session"):
+        require("tests",token)
+    hide=files["vm"].split("private void HideRows(string error)",1)[-1].split("public async Task RefreshAsync(",1)[0]
+    ordered=("_connected = false;", "_rows = [];", "CloseProfile();")
+    positions=[hide.find(token) for token in ordered]
+    if min(positions)<0 or positions!=sorted(positions):
+        failures.append("Roster evidence must be revoked before child-close notifications")
+    refresh=files["vm"].split("public async Task RefreshAsync(",1)[-1].split("private bool CanContinueRosterRead(",1)[0]
+    admission="if (!CanContinueRosterRead(version, actor, linked.Token)) return;"
+    if refresh.count(admission)!=5:
+        failures.append("Roster read must recheck admission at all five boundaries")
+    require("vm","private bool CanContinueRosterRead(int version, NativeIdentity actor, CancellationToken ct)")
     if files["tests"].count("[Fact]") < 6:
         failures.append("Missing Phase8 manager-only native C# regressions.")
     for token in ("SequenceEqual(Enumerable.Range(1,rows.Count(x=>x.Active)))",
@@ -184,6 +198,10 @@ if __name__ == "__main__":
         ("vm", "if (linked.IsCancellationRequested || !_profileOpen || !_connected || _loading ||"),
         ("tests", "Profile_never_dispatches_after_selection_is_invalidated_by_observer"),
         ("tests", "Profile_late_result_or_failure_scrubs_replaced_session"),
+        ("vm", "if (!CanContinueRosterRead(version, actor, linked.Token)) return;"),
+        ("vm", "private bool CanContinueRosterRead(int version, NativeIdentity actor, CancellationToken ct)"),
+        ("tests", "Roster_dispatch_rechecks_after_loading_and_catalogue_notifications"),
+        ("tests", "Roster_revoke_precedes_child_close_notifications_and_rejects_old_row"),
         ("vm", "ReferenceEquals(current, row)"),
         ("backend", "new PersonRosterService(database)"),
         ("backend", "VerifyPersonnelManagerAsync(actor, ct)"),
