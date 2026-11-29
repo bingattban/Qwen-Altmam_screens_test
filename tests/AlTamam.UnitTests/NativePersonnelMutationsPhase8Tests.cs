@@ -347,6 +347,74 @@ public sealed class NativePersonnelMutationsPhase8Tests
             new Dictionary<string,string>{["FLD-RANK"]="ملازم",["FLD-NUM"]="bad"}));
     }
 
+    [Fact]
+    public async Task Custom_values_ui_requires_review_and_single_verified_write()
+    {
+        var backend=new CustomBackend();var vm=new NativeCustomFieldValueViewModel();var row=Person();
+        vm.Attach(backend,backend,()=>Manager,r=>ReferenceEquals(r,row));
+        await vm.OpenAsync(row);Assert.True(vm.CanEdit);Assert.False(vm.CanConfirm);
+        vm.Fields[0].NewValue="ملازم";vm.Prepare();Assert.True(vm.CanConfirm);
+        vm.Fields[0].NewValue="عريف";Assert.False(vm.CanConfirm);
+        await vm.ConfirmAsync();Assert.Equal(0,backend.Writes);
+        vm.Prepare();await vm.ConfirmAsync();Assert.Equal(1,backend.Writes);
+        Assert.NotNull(vm.Receipt);Assert.False(vm.HasUnverifiedCommit);
+        await vm.ConfirmAsync();Assert.Equal(1,backend.Writes);
+        bool refresh=false;vm.CommittedAndClosed+=()=>refresh=true;vm.Close();
+        Assert.True(refresh);Assert.Empty(vm.Fields);
+    }
+
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("row")]
+    [InlineData("cancel")]
+    [InlineData("stale")]
+    public async Task Custom_values_ui_rejects_revoked_confirmation_before_write(string change)
+    {
+        var backend=new CustomBackend();var vm=new NativeCustomFieldValueViewModel();var row=Person();
+        NativeIdentity? actor=Manager;bool current=true;
+        vm.Attach(backend,backend,()=>actor,r=>current && ReferenceEquals(r,row));
+        await vm.OpenAsync(row);vm.Fields[0].NewValue="ملازم";vm.Prepare();
+        using var ct=new CancellationTokenSource();bool observed=false;
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(!vm.IsBusy || observed)return;observed=true;
+            if(change=="clear")vm.ForceCancel();
+            else if(change=="session")actor=Manager with {SessionNonce="NEW"};
+            else if(change=="row")current=false;
+            else if(change=="cancel")ct.Cancel();
+            else backend.Stale=true;
+        };
+        await vm.ConfirmAsync(ct.Token);
+        Assert.Equal(0,backend.Writes);Assert.False(vm.IsBusy);Assert.False(vm.HasUnverifiedCommit);
+        Assert.False(vm.CanConfirm);
+    }
+
+    [Fact]
+    public async Task Custom_values_ui_lost_reply_blocks_same_session_replay()
+    {
+        var backend=new CustomBackend{Lose=true};var vm=new NativeCustomFieldValueViewModel();var row=Person();
+        vm.Attach(backend,backend,()=>Manager,r=>ReferenceEquals(r,row));
+        await vm.OpenAsync(row);vm.Fields[0].NewValue="ملازم";vm.Prepare();
+        await vm.ConfirmAsync();Assert.True(vm.HasUnverifiedCommit);Assert.Null(vm.Receipt);
+        await vm.ConfirmAsync();vm.Close();await vm.OpenAsync(row);
+        Assert.False(vm.IsOpen);Assert.Equal(1,backend.Writes);
+    }
+    private sealed class CustomBackend:INativeCustomFieldValueReader,INativeCustomFieldValueWriter
+    {
+        public int Writes;public bool Lose,Stale;
+        public Task<NativeCustomFieldValueSnapshot> ReadCustomFieldValuesAsync(NativeIdentity actor,string id,long revision,CancellationToken ct=default)
+        {
+            var fields=CustomFields();if(Stale)fields[0]=fields[0] with {Value="changed"};
+            return Task.FromResult(NativeCustomFieldValueSnapshot.Freeze(actor,id,revision,id,revision,"أحمد","1234",true,1,fields));
+        }
+        public Task<NativeCustomFieldValueReceipt> CommitCustomFieldValuesAsync(NativeIdentity actor,NativeCustomFieldValueReview review,string operationId,CancellationToken ct=default)
+        {
+            Writes++;if(Lose)throw new IOException("Lost receipt");
+            return Task.FromResult(new NativeCustomFieldValueReceipt(review.Snapshot.PersonId,review.Snapshot.Revision+1,review.Changes.Count));
+        }
+    }
+
     private static NativePersonnelDisplayRow Person() =>
         new(1, "PRN-1", "1234", "رقيب", "أحمد", "المركز",
             "على القوة", true, 5, []);
