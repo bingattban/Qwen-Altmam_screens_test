@@ -2746,3 +2746,11 @@ Core 46295776455 and Release 46295776453 preflight rejected the stronger exact p
 ## Phase 12.08g.9j — reviewed settings dispatch evidence
 
 Monthly Excel export schedule, attendance due/lock time and default attendance status: distinguish observer failure before dispatch from ambiguous backend write; recheck exact prepared intent after notification; require reload on undispatched invalidation, and preserve visible conservative warnings when the original snapshot changes after dispatch. Nine regression cases, ordered mandatory Phase 4 guards and negative mutations. Existing canonical services, scheduler, permissions, schema, dependencies, layout and packaging unchanged. Screen_065 and 067 still partial; 67/69 source candidates (97.10%). Fresh exact-head Windows CI and physical/four-package acceptance outstanding.
+
+### Phase 12.08g.9j — corrected Phase 4 literal assertions
+
+Core 46297381901 preflight rejected three stale literal assertions requiring attempted/uncertain before dispatch. All three updated to the stricter actual dispatch boundary; exact-head Core 46297758612 and Release 46297758595 passed all required development gates. #167 merged as `5f96ec5573aab4a87bc7fc3e13c377ff304708a7`.
+
+## Phase 12.08g.9k — emergency catch-up and closed-day policy confirmation
+
+Recheck exact approved preview/intent and operation ID after UI notification; recheck the seven-day window for initial catch-up only; preserve existing exact idempotent replay after an ambiguous write. Observer failure before dispatch does not claim uncertainty; an interrupted retry retains prior error and intent. Four regression cases and stronger cancelled-retry assertions, ordered Phase 4 checks and negative mutations. No new files, canonical service, scheduler, role, schema, dependency, layout or packaging changes. Screen_065 and 067 remain partial; 67/69 source candidates (97.10%). Fresh exact-head Windows CI and physical/four-package acceptance outstanding.
