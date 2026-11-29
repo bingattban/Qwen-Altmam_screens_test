@@ -78,6 +78,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
                     {
                         Administration.CloseProfile();
                         Administration.Mutation.ForceCancel();
+                        Administration.CustomValues.ForceCancel();
                         Administration.Movement.ForceCancel();
                         Administration.Removal.ForceCancel();
                         Administration.BulkMovement.ForceCancel();
