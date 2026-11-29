@@ -90,6 +90,7 @@ def check(files: dict[str, str]) -> list[str]:
                 break
             position=found+len(token)
     for token in ("Cancelled_login_before_sign_in_does_not_issue_a_session",
+                  "Cancelled_sign_in_reply_revokes_nonce_before_resolving",
                   "Cancelled_login_after_issuance_revokes_unadmitted_nonce",
                   "Unconfirmed_login_revokes_issued_nonce_exactly_once",
                   "Unconfirmed_nonce_with_failed_revocation_blocks_further_login",
