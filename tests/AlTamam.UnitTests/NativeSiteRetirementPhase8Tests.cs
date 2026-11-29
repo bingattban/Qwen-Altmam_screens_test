@@ -177,6 +177,61 @@ public sealed class NativeSiteRetirementPhase8Tests
         Assert.Equal("SITE-UNSPECIFIED", backend.LastDestination);
     }
 
+    [Theory]
+    [InlineData("preview", "clear")]
+    [InlineData("preview", "session")]
+    [InlineData("preview", "row")]
+    [InlineData("preview", "cancel")]
+    [InlineData("commit", "clear")]
+    [InlineData("commit", "session")]
+    [InlineData("commit", "row")]
+    [InlineData("commit", "cancel")]
+    public async Task Site_retirement_rechecks_admission(string mode, string change)
+    {
+        var backend = new FakeBackend();
+        NativeIdentity? actor = Manager;
+        bool current = true;
+        var vm = Create(backend, () => actor, row => current && ReferenceEquals(row, Site));
+        vm.Open(Site);
+        if (mode == "commit")
+        {
+            await vm.PreviewAsync();
+            vm.ImpactConfirmed = true;
+        }
+        Assert.True(mode == "preview" ? vm.CanPreview : vm.CanConfirm);
+        int reads = backend.Reads;
+        using var ct = new CancellationTokenSource();
+        bool observed = false;
+        vm.PropertyChanged += (_, _) =>
+        {
+            if (observed || !vm.IsBusy) return;
+            observed = true;
+            if (change == "clear") vm.ForceCancel();
+            else if (change == "session") actor = Manager with { SessionNonce = "NEW" };
+            else if (change == "row") current = false;
+            else ct.Cancel();
+        };
+        if (mode == "preview") await vm.PreviewAsync(ct.Token);
+        else await vm.ConfirmAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(0, backend.Writes);
+        Assert.Equal(reads, backend.Reads);
+        Assert.False(vm.IsBusy);
+        Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Receipt);
+        Assert.False(vm.CanConfirm);
+        if (change == "cancel")
+        {
+            Assert.True(vm.IsOpen);
+            vm.Close();
+        }
+        Assert.False(vm.IsOpen);
+        actor = Manager;
+        current = true;
+        vm.Open(Site);
+        Assert.True(vm.IsOpen); // No dispatch: do not lock the original session.
+    }
+
     private sealed class FakeBackend : INativeSiteRetirementBackend
     {
         public int Reads, Writes;
