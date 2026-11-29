@@ -391,6 +391,63 @@ public sealed class NativeSettingsOverviewPhase12Tests
         public Task<NativeAttendanceSettingsState> SaveDefaultStatusAsync(NativeIdentity actor,NativeDefaultStatusIntent intent,CancellationToken ct=default)=>Task.FromResult(intent.Before with{DefaultStatusId=intent.Choice.Id,DefaultStatusName=intent.Choice.Name,Configured=true});
     }
 
+    [Theory]
+    [InlineData(UserRole.GeneralAdministration)]
+    [InlineData(UserRole.OrdinaryAdministration)]
+    [InlineData(UserRole.Supervisor)]
+    public async Task Typed_shared_folder_uses_same_explicit_review_without_writing(UserRole role)
+    {
+        var page=new SettingsPageViewModel();
+        var actor=Actor with {Role=role};
+        var reader=new Reader{Pending=Task.FromResult(Data(actor) with {DirectoryAvailable=false})};
+        page.Overview.Attach(reader,()=>actor);
+        page.AttachManualBackup(new PickerProbe(),()=>actor);
+        await page.Overview.RefreshAsync();
+        Assert.False(page.OpenManualBackupCommand.CanExecute(null));
+        Assert.False(page.OpenTypedBackupFolderCommand.CanExecute(null));
+        foreach(var invalid in new[]{"","relative","C:relative","bad\npath",new string('x',601)})
+        {
+            page.BackupFolderDraft=invalid;
+            Assert.False(page.OpenTypedBackupFolderCommand.CanExecute(null));
+            Assert.False(page.Backup.IsOpen);
+        }
+        string path=System.IO.Path.GetTempPath();
+        page.BackupFolderDraft=path;
+        Assert.True(page.OpenTypedBackupFolderCommand.CanExecute(null));
+        page.OpenTypedBackupFolderCommand.Execute(null);
+        Assert.True(page.Backup.IsOpen);
+        Assert.True(page.Backup.IsFolderChange);
+        Assert.Equal(path,page.Backup.Directory);
+        Assert.Null(page.Backup.SavedDirectory);
+        Assert.Null(page.Backup.Receipt);
+        Assert.False(page.OpenTypedBackupFolderCommand.CanExecute(null));
+        page.BackupFolderDraft=System.IO.Path.Combine(path,"other");
+        Assert.Equal(path,page.Backup.Directory);
+    }
+
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("refresh")]
+    public async Task Typed_shared_folder_draft_is_revoked_with_original_snapshot(string change)
+    {
+        var page=new SettingsPageViewModel();
+        NativeIdentity? actor=Actor;
+        var reader=new Reader();
+        page.Overview.Attach(reader,()=>actor);
+        page.AttachManualBackup(new PickerProbe(),()=>actor);
+        await page.Overview.RefreshAsync();
+        page.BackupFolderDraft=System.IO.Path.GetTempPath();
+        Assert.True(page.OpenTypedBackupFolderCommand.CanExecute(null));
+        if(change=="clear")page.Clear();
+        else if(change=="session")actor=Actor with {SessionNonce="NONCE-B"};
+        await page.Overview.RefreshAsync();
+        Assert.Empty(page.BackupFolderDraft);
+        Assert.False(page.OpenTypedBackupFolderCommand.CanExecute(null));
+        page.OpenTypedBackupFolderCommand.Execute(null);
+        Assert.False(page.Backup.IsOpen);
+    }
+
     private sealed class PickerProbe:INativeManualBackupBackend,INativeBackupInspectionBackend
     {
         public Task<NativeManualBackupReceipt> CreateManualBackupAsync(NativeIdentity actor,string directory,CancellationToken ct=default)=>throw new InvalidOperationException("No write expected");
