@@ -3514,7 +3514,7 @@ public sealed class NativeSqlCipherDashboardReader(
             ["values"]=values,["reviewedFields"]=reviewedFields,["operationId"]=operationId};
         await VerifyPersonnelManagerAsync(actor,lifetime.Token).ConfigureAwait(false);
         lifetime.Token.ThrowIfCancellationRequested();
-        var response=await new AlTamam.Application.Roster.RosterAuthorizedCommands(database,services.Time)
+        var response=await new AlTamam.Application.Roster.RosterAuthorizedCommands(database)
             .UpdateCustomFieldValuesAsync(principal,payload,lifetime.Token).ConfigureAwait(false);
         await VerifyPersonnelManagerAsync(actor,lifetime.Token).ConfigureAwait(false);
         lifetime.Token.ThrowIfCancellationRequested();
