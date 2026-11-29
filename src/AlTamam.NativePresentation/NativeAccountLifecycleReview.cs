@@ -85,16 +85,30 @@ public sealed class NativeAccountLifecycleReview : INotifyPropertyChanged
         }
         bool retry=_uncertain;
         int generation=++_generation;
-        _busy=true; _uncertain=true; Error=""; Notify();
+        string priorError=Error;
+        bool dispatched=false;
+        _busy=true; Error="";
         try
         {
+            Notify();
+            if(generation!=_generation) return;
+            if(!ContextValid()) { ForceClear(); return; }
+            if(!ReferenceEquals(Prepared,intent) || ct.IsCancellationRequested)
+            {
+                if(retry) { Error=priorError; return; }
+                NeedsReload=true; Prepared=null;
+                Error="ألغيت العملية قبل إرسالها؛ أغلق المراجعة لتحديث الكشف.";
+                return;
+            }
+            _uncertain=true;
+            dispatched=true;
             var result=await _backend.ApplyAccountActionAsync(actor,intent,password,ct);
             if(generation!=_generation || !ContextValid()) return;
-            if(result is null || !result.Matches(intent))
+            if(ct.IsCancellationRequested || result is null || !result.Matches(intent))
                 throw new InvalidOperationException("Unverified account lifecycle receipt.");
             Receipt=result; Prepared=null; _uncertain=false;
         }
-        catch(NativeAccountLifecycleRejectedException)
+        catch(NativeAccountLifecycleRejectedException) when(dispatched)
         {
             if(generation==_generation && ContextValid())
             {
@@ -109,7 +123,16 @@ public sealed class NativeAccountLifecycleReview : INotifyPropertyChanged
         catch
         {
             if(generation==_generation && ContextValid())
-                Error="نتيجة العملية غير مؤكدة. أعد تأكيد نفس العملية"+(NeedsPassword?" بكلمة المرور الأصلية.":".");
+            {
+                if(!dispatched && !retry)
+                {
+                    NeedsReload=true; Prepared=null;
+                    Error="ألغيت العملية قبل إرسالها؛ أغلق المراجعة لتحديث الكشف.";
+                }
+                else Error=dispatched
+                    ?"نتيجة العملية غير مؤكدة. أعد تأكيد نفس العملية"+(NeedsPassword?" بكلمة المرور الأصلية.":".")
+                    :priorError;
+            }
         }
         finally
         {
