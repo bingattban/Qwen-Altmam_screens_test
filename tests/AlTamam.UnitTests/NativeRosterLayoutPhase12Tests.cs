@@ -75,6 +75,34 @@ public sealed class NativeRosterLayoutPhase12Tests
         Assert.False(vm.IsOpen);
         Assert.False(vm.IsBusy);
     }
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("cancel")]
+    public async Task Catalogue_never_dispatches_after_observer_invalidates_opening(string change)
+    {
+        NativeIdentity? actor=Manager;var reader=new Reader();var vm=new NativeRosterLayoutViewModel();
+        vm.Attach(reader,()=>actor);
+        using var cancellation=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(!vm.IsBusy || observed)return;
+            observed=true;
+            if(change=="clear")vm.Clear();
+            else if(change=="session")actor=Manager with {SessionNonce="NONCE-B"};
+            else cancellation.Cancel();
+        };
+        await vm.OpenAsync(cancellation.Token);
+        Assert.True(observed);Assert.Equal(0,reader.Reads);
+        Assert.False(vm.IsBusy);Assert.Empty(vm.Rows);
+        if(change=="cancel")
+        {
+            Assert.True(vm.IsOpen);await vm.RefreshAsync();Assert.Equal(1,reader.Reads);
+        }
+        else Assert.False(vm.IsOpen);
+    }
+
     private sealed class Reader:INativeRosterLayoutReader
     {
         public int Reads;
