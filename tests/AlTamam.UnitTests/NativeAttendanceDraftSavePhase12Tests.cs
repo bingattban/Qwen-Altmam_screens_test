@@ -113,6 +113,42 @@ public sealed class NativeAttendanceDraftSavePhase12Tests
         Assert.False(vm.IsSavingDraft);
         Assert.False(vm.IsOpen);
     }
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("cancel")]
+    public async Task Draft_save_rechecks_authority_after_loading_notification(string change)
+    {
+        var b=new Probe();
+        NativeIdentity? actor=Actor;
+        var vm=new NativeAttendanceReviewViewModel();
+        vm.AttachBackend(b,()=>actor);vm.AttachDraftWriter(b);
+        await vm.OpenPersonsAsync(Today,"",["P-1"]);
+        vm.ChooseStatus("STS-PRESENT");
+        using var ct=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_) =>
+        {
+            if(observed || !vm.IsSavingDraft)return;
+            observed=true;
+            if(change=="clear")vm.ForceCancel();
+            else if(change=="session")actor=Actor with {SessionNonce="NEW"};
+            else ct.Cancel();
+        };
+        await vm.SaveDraftAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(0,b.Saves);Assert.Equal(0,b.Previews+b.Commits);
+        Assert.False(vm.IsSavingDraft);Assert.False(vm.IsBusy);
+        Assert.Empty(vm.SavedDraftId);
+        Assert.Equal(change=="cancel",vm.IsOpen);
+        if(change=="cancel")
+        {
+            Assert.True(vm.CanSaveDraft);
+            await vm.SaveDraftAsync();
+            Assert.Equal(1,b.Saves);
+            Assert.NotEmpty(vm.SavedDraftId);
+        }
+    }
     private sealed class Probe:INativeAttendanceReviewBackend,INativeAttendanceDraftWriter
     {
         public int Saves,Previews,Commits;

@@ -188,6 +188,73 @@ public sealed class NativeAttendanceReviewPhase4Tests
         Assert.Empty(fake.CommitCalls);
     }
 
+    [Theory]
+    [InlineData("choices","clear")]
+    [InlineData("choices","session")]
+    [InlineData("choices","cancel")]
+    [InlineData("preview","clear")]
+    [InlineData("preview","session")]
+    [InlineData("preview","cancel")]
+    [InlineData("confirm","clear")]
+    [InlineData("confirm","session")]
+    [InlineData("confirm","cancel")]
+    public async Task Attendance_admission_rechecks_after_loading_notification(string stage,string change)
+    {
+        var fake=new Fake();
+        NativeIdentity? actor=Owner;
+        var vm=new NativeAttendanceReviewViewModel();
+        vm.AttachBackend(fake,()=>actor);
+        if(stage!="choices")
+        {
+            await vm.OpenAsync(Today,"",[Person]);
+            vm.ChooseStatus("STS-ABSENT");
+            if(stage=="confirm")await vm.PreviewAsync();
+        }
+        using var ct=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_) =>
+        {
+            if(observed || !vm.IsBusy)return;
+            observed=true;
+            if(change=="clear")vm.ForceCancel();
+            else if(change=="session")actor=Owner with {SessionNonce="NEW"};
+            else ct.Cancel();
+        };
+        if(stage=="choices")await vm.OpenAsync(Today,"",[Person],ct.Token);
+        else if(stage=="preview")await vm.PreviewAsync(ct.Token);
+        else await vm.ConfirmAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(stage=="choices"?0:1,fake.StatusCalls);
+        Assert.Equal(stage=="confirm"?1:0,fake.PreviewCalls.Count);
+        Assert.Empty(fake.CommitCalls);
+        Assert.False(vm.IsBusy);Assert.False(vm.IsCommitting);
+        Assert.False(vm.HasUnverifiedCommit);Assert.False(vm.IsCompleted);
+        Assert.Equal(change=="cancel" && stage!="choices",vm.IsOpen);
+        Assert.Equal(change=="cancel" && stage=="confirm",vm.HasPreview);
+    }
+
+    [Fact]
+    public async Task Cancelled_retry_before_dispatch_preserves_original_ambiguous_intent()
+    {
+        var fake=new Fake{LoseFirstCommit=true};
+        var vm=New(fake);
+        await vm.OpenAsync(Today,"",[Person]);
+        vm.ChooseStatus("STS-ABSENT");await vm.PreviewAsync();
+        await vm.ConfirmAsync();
+        Assert.True(vm.HasUnverifiedCommit);
+        string prior=vm.ErrorMessage;
+        using var ct=new CancellationTokenSource();
+        await ct.CancelAsync();
+        await vm.ConfirmAsync(ct.Token);
+        Assert.Single(fake.CommitCalls);
+        Assert.True(vm.HasUnverifiedCommit);Assert.True(vm.HasPreview);
+        Assert.Equal(prior,vm.ErrorMessage);
+        await vm.ConfirmAsync();
+        Assert.Equal(2,fake.CommitCalls.Count);
+        Assert.Equal(fake.CommitCalls[0],fake.CommitCalls[1]);
+        Assert.True(vm.IsCompleted);
+    }
+
     private static NativeAttendanceReviewViewModel New(Fake fake)
     {
         var vm = new NativeAttendanceReviewViewModel();
