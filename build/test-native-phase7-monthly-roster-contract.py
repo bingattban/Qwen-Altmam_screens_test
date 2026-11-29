@@ -157,12 +157,29 @@ def problems(content):
                   "Direct_search_discards_late_results_after_clear_and_session_replacement",
                   "Direct_period_rejects_mismatched_evidence_and_invalidates_on_search_edit"):
         require("period_review_tests",token)
-    for token in ("Historical.Open(_historicalReader,_historicalActor,()=>HistoricalRange.IsOpen || HistoricalSingle.IsOpen)",
+    for token in ("Historical.Open(_historicalReader,_historicalActor,()=>_closingHistoricalForReload || HistoricalRange.IsOpen || HistoricalSingle.IsOpen)",
                   "HistoricalRange.OpenForPeriod(", "HistoricalRange.LoadChoicesAsync(ct)",
-                  "Historical.InvalidateEvidence();", "await Historical.ReadAsync(ct);",
+                  "Historical.InvalidateEvidenceBeforeChildClose();", "await Historical.ReadAsync(ct);",
                   "HistoricalRange.ForceClear();", "Historical.ForceClear();",
                   "CatchUp.IsOpen || Policy.IsOpen || Historical.IsOpen || HistoricalRange.IsOpen || HistoricalSingle.IsOpen"):
         require("pages",token)
+    # Revocation must precede child-close notifications; parent scope remains
+    # locked until readback can safely start. Cancelled reads must not reuse evidence.
+    require("period_review", "internal void InvalidateEvidenceBeforeChildClose()=>ClearEvidence();")
+    require("historical_settings_tests", "Historical_child_close_revokes_old_evidence_before_observers_and_readback")
+    for child in ("HistoricalRange", "HistoricalSingle"):
+        require("pages", "await CloseHistoricalReviewAsync("+child+".CanClose,reload,"+child+".Close,ct);")
+    close = content["pages"].split("private async Task CloseHistoricalReviewAsync(",1)
+    if len(close)!=2:
+        errors.append("Missing historical close/readback transition")
+    else:
+        body=close[1].split("private void OpenPolicy(",1)[0]
+        ordered=("_closingHistoricalForReload=true;", "Historical.InvalidateEvidenceBeforeChildClose();",
+                 "try { closed=close(); }", "finally { _closingHistoricalForReload=false; }",
+                 "if(closed && generation==_selectionGeneration)", "await Historical.ReadAsync(ct);")
+        positions=[body.find(token) for token in ordered]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append("Historical child close must invalidate evidence under parent lock before readback")
     require("shell","Settings.AttachHistorical(historicalReader,historicalBackend,historicalCatalogue,() => _active)")
     require("period_review","_scopeLocked?.Invoke()!=true")
     for token in ("ReferenceEquals(CurrentPage,Administration)", "Administration.CanLeaveForHistoricalReview",
@@ -518,6 +535,17 @@ if __name__ == "__main__":
         ("range_vm", "approved.MatchesReceipt(result)"),
         ("range_vm", "OpenForPeriod("),
         ("period_evidence", "report.AttendanceTotal != report.Attendance.Count"),
+        ("pages", "Historical.Open(_historicalReader,_historicalActor,()=>_closingHistoricalForReload || HistoricalRange.IsOpen || HistoricalSingle.IsOpen)"),
+        ("pages", "await CloseHistoricalReviewAsync(HistoricalRange.CanClose,reload,HistoricalRange.Close,ct);"),
+        ("pages", "await CloseHistoricalReviewAsync(HistoricalSingle.CanClose,reload,HistoricalSingle.Close,ct);"),
+        ("pages", "_closingHistoricalForReload=true;"),
+        ("pages", "Historical.InvalidateEvidenceBeforeChildClose();"),
+        ("pages", "try { closed=close(); }"),
+        ("pages", "finally { _closingHistoricalForReload=false; }"),
+        ("pages", "if(closed && generation==_selectionGeneration)"),
+        ("pages", "await Historical.ReadAsync(ct);"),
+        ("period_review", "internal void InvalidateEvidenceBeforeChildClose()=>ClearEvidence();"),
+        ("historical_settings_tests", "Historical_child_close_revokes_old_evidence_before_observers_and_readback"),
         ("backend", "services.SearchPersonsAsync(term,50,ct,activeOnly:false)"),
         ("catchup_contract", "receipt.AppliedCount <= PendingCount"),
         ("catchup_review", "approved.MatchesReceipt(result)"),
@@ -611,4 +639,10 @@ if __name__ == "__main__":
         changed[key] = changed[key].replace(token, "REMOVED_BY_NEGATIVE_TEST")
         if not problems(changed):
             raise SystemExit(f"Unsafe missing monthly invariant passed: {key}: {token}")
+    changed = TEXT.copy()
+    changed["pages"] = changed["pages"].replace(
+        "Historical.InvalidateEvidenceBeforeChildClose();\n        bool closed;\n        try { closed=close(); }",
+        "bool closed;\n        try { closed=close(); }\n        Historical.InvalidateEvidenceBeforeChildClose();")
+    if changed["pages"]==TEXT["pages"] or not any("Historical child close must invalidate evidence" in error for error in problems(changed)):
+        raise SystemExit("Historical close order regression was not detected")
     print("PHASE 7 NATIVE MONTHLY PASS: SQLCipher, day details, approved XLSX, nonce, Core+Release")

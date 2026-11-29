@@ -98,6 +98,10 @@ public sealed class NativeHistoricalPeriodReview : INotifyPropertyChanged
         Notify();
     }
 
+    // The owner locks this scope before closing a child review that needs
+    // readback. Do not notify or reenter until the child has closed.
+    internal void InvalidateEvidenceBeforeChildClose()=>ClearEvidence();
+
     private void ClearEvidence()
     {
         Evidence=null;
