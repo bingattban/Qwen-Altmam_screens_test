@@ -116,6 +116,22 @@ def problems(files):
         "Logout_discards_inflight_read_and_malformed_page_fails_closed"
     ):
         require("tests", token)
+    for token in ("Profile_never_dispatches_after_selection_is_invalidated_by_observer",
+                  "Profile_late_result_or_failure_scrubs_replaced_session"):
+        require("tests",token)
+    profile=files["vm"].split("public async Task OpenProfileAsync(",1)
+    if len(profile)!=2:
+        failures.append("Missing profile admission")
+    else:
+        body=profile[1].split("public void CloseProfile()",1)[0]
+        ordered=("try\n        {\n            NotifyProfile();",
+                 "if (version != _profileGeneration) return;",
+                 "if (_liveActor?.Invoke() != actor || _boundActor != actor)",
+                 "if (linked.IsCancellationRequested || !_profileOpen || !_connected || _loading ||",
+                 "await _reader.ReadProfileAsync(actor, row.PersonId, linked.Token)")
+        positions=[body.find(token) for token in ordered]
+        if min(positions)<0 or positions!=sorted(positions):
+            failures.append("Profile dispatch must follow observer/session/selection admission checks")
     if files["tests"].count("[Fact]") < 6:
         failures.append("Missing Phase8 manager-only native C# regressions.")
     for token in ("SequenceEqual(Enumerable.Range(1,rows.Count(x=>x.Active)))",
@@ -162,6 +178,12 @@ if __name__ == "__main__":
         ("xaml", "OpenRosterExportCommand"),
         ("vm", "RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role)"),
         ("vm", "_reader.ReadProfileAsync(actor, row.PersonId, linked.Token)"),
+        ("vm", "try\n        {\n            NotifyProfile();"),
+        ("vm", "if (version != _profileGeneration) return;"),
+        ("vm", "if (_liveActor?.Invoke() != actor || _boundActor != actor)"),
+        ("vm", "if (linked.IsCancellationRequested || !_profileOpen || !_connected || _loading ||"),
+        ("tests", "Profile_never_dispatches_after_selection_is_invalidated_by_observer"),
+        ("tests", "Profile_late_result_or_failure_scrubs_replaced_session"),
         ("vm", "ReferenceEquals(current, row)"),
         ("backend", "new PersonRosterService(database)"),
         ("backend", "VerifyPersonnelManagerAsync(actor, ct)"),
