@@ -2,6 +2,7 @@
 """Independent, offline contract for optional force reminders (no SQLCipher writes)."""
 from pathlib import Path
 import re
+import json
 import subprocess
 import unittest
 
@@ -200,6 +201,59 @@ class ReminderContract(unittest.TestCase):
         self.assertIn("catch(NativeReminderRejectedException rejected) when(dispatched)",delivery)
         self.assertIn("HasStatus=>HasNotice",delivery)
         self.assertIn('Visibility="{Binding HasStatus,Converter={StaticResource ReminderVisible}}"',xaml)
+
+    def test_phase12_source_review_closes_all_routes_without_production_switch(self):
+        docs=ROOT / "docs/native-wpf-migration"
+        manifest=json.loads((UI / "screen-manifest.json").read_text(encoding="utf-8"))
+        review=json.loads((docs / "PHASE12_ROUTE_REVIEW.json").read_text(encoding="utf-8"))
+        matrix=json.loads((docs / "SCREEN_MIGRATION_MATRIX.json").read_text(encoding="utf-8"))
+        def keys(rows):
+            return {(r["screenId"],r["routeKey"]) for r in rows}
+        def valid(candidate,physical):
+            rows=candidate["routes"]
+            legacy=physical["routes"]
+            return (len(rows)==len(legacy)==len(manifest["screens"])==69
+                    and len(keys(rows))==69 and keys(rows)==keys(legacy)==keys(manifest["screens"])
+                    and candidate["productionSwitchAllowed"] is False
+                    and all(r["reviewStatus"]=="candidate" and r["functionalParityVerified"] is False
+                            and r["evidence"] for r in rows)
+                    and all(r["migrationState"]=="not_migrated" and r["functionalParityVerified"] is False for r in legacy))
+        self.assertTrue(valid(review,matrix))
+        for field,value in (("productionSwitchAllowed",True),):
+            altered=dict(review);altered[field]=value
+            self.assertFalse(valid(altered,matrix))
+        for field,value in (("reviewStatus","partial"),("functionalParityVerified",True),("evidence",[]),("routeKey","WrongRoute")):
+            altered=json.loads(json.dumps(review));altered["routes"][-1][field]=value
+            self.assertFalse(valid(altered,matrix))
+        physical=json.loads(json.dumps(matrix));physical["routes"][0]["migrationState"]="migrated"
+        self.assertFalse(valid(review,physical))
+        # Evidence paths must exist in the checkout; this is not physical route acceptance.
+        for row in review["routes"]:
+            for evidence in row["evidence"]:
+                with self.subTest(screen=row["screenId"],evidence=evidence):
+                    self.assertTrue((ROOT / evidence).is_file(),evidence)
+
+    def test_shared_conflict_contract_keeps_feature_owned_safety(self):
+        legacy=(UI / "assets/js/bridge-client.js").read_text(encoding="utf-8")
+        for code in ("SessionExpired","Unauthorized","ValidationError","MissingData","ConflictStale"):
+            self.assertIn('err.errorCode === "'+code+'"',legacy)
+        present=ROOT / "src/AlTamam.NativePresentation"
+        contracts={
+            "NativeShellViewModel.cs":("Matches(prior, live)","Reminders.Clear();","ReminderDelivery.Clear();",
+                                       "RoleAuthorizationPolicy.CanPerformStandardOperations(identity.Role)"),
+            "NativeAttendanceReviewViewModel.cs":("_unverifiedCommit = true;","!_unverifiedCommit","إعادة التأكيد ستستخدم نفس معرف العملية"),
+            "NativePersonnelMutationViewModel.cs":("_unverifiedActor = actor;","!_writeAttempted","IsOriginalContextValid()"),
+            "NativeAuditEditReview.cs":("catch(NativeAuditEditStaleException) when(dispatched)","NeedsReload=true; Prepared=null; _uncertain=false;"),
+            "NativeBackupInspectionReview.cs":("Evidence=null; Comparison=null;","ReferenceEquals(Comparison,intent.Comparison)"),
+            "NativeCustomFieldValueViewModel.cs":("review.MatchesCurrent(current,actor)","_uncertainActor=actor;"),
+            "NativeReminderManagementViewModel.cs":("catch(NativeReminderRejectedException rejected) when(_attempted)","_uncertainActor=actor;"),
+            "NativeReminderDeliveryViewModel.cs":("catch(NativeReminderRejectedException rejected) when(dispatched)","HasStatus=>HasNotice"),
+        }
+        for name,tokens in contracts.items():
+            source=(present / name).read_text(encoding="utf-8")
+            for token in tokens:
+                with self.subTest(file=name,condition=token):
+                    self.assertIn(token,source)
 
     def test_browser_module_is_syntax_checked_and_top_right(self):
         path = UI / "assets/js/reminders.js"
