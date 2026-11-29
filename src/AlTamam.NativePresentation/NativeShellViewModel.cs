@@ -465,13 +465,13 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
             if (_active is not { } live || !Matches(prior, live)) return;
             ct.ThrowIfCancellationRequested();
             if (current is null || !Matches(prior, current))
-                ForgetSession("انتهت صلاحية الجلسة أو ألغيت؛ يرجى تسجيل الدخول من جديد.");
+                await InvalidateSessionAsync(prior, "انتهت صلاحية الجلسة أو ألغيت؛ يرجى تسجيل الدخول من جديد.");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
         {
             if (_active is { } live && Matches(prior, live))
-                ForgetSession("تعذر التحقق من جلسة المستخدم؛ يرجى تسجيل الدخول من جديد.");
+                await InvalidateSessionAsync(prior, "تعذر التحقق من جلسة المستخدم؛ يرجى تسجيل الدخول من جديد.");
         }
     }
 
@@ -495,7 +495,29 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
         catch
         {
             if (_active is { } live && Matches(session, live))
-                ForgetSession("تعذر تأكيد جلسة المستخدم بعد النشاط؛ يرجى تسجيل الدخول.");
+                await InvalidateSessionAsync(session, "تعذر تأكيد جلسة المستخدم بعد النشاط؛ يرجى تسجيل الدخول.");
+        }
+    }
+
+    // Losing proof of a live session is not proof of durable revocation.
+    // Claim only the still-current identity, clear local authority before
+    // awaiting, and keep the admission gate closed until exact cleanup.
+    private async Task InvalidateSessionAsync(NativeIdentity prior, string message)
+    {
+        if (_active is not { } live || !Matches(prior, live) || _backend is null) return;
+        var backend = _backend;
+        _isReady = false;
+        Changed(nameof(IsReady));
+        ForgetSession(message);
+        try
+        {
+            await backend.RevokeSessionAsync(prior.SessionNonce, CancellationToken.None);
+            _isReady = true;
+            Changed(nameof(IsReady));
+        }
+        catch
+        {
+            Fail("تعذر تأكيد إلغاء الجلسة؛ أعد تشغيل البرنامج قبل المحاولة.");
         }
     }
 
