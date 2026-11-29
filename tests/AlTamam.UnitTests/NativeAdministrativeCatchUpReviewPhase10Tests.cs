@@ -235,6 +235,46 @@ public sealed class NativeAdministrativeCatchUpReviewPhase10Tests
         Assert.Equal(fake.PolicyCalls[0],fake.PolicyCalls[1]);
     }
 
+    [Theory]
+    [InlineData(true,false)]
+    [InlineData(false,true)]
+    [InlineData(true,true)]
+    public void Settings_partial_services_preserve_role_status_without_overview(bool catchUp,bool policy)
+    {
+        var page=new SettingsPageViewModel();
+        var fake=new Fake();
+        NativeIdentity? live=null;
+        if(catchUp)page.AttachCatchUp(fake,()=>live);
+        if(policy)page.AttachClosedDayPolicy(fake,()=>live);
+
+        Assert.Contains("لم يتم",page.StatusMessage);
+        live=Admin with {Role=UserRole.Supervisor};
+        page.NotifySessionChanged();
+        Assert.Contains("لا تملك صلاحية",page.StatusMessage);
+        Assert.False(page.IsDataConnected);
+        Assert.False(page.CanOpenCatchUp);
+        Assert.False(page.CanOpenPolicy);
+
+        live=Admin;
+        page.NotifySessionChanged();
+        Assert.Contains("متاح للإدارة",page.StatusMessage);
+        Assert.Contains("قراءة الإعدادات العامة غير متاحة",page.StatusMessage);
+        Assert.Equal(catchUp,page.StatusMessage.Contains("استدراك التحضير الناقص",StringComparison.Ordinal));
+        Assert.Equal(policy,page.StatusMessage.Contains("إذن التصحيح الاستثنائي",StringComparison.Ordinal));
+        Assert.True(page.IsDataConnected);
+        Assert.Equal(catchUp,page.CanOpenCatchUp);
+        Assert.Equal(policy,page.CanOpenPolicy);
+        Assert.DoesNotContain("قيد التحويل",page.StatusMessage);
+
+        live=null;
+        page.Clear();
+        Assert.Contains("لم يتم",page.StatusMessage);
+        Assert.False(page.IsDataConnected);
+        Assert.Equal(0,fake.Previews);
+        Assert.Empty(fake.Commits);
+        Assert.Empty(fake.PolicyCalls);
+    }
+
     private sealed class Fake : INativeAdministrativeCatchUpBackend, INativeClosedDayPolicyBackend
     {
         public bool WrongPolicyReceipt;
