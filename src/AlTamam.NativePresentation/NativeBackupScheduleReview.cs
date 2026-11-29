@@ -110,13 +110,15 @@ public sealed class NativeBackupScheduleReview:INotifyPropertyChanged
     {
         if(!CanConfirm || _backend is null || _actor is not { } actor || Prepared is not { } intent || ct.IsCancellationRequested) return;
         bool retry=_uncertain;
+        bool dispatched=false;
+        string priorError=Error;
         long generation=++_generation;
-        _busy=true; _uncertain=true; Error="";
+        _busy=true; Error="";
         try
         {
             Notify();
             if (generation!=_generation)return;
-            if (ct.IsCancellationRequested || !ContextValid())
+            if (ct.IsCancellationRequested || !ContextValid() || !ReferenceEquals(Prepared,intent))
             {
                 // An earlier dispatched attempt may still have committed.
                 if(!retry)
@@ -124,16 +126,22 @@ public sealed class NativeBackupScheduleReview:INotifyPropertyChanged
                     NeedsReload=true; Prepared=null; _uncertain=false;
                     Error="لم يرسل طلب الحفظ. أغلق المراجعة وحدّث الإعدادات.";
                 }
-                else Error="لم ترسل إعادة التأكيد. نتيجة المحاولة السابقة غير مؤكدة.";
+                else Error=priorError;
                 return;
             }
+            _uncertain=true; dispatched=true;
             var receipt=await _backend.SaveBackupScheduleAsync(actor,intent,ct);
-            if(generation!=_generation || !ContextValid()) return;
+            if(generation!=_generation) return;
+            if(!ContextValid())
+            {
+                Error="تغيرت الإعدادات بعد إرسال الطلب. سجل الخروج وراجع الإعدادات وسجل العمليات.";
+                return;
+            }
             if(receipt is null || !receipt.Matches(intent))
                 throw new InvalidOperationException("Unverified backup schedule receipt.");
             Receipt=receipt; Prepared=null; _uncertain=false;
         }
-        catch(NativeBackupScheduleRejectedException)
+        catch(NativeBackupScheduleRejectedException) when(dispatched)
         {
             if(generation==_generation && ContextValid())
             {
@@ -144,11 +152,24 @@ public sealed class NativeBackupScheduleReview:INotifyPropertyChanged
                 }
                 else Error="لا يمكن إثبات نتيجة المحاولة السابقة. أعد تأكيد الإعداد نفسه أو سجل الخروج وراجع الإعدادات وسجل العمليات.";
             }
+            else if(generation==_generation && IsOpen)
+                Error="تغيرت الإعدادات بعد إرسال الطلب. سجل الخروج وراجع الإعدادات وسجل العمليات.";
         }
         catch
         {
-            if(generation==_generation && ContextValid())
-                Error="نتيجة الحفظ غير مؤكدة. أعد تأكيد الإعداد نفسه فقط.";
+            if(generation==_generation && IsOpen)
+            {
+                if(!dispatched)
+                {
+                    if(retry) Error=priorError;
+                    else
+                    {
+                        NeedsReload=true; Prepared=null; _uncertain=false;
+                        Error="لم يرسل طلب الحفظ. أغلق المراجعة وحدّث الإعدادات.";
+                    }
+                }
+                else Error="نتيجة الحفظ غير مؤكدة. أعد تأكيد الإعداد نفسه فقط أو سجل الخروج وراجع الإعدادات.";
+            }
         }
         finally
         {
