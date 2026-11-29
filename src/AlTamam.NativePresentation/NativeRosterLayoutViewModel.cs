@@ -132,12 +132,26 @@ public sealed class NativeRosterLayoutViewModel:INotifyPropertyChanged
     public async Task ConfirmAsync(CancellationToken ct=default)
     {
         if(!CanConfirm || _reader is not INativeRosterColumnMutationBackend backend ||
-            _mutation.Take(_liveActor?.Invoke(),_rows) is not { } operation)return;
+            ct.IsCancellationRequested)return;
+        var reviewed=_mutation;
+        var rows=_rows;
+        NativeRosterColumnCommit? dispatched=null;
         int version=++_generation;
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _pending=linked;_busy=true;_error="";Notify();
+        _pending=linked;_busy=true;_error="";
         try
         {
+            Notify();
+            if(version!=_generation)return;
+            if(!CanRead){Clear();return;}
+            if(linked.IsCancellationRequested || !ReferenceEquals(reviewed,_mutation) ||
+                !ReferenceEquals(rows,_rows) ||
+                _mutation.Take(_liveActor?.Invoke(),_rows) is not { } operation)
+            {
+                _mutation=new();_reviewNote="";_error="لم يرسل طلب الحفظ. أعد مراجعة التغيير.";
+                return;
+            }
+            dispatched=operation;
             var receipt=await backend.CommitRosterColumnAsync(operation,linked.Token);
             if(version!=_generation)return;
             if(!CanRead || linked.IsCancellationRequested) {Clear();return;}
@@ -148,8 +162,16 @@ public sealed class NativeRosterLayoutViewModel:INotifyPropertyChanged
         {
             if(version==_generation)
             {
-                _uncertainActor=operation.Actor;_rows=[];
-                _reviewNote="";_error="لم يتم التحقق من نتيجة الحفظ. راجع تعريفات الأعمدة وسجل العمليات بعد إغلاق النافذة؛ لا تكرر العملية في هذه الجلسة.";
+                if(!CanRead){Clear();return;}
+                if(dispatched is { } operation)
+                {
+                    _uncertainActor=operation.Actor;_rows=[];
+                    _reviewNote="";_error="لم يتم التحقق من نتيجة الحفظ. راجع تعريفات الأعمدة وسجل العمليات بعد إغلاق النافذة؛ لا تكرر العملية في هذه الجلسة.";
+                }
+                else
+                {
+                    _mutation=new();_reviewNote="";_error="لم يرسل طلب الحفظ. أعد مراجعة التغيير.";
+                }
             }
         }
         finally
@@ -184,19 +206,22 @@ public sealed class NativeRosterLayoutViewModel:INotifyPropertyChanged
     }
     public async Task OpenAsync(CancellationToken ct=default)
     {
-        if(_open || _reader is null || _liveActor?.Invoke() is not { } actor ||
+        if(ct.IsCancellationRequested || _open || _reader is null || _liveActor?.Invoke() is not { } actor ||
             !RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role))return;
         _actor=actor; _open=true;
         await RefreshAsync(ct);
     }
     public async Task RefreshAsync(CancellationToken ct=default)
     {
-        if(!CanRead || _busy || HasDraft || _mutation.HasUnverifiedCommit || _reader is not { } reader || _actor is not { } actor)return;
+        if(ct.IsCancellationRequested || !CanRead || _busy || HasDraft || _mutation.HasUnverifiedCommit || _reader is not { } reader || _actor is not { } actor)return;
         int version=++_generation;
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _pending=linked; _busy=true; _rows=[]; _error=""; Notify();
+        _pending=linked; _busy=true; _rows=[]; _error="";
         try
         {
+            Notify();
+            if(version!=_generation || linked.IsCancellationRequested)return;
+            if(!CanRead){Clear();return;}
             var rows=await reader.ReadRosterLayoutAsync(actor,linked.Token);
             if(version!=_generation || linked.IsCancellationRequested)return;
             if(!CanRead){Clear();return;}
