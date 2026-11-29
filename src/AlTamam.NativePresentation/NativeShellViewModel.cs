@@ -278,7 +278,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     }
 
     private bool CanNavigate(NativeScreen screen)
-        => IsAuthenticated && !Reminders.IsOpen && _pages.ContainsKey(screen) &&
+        => IsAuthenticated && _pages.ContainsKey(screen) && !Reminders.IsOpen &&
            _active is { } identity && RoleAuthorizationPolicy.CanPerformStandardOperations(identity.Role) &&
            (screen != NativeScreen.Accounts || Accounts.CanRead &&
             (!ReferenceEquals(CurrentPage,Administration) || Administration.CanLeaveForHistoricalReview)) &&
