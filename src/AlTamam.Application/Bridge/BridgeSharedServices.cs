@@ -332,7 +332,7 @@ public sealed class BridgeSharedServices
         var lifetime = _sessionTokens.GetOrAdd(
             sessionNonce, _ => new CancellationTokenSource());
         // Handles logout racing with the database read or with GetOrAdd.
-        if (_logoutStarted.ContainsKey(sessionNonce)) lifetime.Cancel();
+        if (_logoutStarted.ContainsKey(sessionNonce)) CancelRevokedLifetime(lifetime);
         if (lifetime.IsCancellationRequested) return null;
         return new BridgePrincipal(
             reader.GetString(0), reader.GetString(1),
@@ -401,6 +401,16 @@ public sealed class BridgeSharedServices
         await q.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
+    // Cancellation listeners are observers of revocation, never its authority.
+    // Run every listener even if one faults; the token remains cancelled and
+    // the durable transaction below must still execute. Never log callback
+    // exception contents here (they may contain request/session data).
+    private static void CancelRevokedLifetime(CancellationTokenSource lifetime)
+    {
+        try { lifetime.Cancel(throwOnFirstException: false); }
+        catch (AggregateException) { /* Observer failure cannot veto revocation. */ }
+    }
+
     /// <summary>Revokes the presenting session (Logout / SessionEnded).</summary>
     public async Task RevokeSessionAsync(string sessionNonce, CancellationToken ct = default)
     {
@@ -411,7 +421,7 @@ public sealed class BridgeSharedServices
         {
             _logoutStarted.TryAdd(sessionNonce, 0);
             if (_sessionTokens.TryGetValue(sessionNonce, out var lifetime))
-                lifetime.Cancel();
+                CancelRevokedLifetime(lifetime);
         }
         await _db.ExecuteInWriteTransactionAsync(async (connection, tx) =>
         {
