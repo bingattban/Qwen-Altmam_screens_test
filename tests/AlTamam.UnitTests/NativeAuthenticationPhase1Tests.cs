@@ -117,12 +117,64 @@ public sealed class NativeAuthenticationPhase1Tests
         Assert.False(vm.NavigateCommand.CanExecute(NativeScreen.Settings));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Late_session_check_cannot_revoke_a_new_login(bool failure)
+    {
+        var backend=new FakeBackend();var vm=new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        Assert.True(await vm.LoginAsync("founder","Abc123"));
+        var pending=new TaskCompletionSource<NativeIdentity?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.PendingResolve=pending;
+        var check=vm.VerifyCurrentSessionAsync();
+        Assert.False(check.IsCompleted);
+        await vm.LogoutAsync();
+        backend.SessionValid=true;
+        backend.Principal=new NativeIdentity("USR-2","second",UserRole.Supervisor,"SECOND_NONCE");
+        Assert.True(await vm.LoginAsync("second","Abc123"));
+        if(failure)pending.SetException(new System.IO.IOException("Old session failed"));
+        else pending.SetResult(null);
+        await check;
+        Assert.True(vm.IsAuthenticated);Assert.Equal("second",vm.Username);
+        Assert.Equal(UserRole.Supervisor,vm.ActiveRole);
+        Assert.True(vm.NavigateCommand.CanExecute(NativeScreen.Dashboard));
+        Assert.Equal(0,backend.Refreshes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Late_input_refresh_cannot_affect_a_new_login(bool failure)
+    {
+        var backend=new FakeBackend();var vm=new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        Assert.True(await vm.LoginAsync("founder","Abc123"));
+        var pending=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.PendingRefresh=pending;
+        var refresh=vm.RecordGenuineUserActivityAsync();
+        Assert.False(refresh.IsCompleted);
+        await vm.LogoutAsync();
+        backend.SessionValid=true;
+        backend.Principal=new NativeIdentity("USR-2","second",UserRole.Supervisor,"SECOND_NONCE");
+        Assert.True(await vm.LoginAsync("second","Abc123"));
+        int reads=backend.Resolves;
+        if(failure)pending.SetException(new System.IO.IOException("Old refresh failed"));
+        else pending.SetResult(true);
+        await refresh;
+        Assert.True(vm.IsAuthenticated);Assert.Equal("second",vm.Username);
+        Assert.Equal(reads,backend.Resolves);
+    }
+
     private sealed class FakeBackend : INativeAuthenticationBackend
     {
         public bool IsProvisioned { get; set; } = true;
         public bool SessionValid { get; set; } = true;
         public int Logins { get; private set; }
         public int Refreshes { get; private set; }
+        public int Resolves {get;private set;}
+        public TaskCompletionSource<NativeIdentity?>? PendingResolve {get;set;}
+        public TaskCompletionSource<bool>? PendingRefresh {get;set;}
         public bool LastWasFirstRun { get; private set; }
         public string LastFullName { get; private set; } = "";
         public string? LastRevokedNonce { get; private set; }
@@ -145,13 +197,18 @@ public sealed class NativeAuthenticationPhase1Tests
         }
 
         public Task<NativeIdentity?> ResolveSessionAsync(string nonce,
-            CancellationToken ct = default) =>
-            Task.FromResult<NativeIdentity?>(SessionValid ? Principal : null);
+            CancellationToken ct = default)
+        {
+            Resolves++;
+            var pending=PendingResolve;PendingResolve=null;
+            return pending?.Task??Task.FromResult<NativeIdentity?>(SessionValid ? Principal : null);
+        }
 
         public Task RefreshIdleDeadlineAsync(string nonce, CancellationToken ct = default)
         {
             Refreshes++;
-            return Task.CompletedTask;
+            var pending=PendingRefresh;PendingRefresh=null;
+            return pending?.Task??Task.CompletedTask;
         }
 
         public Task RevokeSessionAsync(string nonce, CancellationToken ct = default)

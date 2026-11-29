@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "reviewedBase": "b5d07cecc63cedd2de55051715efe60c973bd860",
+  "reviewedBase": "5f305aa3ecadbcc183e1ae85bb289e6ae84fc714",
   "purpose": "Source-level triage only; no functional parity or production acceptance asserted. candidate means implementation surface identified, partial means explicit comparison/incomplete scope, gap means native implementation not confirmed. All 69 require physical route evidence.",
   "productionSwitchAllowed": false,
   "routes": [
@@ -827,7 +827,7 @@
     {
       "screenId": "screen_067",
       "routeKey": "ConflictsAndNotifications",
-      "reviewStatus": "partial",
+      "reviewStatus": "candidate",
       "evidence": [
         "src/AlTamam.NativePresentation/NativeAttendanceReviewViewModel.cs",
         "src/AlTamam.NativePresentation/NativeBackupInspectionReview.cs",
@@ -844,9 +844,14 @@
         "src/AlTamam.NativePresentation/NativeShellViewModel.cs",
         "src/AlTamam.NativePresentation/NativeReminderDeliveryViewModel.cs",
         "tests/AlTamam.UnitTests/NativeReminderDeliveryPhase12Tests.cs",
-        "src/AlTamam.NativeDesktop/MainWindow.xaml.cs"
+        "src/AlTamam.NativeDesktop/MainWindow.xaml.cs",
+        "src/AlTamam.NativePresentation/NativeAuditEditReview.cs",
+        "src/AlTamam.NativePresentation/NativePersonnelMutationViewModel.cs",
+        "src/AlTamam.NativePresentation/NativeCustomFieldValueViewModel.cs",
+        "tests/AlTamam.UnitTests/NativeAuthenticationPhase1Tests.cs",
+        "build/test-native-auth-phase1-contract.py"
       ],
-      "note": "Native catalogue, reviewed CRUD, due inbox, sound, stop and snooze use original gated JSON service. Explicit pre-write stale/validation/capacity rejection now distinguished from unknown receipt; stale evidence cleared, conflict visible even when no notice, fresh read required. Legacy bridge-client session/authorization/validation/conflict messages compared with native feature-local handling (attendance uncertain draft, personnel preview, audit stale revision, backup evidence); broader final parity check remains 12.10e and physical acceptance. No production switch.",
+      "note": "Source-level candidate only: canonical shared conflict/session/error handling mapped to native feature-specific safeguards; reviewed reminders CRUD, due delivery, stop/snooze and proven stale rejection distinguish unknown receipts. Late session/input checks cannot affect a newer login. Mandatory closure guard compares all 69 route identities and checks evidence files; actual Windows functional/visual parity and four-package acceptance remain unverified.",
       "functionalParityVerified": false
     },
     {
