@@ -82,3 +82,44 @@ public sealed class NativeReminderReview
             changed.SnoozedUntilLocal is null && !changed.Delivered && !changed.Completed;
     }
 }
+
+
+public sealed record NativeReminderNotice(NativeReminderItem Item,bool Silent)
+{
+    public string Name=>Item.Name;
+    public string Subject=>Item.Subject;
+    public string DueLocal=>Item.SnoozedUntilLocal??Item.DueLocal;
+    public string Status=>Silent?"تنبيه سابق أو فائت — صامت":"حان موعد التنبيه";
+}
+
+public interface INativeReminderDelivery
+{
+    Task<NativeReminderInbox> PollRemindersAsync(NativeIdentity actor,CancellationToken ct=default);
+    Task AcknowledgeReminderAsync(NativeIdentity actor,NativeReminderNotice notice,bool snooze,CancellationToken ct=default);
+}
+
+public sealed class NativeReminderInbox
+{
+    private NativeReminderInbox(NativeIdentity actor,IReadOnlyList<NativeReminderNotice> notices)
+    { Actor=actor;Notices=notices; }
+    public NativeIdentity Actor {get;}
+    public IReadOnlyList<NativeReminderNotice> Notices {get;}
+    public static NativeReminderInbox Freeze(NativeIdentity actor,IReadOnlyList<NativeReminderNotice> notices)
+    {
+        if(notices is null || notices.Count>200 || notices.Any(n=>n is null || n.Item is null ||
+            n.Item.Completed || !n.Item.Delivered))throw new InvalidDataException("Invalid due reminder evidence.");
+        var copy=notices.ToArray();
+        _=NativeReminderCatalogue.Freeze(actor,copy.Select(n=>n.Item).ToArray());
+        return new(actor,Array.AsReadOnly(copy));
+    }
+    public static bool MatchesAcknowledgement(NativeReminderNotice notice,NativeReminderItem? saved,bool snooze)
+    {
+        var item=notice.Item;
+        if(saved is null || item.Id!=saved.Id || item.Name!=saved.Name || item.Subject!=saved.Subject ||
+            item.DueLocal!=saved.DueLocal)return false;
+        if(!snooze)return saved.Completed && saved.Delivered && saved.SnoozedUntilLocal==item.SnoozedUntilLocal;
+        return !saved.Completed && !saved.Delivered && saved.SnoozedUntilLocal is not null &&
+            DateTime.TryParseExact(saved.SnoozedUntilLocal,"yyyy-MM-ddTHH:mm:ss",CultureInfo.InvariantCulture,
+                DateTimeStyles.None,out _);
+    }
+}

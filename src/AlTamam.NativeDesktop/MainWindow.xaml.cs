@@ -18,6 +18,7 @@ namespace AlTamam.NativeDesktop;
 public partial class MainWindow : Window
 {
     private readonly NativeShellViewModel _viewModel = new();
+    private readonly DispatcherTimer _reminderTimer = new() { Interval = TimeSpan.FromSeconds(10) };
     private readonly DispatcherTimer _sessionTimer = new() { Interval = TimeSpan.FromSeconds(25) };
     private NativeSqlCipherAuthenticationBackend? _backend;
     private Task<NativeSqlCipherAuthenticationBackend>? _openingTask;
@@ -42,6 +43,7 @@ public partial class MainWindow : Window
                 ApplySavedTheme(saved.Theme);
         };
         _sessionTimer.Tick += OnSessionTimerTick;
+        _reminderTimer.Tick += OnReminderTimerTick;
     }
 
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -75,6 +77,7 @@ public partial class MainWindow : Window
             _backend.StartAutomaticBackupScheduler();
             _backend.StartAutomaticMonthlyExcelScheduler();
             _sessionTimer.Start();
+            _reminderTimer.Start();
         }
         catch
         {
@@ -115,6 +118,14 @@ public partial class MainWindow : Window
         _sessionCheckRunning = true;
         try { await _viewModel.VerifyCurrentSessionAsync(); }
         finally { _sessionCheckRunning = false; }
+    }
+
+    private async void OnReminderTimerTick(object? sender,EventArgs e)
+    {
+        if(_resetInProgress || _resetQuiescing || _recoveryExportInProgress || _restoreInProgress ||
+            _restoreQuiescing || _closeInProgress || _mayClose || !_viewModel.IsAuthenticated ||
+            _viewModel.Reminders.IsOpen)return;
+        await _viewModel.ReminderDelivery.PollAsync();
     }
 
     private void OnNativePointerInput(object sender, MouseButtonEventArgs e)
@@ -178,6 +189,8 @@ public partial class MainWindow : Window
                         return Dispatcher.InvokeAsync(()=>
                         {
                             _sessionTimer.Stop();
+                            _reminderTimer.Stop();
+                            _viewModel.ReminderDelivery.Clear();
                             DataContext=null;
                         }).Task;
                     },
@@ -355,6 +368,8 @@ public partial class MainWindow : Window
             // verified drain/disposal finishes. No old session may resume.
             _resetQuiescing=true;
             _sessionTimer.Stop();
+                            _reminderTimer.Stop();
+                            _viewModel.ReminderDelivery.Clear();
             DataContext=null;
             var accepted=approval;
             approval=null;
@@ -492,6 +507,8 @@ public partial class MainWindow : Window
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _sessionTimer.Stop();
+                            _reminderTimer.Stop();
+                            _viewModel.ReminderDelivery.Clear();
         _backend?.Dispose();
         _backend = null;
     }

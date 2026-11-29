@@ -134,6 +134,30 @@ internal sealed class LocalReminderService
         return saved??throw new InvalidDataException("Reviewed reminder was rejected; reload catalogue.");
     }
 
+    internal async Task<IReadOnlyList<(Reminder Item,bool Silent)>> PollNativeAsync(
+        BridgePrincipal principal,CancellationToken ct=default)
+    {
+        if(!Authorized(principal))throw new UnauthorizedAccessException("Reminder session is unauthorized.");
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,principal.SessionRevocation);
+        IReadOnlyList<(Reminder Item,bool Silent)>? due=null;
+        await ExecuteAsync("poll",JsonSerializer.SerializeToElement(new {}),linked.Token,
+            onDue:items=>due=items).ConfigureAwait(false);
+        linked.Token.ThrowIfCancellationRequested();
+        return due??throw new InvalidDataException("Reminder poll rejected.");
+    }
+
+    internal async Task<IReadOnlyList<Reminder>> AcknowledgeNativeAsync(
+        BridgePrincipal principal,Reminder expected,bool snooze,CancellationToken ct=default)
+    {
+        if(!Authorized(principal))throw new UnauthorizedAccessException("Reminder session is unauthorized.");
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,principal.SessionRevocation);
+        IReadOnlyList<Reminder>? saved=null;
+        await ExecuteAsync(snooze?"snooze":"dismiss",JsonSerializer.SerializeToElement(new {id=expected.Id}),
+            linked.Token,true,expected,items=>saved=items).ConfigureAwait(false);
+        linked.Token.ThrowIfCancellationRequested();
+        return saved??throw new InvalidDataException("Reminder acknowledgement rejected.");
+    }
+
     private static bool MatchesReminder(Reminder? current,Reminder? expected)=>
         current is not null && expected is not null &&
         current.Id==expected.Id && current.Name==expected.Name && current.Subject==expected.Subject &&
@@ -194,7 +218,8 @@ internal sealed class LocalReminderService
     }
 
     private async Task<object> ExecuteAsync(string command, JsonElement payload, CancellationToken ct,
-        bool reviewed=false,Reminder? expected=null,Action<IReadOnlyList<Reminder>>? onSaved=null)
+        bool reviewed=false,Reminder? expected=null,Action<IReadOnlyList<Reminder>>? onSaved=null,
+        Action<IReadOnlyList<(Reminder Item,bool Silent)>>? onDue=null)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -216,7 +241,10 @@ internal sealed class LocalReminderService
                     due <= now).OrderBy(item => item.SnoozedUntilLocal ?? item.DueLocal,
                         StringComparer.Ordinal).ToList();
                 if (notifications.Count == 0)
+                {
+                    onDue?.Invoke(Array.Empty<(Reminder Item,bool Silent)>());
                     return new { ok = true, data = new { notifications = Array.Empty<object>() } };
+                }
                 var shown = notifications.Select(item =>
                 {
                     TryLocalDate(item.SnoozedUntilLocal ?? item.DueLocal, out var due);
@@ -226,9 +254,12 @@ internal sealed class LocalReminderService
                         silent = item.Delivered || due < _startedLocal
                     };
                 }).ToArray();
+                var dueEvidence=notifications.Select((item,index)=>(Item:item,Silent:shown[index].silent)).ToArray();
                 bool saveDeliveryState = notifications.Any(item => !item.Delivered);
                 foreach (var item in notifications) item.Delivered = true;
                 if (saveDeliveryState) await SaveAsync(data, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                onDue?.Invoke(Array.AsReadOnly(dueEvidence));
                 if (shown.Any(item => !item.silent))
                 {
                     try { SystemSounds.Exclamation.Play(); } catch { /* never block operations */ }
@@ -243,6 +274,11 @@ internal sealed class LocalReminderService
                 ? command!="upsert" || id.Length!=0
                 : id!=expected.Id || !MatchesReminder(existing,expected)))
                 return Error("تغير التنبيه بعد المراجعة؛ حدّث القائمة قبل الحفظ.");
+            if(reviewed && command is ("dismiss" or "snooze") &&
+                (existing is null || existing.Completed || !existing.Delivered ||
+                 !TryLocalDate(existing.SnoozedUntilLocal??existing.DueLocal,out var reviewedDue) ||
+                 reviewedDue>DateTime.Now))
+                return Error("التنبيه لم يعد مستحقا؛ حدّث التنبيهات.");
             if (command == "upsert")
             {
                 if (!GetText(payload, "name", out var name) || name.Length is < 1 or > 120 ||
