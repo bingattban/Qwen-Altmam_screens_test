@@ -142,7 +142,7 @@
                         <Button Content="حفظ مسودة دون اعتماد الحضور" Command="{Binding SaveDraftCommand}"
                                 HorizontalAlignment="Right" Padding="12,6"
                                 AutomationProperties.Name="حفظ مؤقت دون اعتماد التمام"/>
-                        <TextBlock Text="حفظ مؤقت للحالات التي لا تتطلب مدة؛ الإجازة والإذن غير متاحين للحفظ المؤقت حاليا."
+                        <TextBlock Text="الحفظ المؤقت لا يعتمد التحضير. للإجازة والإذن حدد تاريخي البداية والنهاية قبل حفظ المسودة."
                                    TextWrapping="Wrap" Foreground="{DynamicResource NativeMuted}" Margin="0,4"/>
                         <TextBlock Text="{Binding DraftMessage}" Foreground="{DynamicResource NativeText}" TextWrapping="Wrap"/>
                     </StackPanel>
