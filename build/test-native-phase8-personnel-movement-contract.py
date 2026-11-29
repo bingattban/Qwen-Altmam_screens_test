@@ -93,6 +93,16 @@ def problems(files):
         "CommittedAndClosed"
     ):
         require("vm", phrase)
+    # Screen_065: no dispatch before the original scope is revalidated after UI notification.
+    approval=files["vm"].split("public async Task ConfirmAsync(",1)[-1].split("public void Close()",1)[0]
+    ordered=("Notify();","if (generation != _generation) return;",
+             "if (!IsOriginalContextValid() || linked.IsCancellationRequested ||",
+             "_attempted = true;", "await _backend.CommitMovementAsync")
+    positions=[approval.find(token) for token in ordered]
+    if min(positions)<0 or positions!=sorted(positions):
+        errors.append("Personnel confirmation admission order invalid")
+    if "Transfer_admission_after_notification_never_dispatches_invalidated_request" not in files["tests"]:
+        errors.append("Missing personnel admission regression")
     if files["vm"].count("await _backend.CommitMovementAsync") != 1:
         errors.append("Movement view model must contain exactly one write call.")
     for phrase in (
