@@ -272,6 +272,81 @@ public sealed class NativePersonnelMutationsPhase8Tests
             "أحمد","1234",change!="inactive",change=="archive"?4:1,fields));
     }
 
+    private static NativeCustomFieldValueSnapshot ValueReviewSnapshot(NativeCustomFieldValue[]? fields=null,
+        NativeIdentity? actor=null,long revision=5)=>
+        NativeCustomFieldValueSnapshot.Freeze(actor??Manager,"PRN-1",revision,"PRN-1",revision,"أحمد","1234",true,1,
+            fields??[new("FLD-RANK","الرتبة",1,5,"رقيب"),new("FLD-NUM","رقم",2,6,"12"),
+                new("FLD-DATE","تاريخ",3,7,"2026-11-25"),new("FLD-BOOL","تأكيد",4,8,"لا")]);
+
+    [Fact]
+    public void Custom_value_review_freezes_normalized_old_new_values_and_excludes_noops()
+    {
+        var snapshot=ValueReviewSnapshot();
+        var input=new Dictionary<string,string>{
+            ["FLD-BOOL"]="TRUE",["FLD-RANK"]="  ",["FLD-NUM"]="١٢.٠٠",["FLD-DATE"]="2026-11-26"};
+        var review=Assert.IsType<NativeCustomFieldValueReview>(
+            NativeCustomFieldValueReview.Prepare(snapshot,Manager,"PRN-1",5,input));
+        input["FLD-BOOL"]="false";
+        Assert.Same(snapshot,review.Snapshot);
+        Assert.Equal(new[]{"FLD-RANK","FLD-DATE","FLD-BOOL"},review.Changes.Select(x=>x.ColumnId));
+        Assert.Equal("رقيب",review.Changes[0].OldValue);Assert.Equal("",review.Changes[0].NewValue);
+        Assert.Equal("2026-11-26",review.Changes[1].NewValue);
+        Assert.Equal("لا",review.Changes[2].OldValue);Assert.Equal("نعم",review.Changes[2].NewValue);
+        Assert.True(review.MatchesCurrent(ValueReviewSnapshot(),Manager));
+    }
+
+    [Theory]
+    [InlineData("FLD-NUM","12.000")]
+    [InlineData("FLD-NUM","=1+2")]
+    [InlineData("FLD-NUM","1e3")]
+    [InlineData("FLD-DATE","2026-02-30")]
+    [InlineData("FLD-BOOL","maybe")]
+    [InlineData("FLD-RANK","رقيب")]
+    [InlineData("FLD-RANK","bad\nvalue")]
+    [InlineData("FLD-SYS-NAME","اسم")]
+    [InlineData("fld-rank","ملازم")]
+    [InlineData("FLD-UNKNOWN","x")]
+    public void Custom_value_review_rejects_invalid_unknown_or_unchanged_values(string field,string value)
+    {
+        Assert.Null(NativeCustomFieldValueReview.Prepare(ValueReviewSnapshot(),Manager,"PRN-1",5,
+            new Dictionary<string,string>{[field]=value}));
+    }
+
+    [Theory]
+    [InlineData("session")]
+    [InlineData("person")]
+    [InlineData("revision")]
+    [InlineData("caption")]
+    [InlineData("type")]
+    [InlineData("value")]
+    [InlineData("missing")]
+    public void Custom_value_review_rejects_changed_identity_or_catalogue(string change)
+    {
+        var snapshot=ValueReviewSnapshot();
+        var input=new Dictionary<string,string>{["FLD-RANK"]="ملازم"};
+        var review=Assert.IsType<NativeCustomFieldValueReview>(
+            NativeCustomFieldValueReview.Prepare(snapshot,Manager,"PRN-1",5,input));
+        var fields=snapshot.Fields.ToArray();
+        if(change=="caption")fields[0]=fields[0] with {Caption="رتبة جديدة"};
+        if(change=="type")fields[0]=fields[0] with {FieldType=2};
+        if(change=="value")fields[0]=fields[0] with {Value="عريف"};
+        if(change=="missing")fields=fields.Skip(1).ToArray();
+        NativeIdentity actor=change=="session"?Manager with {SessionNonce="NEW"}:Manager;
+        var person=change=="person"?"PRN-2":"PRN-1";
+        var revision=change=="revision"?6:5;
+        var current=NativeCustomFieldValueSnapshot.Freeze(actor,person,revision,person,revision,"أحمد","1234",true,1,fields);
+        Assert.False(review.MatchesCurrent(current,actor));
+        if(change is "session" or "person" or "revision")
+            Assert.Null(NativeCustomFieldValueReview.Prepare(snapshot,actor,person,revision,input));
+    }
+
+    [Fact]
+    public void Custom_value_review_does_not_accept_a_partially_invalid_batch()
+    {
+        Assert.Null(NativeCustomFieldValueReview.Prepare(ValueReviewSnapshot(),Manager,"PRN-1",5,
+            new Dictionary<string,string>{["FLD-RANK"]="ملازم",["FLD-NUM"]="bad"}));
+    }
+
     private static NativePersonnelDisplayRow Person() =>
         new(1, "PRN-1", "1234", "رقيب", "أحمد", "المركز",
             "على القوة", true, 5, []);

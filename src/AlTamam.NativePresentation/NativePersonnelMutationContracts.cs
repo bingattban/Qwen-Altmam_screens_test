@@ -80,3 +80,49 @@ public sealed class NativeCustomFieldValueSnapshot
         return new(actor,personId,revision,name,number,Array.AsReadOnly(copy));
     }
 }
+
+
+public sealed record NativeCustomFieldValueChange(NativeCustomFieldValue Before,string After)
+{
+    public string ColumnId=>Before.ColumnId;
+    public string Caption=>Before.Caption;
+    public string OldValue=>Before.Value;
+    public string NewValue=>After;
+}
+
+/// <summary>Immutable normalized old/new values; preparing this review never writes.</summary>
+public sealed class NativeCustomFieldValueReview
+{
+    private NativeCustomFieldValueReview(NativeCustomFieldValueSnapshot snapshot,IReadOnlyList<NativeCustomFieldValueChange> changes)
+    {
+        Snapshot=snapshot;Changes=changes;
+    }
+    public NativeCustomFieldValueSnapshot Snapshot {get;}
+    public IReadOnlyList<NativeCustomFieldValueChange> Changes {get;}
+    public static NativeCustomFieldValueReview? Prepare(NativeCustomFieldValueSnapshot snapshot,
+        NativeIdentity? liveActor,string personId,long revision,IReadOnlyDictionary<string,string> proposed)
+    {
+        if(snapshot is null || !snapshot.Matches(liveActor,personId,revision) ||
+            proposed is null || proposed.Count is <1 or >64)return null;
+        // Copy caller-owned values first. Exact ordinal identifiers only.
+        var input=new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach(var pair in proposed)
+            if(pair.Key is null || pair.Value is null || !input.TryAdd(pair.Key,pair.Value))return null;
+        if(input.Count!=proposed.Count || input.Keys.Any(id=>!snapshot.Fields.Any(f=>f.ColumnId==id)))return null;
+        var changes=new List<NativeCustomFieldValueChange>();
+        foreach(var field in snapshot.Fields)
+        {
+            if(!input.TryGetValue(field.ColumnId,out string? raw))continue;
+            if(!AlTamam.Domain.Policies.CustomFieldValuePolicy.TryCanonicalize(raw,field.FieldType,out string normalized))
+                return null;
+            if(!string.Equals(field.Value,normalized,StringComparison.Ordinal))
+                changes.Add(new(field,normalized));
+        }
+        return changes.Count==0?null:new(snapshot,Array.AsReadOnly(changes.ToArray()));
+    }
+    public bool MatchesCurrent(NativeCustomFieldValueSnapshot? current,NativeIdentity? liveActor)=>
+        current is not null && Snapshot.Matches(liveActor,current.PersonId,current.Revision) &&
+        current.Matches(liveActor,Snapshot.PersonId,Snapshot.Revision) &&
+        current.Name==Snapshot.Name && current.Number==Snapshot.Number &&
+        current.Fields.SequenceEqual(Snapshot.Fields);
+}

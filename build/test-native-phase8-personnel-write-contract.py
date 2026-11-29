@@ -15,6 +15,8 @@ FILES = {
     "tests": "tests/AlTamam.UnitTests/NativePersonnelMutationsPhase8Tests.cs",
     "backend": "src/AlTamam.NativeDesktop/Dashboard/NativeSqlCipherDashboardReader.cs",
     "canonical": "src/AlTamam.Application/Bridge/PersonRosterService.cs",
+    "custom_policy": "src/AlTamam.Domain/Policies/CustomFieldValuePolicy.cs",
+    "custom_writer": "src/AlTamam.Application/Bridge/RosterCustomFieldValueService.cs",
     "archived": "src/AlTamam.Application/Bridge/ArchivedReturnService.cs",
     "directory": "src/AlTamam.NativePresentation/AdministrationPageViewModel.cs",
     "shell": "src/AlTamam.NativePresentation/NativeShellViewModel.cs",
@@ -110,6 +112,22 @@ def problems(files):
     require("backend","Unexpected custom value identifier.")
     require("tests","Custom_value_evidence_freezes_values_by_stable_id_and_revision")
     require("tests","Custom_value_evidence_rejects_stale_or_invalid_scope")
+    for token in ("public static class CustomFieldValuePolicy", "public static bool TryCanonicalize(",
+                  "NumberStyles.AllowLeadingSign", "DateOnly.TryParseExact", "result.Length>250"):
+        require("custom_policy",token)
+    require("custom_writer","CustomFieldValuePolicy.TryCanonicalize(input,kind,out result)")
+    require("custom_writer","if(!TryCanonicalize(raw,type,out string normalized))")
+    for token in ("sealed class NativeCustomFieldValueReview", "snapshot.Matches(liveActor,personId,revision)",
+                  "new Dictionary<string,string>(StringComparer.Ordinal)", "input.TryAdd(pair.Key,pair.Value)",
+                  "CustomFieldValuePolicy.TryCanonicalize(raw,field.FieldType,out string normalized)",
+                  "string.Equals(field.Value,normalized,StringComparison.Ordinal)",
+                  "Array.AsReadOnly(changes.ToArray())", "current.Fields.SequenceEqual(Snapshot.Fields)"):
+        require("contracts",token)
+    for token in ("Custom_value_review_freezes_normalized_old_new_values_and_excludes_noops",
+                  "Custom_value_review_rejects_invalid_unknown_or_unchanged_values",
+                  "Custom_value_review_rejects_changed_identity_or_catalogue",
+                  "Custom_value_review_does_not_accept_a_partially_invalid_batch"):
+        require("tests",token)
     require("tests", "Personnel_identity_rechecks_admission_after_notification")
     for method, boundary, ordered in (
         ("PreviewAsync", "public async Task ConfirmAsync(", (
@@ -197,6 +215,12 @@ if __name__ == "__main__":
         ("vm", "if (linked.IsCancellationRequested || !ReferenceEquals(_preview, preview)"),
         ("tests", "Personnel_identity_rechecks_admission_after_notification"),
         ("contracts", "revision!=expectedRevision"),
+        ("custom_writer", "CustomFieldValuePolicy.TryCanonicalize(input,kind,out result)"),
+        ("custom_policy", "DateOnly.TryParseExact"),
+        ("contracts", "CustomFieldValuePolicy.TryCanonicalize(raw,field.FieldType,out string normalized)"),
+        ("contracts", "current.Fields.SequenceEqual(Snapshot.Fields)"),
+        ("contracts", "Array.AsReadOnly(changes.ToArray())"),
+        ("tests", "Custom_value_review_rejects_changed_identity_or_catalogue"),
         ("contracts", "Array.AsReadOnly(copy)"),
         ("backend", "NativeCustomFieldValueSnapshot.Freeze(actor,personId,expectedRevision"),
         ("backend", "Unexpected custom value identifier."),
