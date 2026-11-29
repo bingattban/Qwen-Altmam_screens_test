@@ -54,6 +54,23 @@ def check(files: dict[str, str]) -> list[str]:
     require("vm", "IsAuthenticated && _pages.ContainsKey", "Unauthenticated route switching must be denied")
     require("vm", "RecordGenuineUserActivityAsync", "Verified native input must govern idle refresh")
     require("vm", "VerifyCurrentSessionAsync", "Background session checker required")
+    verify=files["vm"].split("public async Task VerifyCurrentSessionAsync(",1)[-1].split("public async Task RecordGenuineUserActivityAsync(",1)[0]
+    refresh=files["vm"].split("public async Task RecordGenuineUserActivityAsync(",1)[-1].split("public async Task LogoutAsync(",1)[0]
+    for body, tokens in (
+        (verify, ("await _backend.ResolveSessionAsync(prior.SessionNonce, ct)",
+                  "if (_active is not { } live || !Matches(prior, live)) return;",
+                  "ct.ThrowIfCancellationRequested();", "if (current is null || !Matches(prior, current))",
+                  "if (_active is { } live && Matches(prior, live))")),
+        (refresh, ("await _backend.RefreshIdleDeadlineAsync(session.SessionNonce, ct)",
+                   "if (_active is not { } live || !Matches(session, live)) return;",
+                   "await VerifyCurrentSessionAsync(ct);",
+                   "if (_active is { } live && Matches(session, live))")),
+    ):
+        positions=[body.find(token) for token in tokens]
+        if min(positions)<0 or positions!=sorted(positions):
+            problems.append("Old asynchronous session result must not revoke or refresh a new login")
+    for token in ("Late_session_check_cannot_revoke_a_new_login", "Late_input_refresh_cannot_affect_a_new_login"):
+        require("tests",token,"Late session reply regression coverage required")
     require("vm", "RevokeSessionAsync(session.SessionNonce", "Logout must revoke the durable nonce")
     require("login_csharp", "PasswordInput.Password", "Must use native PasswordBox, no fake password binding")
     require("login_csharp", "PasswordInput.Clear()", "Native PasswordBox must clear submitted credentials")
@@ -90,6 +107,10 @@ if __name__ == "__main__":
         ("theme_app",'Source="Themes/Light.xaml"'),
         ("vm", "ResolveSessionAsync(answer.Identity.SessionNonce"),
         ("vm", "IsAuthenticated && _pages.ContainsKey"),
+        ("vm", "if (_active is not { } live || !Matches(prior, live)) return;"),
+        ("vm", "if (_active is { } live && Matches(prior, live))"),
+        ("vm", "if (_active is not { } live || !Matches(session, live)) return;"),
+        ("vm", "if (_active is { } live && Matches(session, live))"),
         ("backend", "ProvisionFirstAdministratorAsync("),
         ("backend", "RevokeOrphanedSessionsOnStartupAsync("),
         ("native_app", r'Local\AlTamamDaily_DesktopHost'),
