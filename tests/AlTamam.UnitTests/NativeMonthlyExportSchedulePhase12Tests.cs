@@ -134,14 +134,56 @@ public sealed class NativeMonthlyExportSchedulePhase12Tests
         Assert.False(vm.CanConfirm);
     }
 
+    [Fact]
+    public async Task MonthlyExportSchedule_observer_failure_before_dispatch_requires_reload_without_uncertainty()
+    {
+        var backend=new Probe();var vm=new NativeMonthlyExportScheduleReview();var original=Data(Actor);
+        Assert.True(vm.Open(backend,Actor,original,()=>Actor,()=>original));
+        vm.Enabled=true;vm.Directory=Folder;vm.Preview();Assert.True(vm.CanConfirm);
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(vm.IsBusy)throw new NativeMonthlyExportScheduleRejectedException();
+        };
+        await vm.ConfirmAsync();
+        Assert.Equal(0,backend.Writes);Assert.False(vm.IsBusy);
+        Assert.False(vm.HasUnverifiedCommit);Assert.True(vm.NeedsReload);
+        Assert.Null(vm.Prepared);Assert.Null(vm.Receipt);Assert.NotEmpty(vm.Error);
+        Assert.False(vm.CanConfirm);Assert.False(vm.CanEdit);
+        Assert.True(vm.Close());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MonthlyExportSchedule_snapshot_change_after_dispatch_retains_visible_uncertainty(bool lostReply)
+    {
+        var backend=new Probe();var vm=new NativeMonthlyExportScheduleReview();
+        var original=Data(Actor);var current=original;
+        Assert.True(vm.Open(backend,Actor,original,()=>Actor,()=>current));
+        vm.Enabled=true;vm.Directory=Folder;vm.Preview();Assert.True(vm.CanConfirm);
+        var pending=new TaskCompletionSource<NativeAutomaticMonthlyExcelState>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.Pending=pending.Task;
+        var task=vm.ConfirmAsync();
+        Assert.Equal(1,backend.Writes);
+        current=original with {Theme="dark"};
+        if(lostReply)pending.SetException(new System.IO.IOException("Lost response"));
+        else pending.SetResult(new(true,"21:00",Folder,"",""));
+        await task;
+        Assert.True(vm.HasUnverifiedCommit);Assert.NotEmpty(vm.Error);
+        Assert.Null(vm.Receipt);Assert.False(vm.CanClose);Assert.False(vm.CanConfirm);
+        Assert.False(vm.IsBusy);
+        await vm.ConfirmAsync();Assert.Equal(1,backend.Writes);
+    }
+
     private sealed class Probe:INativeMonthlyExportScheduleBackend
     {
         public int Writes;public bool Forged;
+        public Task<NativeAutomaticMonthlyExcelState>? Pending;
         public Task<NativeAutomaticMonthlyExcelState> SaveMonthlyExportScheduleAsync(NativeIdentity actor,
             NativeMonthlyExportScheduleIntent intent,CancellationToken ct=default)
         {
             Writes++;
-            return Task.FromResult(new NativeAutomaticMonthlyExcelState(intent.Enabled,Forged?"00:00":intent.Time,intent.Directory,"",""));
+            return Pending??Task.FromResult(new NativeAutomaticMonthlyExcelState(intent.Enabled,Forged?"00:00":intent.Time,intent.Directory,"",""));
         }
     }
 }

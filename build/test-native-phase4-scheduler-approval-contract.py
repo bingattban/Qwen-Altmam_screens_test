@@ -251,7 +251,7 @@ def problems(contents):
                   "Overview.Snapshot.AttendanceSettings.LockTime","Overview.Snapshot.AttendanceSettings.DefaultLabel"):
         need("settings_templates",token)
     need("overview_tests","Attendance_policy_read_is_session_bound_and_rejects_malformed_evidence")
-    for token in ("NativeAttendanceClockKind.Due","NativeAttendanceClockKind.Lock","_busy=_attempted=_uncertain=true",
+    for token in ("NativeAttendanceClockKind.Due","NativeAttendanceClockKind.Lock","_pending=pending;_busy=true;","_attempted=_uncertain=true;dispatched=true;",
                   "ReferenceEquals(_current?.Invoke(),_snapshot)","intent.Matches(result)"):
         need("attendance_clock_review",token)
     for token in ('payload?.ContainsKey("expectedValue")==true','if(expected is not null &&','BridgeErrorCodes.ConflictStale'):
@@ -265,7 +265,7 @@ def problems(contents):
     need("settings_templates","AttendanceClock.ConfirmCommand")
     need("attendance_clock_tests","Clock_requires_exact_review_and_never_repeats_write")
     need("attendance_clock_sql","Reviewed_clock_rejects_stale_value_and_preserves_other_clock_and_legacy_writes")
-    for token in ("ReferenceEquals(choice,value)","Choice.Id!=Before.DefaultStatusId","_busy=_attempted=_uncertain=true","intent.Matches(result)"):
+    for token in ("ReferenceEquals(choice,value)","Choice.Id!=Before.DefaultStatusId","_pending=pending;_busy=true;","_attempted=_uncertain=true;dispatched=true;","intent.Matches(result)"):
         need("default_status_review",token)
     need("attendance_clock_service","if(reviewed && (previous!=expectedStatus || name!=expectedName))")
     for token in ('"GetActiveAttendanceStatuses(settings)"','Where(choice=>choice.Id is not ("STS-LEAVE" or "STS-PERMISSION"))',
@@ -318,7 +318,7 @@ def problems(contents):
     for token in ("SaveMonthlyExportScheduleAsync(","service.ConfigureAsync(new JsonObject",
                   '["expectedConfiguration"]=new JsonObject','!intent.Matches(receipt) || !intent.Matches(current)'):
         need("reader",token)
-    for token in ("ReferenceEquals(_current?.Invoke(),_snapshot)","_busy=_attempted=_uncertain=true",
+    for token in ("ReferenceEquals(_current?.Invoke(),_snapshot)","_pending=pending;_busy=true;","_attempted=_uncertain=true;dispatched=true;",
                   "intent.Matches(result)","RoleAuthorizationPolicy.CanAccessUsersManagement(actor.Role)"):
         need("monthly_review",token)
     need("settings_vm","MonthlyExportSchedule.ForceClear();")
@@ -344,10 +344,15 @@ def problems(contents):
             errors.append("Missing reviewed settings confirmation: "+key)
             continue
         body=confirm[1].split("public bool Close()",1)[0]
-        tokens=("long generation=++_generation;", "_busy=_attempted=_uncertain=true;",
+        need(test_key,test_name+"_observer_failure_before_dispatch_requires_reload_without_uncertainty")
+        need(test_key,test_name+"_snapshot_change_after_dispatch_retains_visible_uncertainty")
+        need(key,"!_attempted && !_reload")
+        need(key,"if(!dispatched)")
+        tokens=("long generation=++_generation;", "_pending=pending;_busy=true;",
                 "try\n        {\n            Notify();", "if (generation!=_generation)return;",
-                "if (pending.IsCancellationRequested || !ContextValid)",
+                "if (pending.IsCancellationRequested || !ContextValid || !ReferenceEquals(_prepared,intent))",
                 "_prepared=null;_uncertain=false;_reload=true;",
+                "_attempted=_uncertain=true;dispatched=true;",
                 "await backend."+method+"(actor,intent,pending.Token)")
         positions=[body.find(token) for token in tokens]
         if min(positions)<0 or positions!=sorted(positions):
@@ -1045,9 +1050,18 @@ if __name__=="__main__":
         ("restore_review","if (pending.IsCancellationRequested || !IsOpen)"),
         ("backup_schedule_review","if(!retry)\n                {\n                    NeedsReload=true; Prepared=null; _uncertain=false;"),
         ("backup_schedule_ui_tests","Schedule_cancelled_retry_preserves_prior_uncertain_intent"),
-        ("monthly_review","if (pending.IsCancellationRequested || !ContextValid)"),
-        ("attendance_clock_review","if (pending.IsCancellationRequested || !ContextValid)"),
-        ("default_status_review","if (pending.IsCancellationRequested || !ContextValid)"),
+        ("monthly_review","if (pending.IsCancellationRequested || !ContextValid || !ReferenceEquals(_prepared,intent))"),
+        ("monthly_review","_attempted=_uncertain=true;dispatched=true;"),
+        ("monthly_review","if(!dispatched)"),
+        ("monthly_review","!_attempted && !_reload"),
+        ("attendance_clock_review","if (pending.IsCancellationRequested || !ContextValid || !ReferenceEquals(_prepared,intent))"),
+        ("attendance_clock_review","_attempted=_uncertain=true;dispatched=true;"),
+        ("attendance_clock_review","if(!dispatched)"),
+        ("attendance_clock_review","!_attempted && !_reload"),
+        ("default_status_review","if (pending.IsCancellationRequested || !ContextValid || !ReferenceEquals(_prepared,intent))"),
+        ("default_status_review","_attempted=_uncertain=true;dispatched=true;"),
+        ("default_status_review","if(!dispatched)"),
+        ("default_status_review","!_attempted && !_reload"),
         ("monthly_review","_prepared=null;_uncertain=false;_reload=true;"),
         ("attendance_clock_review","_prepared=null;_uncertain=false;_reload=true;"),
         ("default_status_review","_prepared=null;_uncertain=false;_reload=true;"),

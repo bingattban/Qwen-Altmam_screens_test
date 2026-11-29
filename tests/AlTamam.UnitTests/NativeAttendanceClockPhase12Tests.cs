@@ -73,13 +73,55 @@ public sealed class NativeAttendanceClockPhase12Tests
         else Assert.False(vm.IsOpen);
     }
 
+    [Fact]
+    public async Task AttendanceClock_observer_failure_before_dispatch_requires_reload_without_uncertainty()
+    {
+        var backend=new Probe();var vm=new NativeAttendanceClockReview();var original=Data(Actor);
+        Assert.True(vm.Open(backend,Actor,original,()=>Actor,()=>original,NativeAttendanceClockKind.Due));
+        vm.Time="07:30";vm.Preview();Assert.True(vm.CanConfirm);
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(vm.IsBusy)throw new NativeAttendanceClockRejectedException();
+        };
+        await vm.ConfirmAsync();
+        Assert.Equal(0,backend.Writes);Assert.False(vm.IsBusy);
+        Assert.False(vm.HasUnverifiedCommit);Assert.True(vm.NeedsReload);
+        Assert.Null(vm.Prepared);Assert.Null(vm.Receipt);Assert.NotEmpty(vm.Error);
+        Assert.False(vm.CanConfirm);Assert.False(vm.CanEdit);
+        Assert.True(vm.Close());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AttendanceClock_snapshot_change_after_dispatch_retains_visible_uncertainty(bool lostReply)
+    {
+        var backend=new Probe();var vm=new NativeAttendanceClockReview();
+        var original=Data(Actor);var current=original;
+        Assert.True(vm.Open(backend,Actor,original,()=>Actor,()=>current,NativeAttendanceClockKind.Due));
+        vm.Time="07:30";vm.Preview();Assert.True(vm.CanConfirm);
+        var pending=new TaskCompletionSource<NativeAttendanceSettingsState>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.Pending=pending.Task;
+        var task=vm.ConfirmAsync();
+        Assert.Equal(1,backend.Writes);
+        current=original with {Theme="dark"};
+        if(lostReply)pending.SetException(new System.IO.IOException("Lost response"));
+        else pending.SetResult(new("07:30","20:00",null,null,false));
+        await task;
+        Assert.True(vm.HasUnverifiedCommit);Assert.NotEmpty(vm.Error);
+        Assert.Null(vm.Receipt);Assert.False(vm.CanClose);Assert.False(vm.CanConfirm);
+        Assert.False(vm.IsBusy);
+        await vm.ConfirmAsync();Assert.Equal(1,backend.Writes);
+    }
+
     private sealed class Probe:INativeAttendanceClockBackend
     {
         public int Writes; public bool Forged; public NativeAttendanceClockIntent? Last;
+        public Task<NativeAttendanceSettingsState>? Pending;
         public Task<NativeAttendanceSettingsState> SaveAttendanceClockAsync(NativeIdentity actor,NativeAttendanceClockIntent intent,CancellationToken ct=default)
         {
             Writes++;Last=intent;
-            return Task.FromResult(Forged?intent.Before:intent.Kind==NativeAttendanceClockKind.Due?
+            return Pending??Task.FromResult(Forged?intent.Before:intent.Kind==NativeAttendanceClockKind.Due?
                 intent.Before with{DueTime=intent.Time}:intent.Before with{LockTime=intent.Time});
         }
     }
