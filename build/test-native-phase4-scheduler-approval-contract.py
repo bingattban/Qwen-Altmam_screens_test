@@ -453,6 +453,23 @@ def problems(contents):
                   "_uncertainActor=operation.Actor", "if(_busy && _mutation.HasUnverifiedCommit)return;",
                   "InvalidateReview()", "_uncertainActor!=_actor"):
         need("layout_vm",token)
+    need("layout_mutation_tests","Column_confirmation_rechecks_admission_before_taking_operation")
+    need("layout_mutation_tests","Column_confirmation_pre_cancelled_token_does_not_consume_review")
+    for method,tokens in (
+        ("ConfirmAsync",("ct.IsCancellationRequested","try\n        {\n            Notify();",
+                         "if(version!=_generation)return;","if(!CanRead){Clear();return;}",
+                         "linked.IsCancellationRequested || !ReferenceEquals(reviewed,_mutation)",
+                         "!ReferenceEquals(rows,_rows)","_mutation.Take(_liveActor?.Invoke(),_rows)",
+                         "dispatched=operation;","await backend.CommitRosterColumnAsync(operation,linked.Token)")),
+        ("RefreshAsync",("ct.IsCancellationRequested","try\n        {\n            Notify();",
+                         "if(version!=_generation || linked.IsCancellationRequested)return;",
+                         "if(!CanRead){Clear();return;}","await reader.ReadRosterLayoutAsync(actor,linked.Token)")),
+    ):
+        body=contents["layout_vm"].split("public async Task "+method+"(",1)[-1].split("\n    public ",1)[0]
+        positions=[body.find(token) for token in tokens]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append("Roster column operation must recheck admission: "+method)
+    need("layout_vm","if(dispatched is { } operation)")
     for token in ("Binding CreateCommand","Binding EditCommand","Binding DeactivateCommand",
                   "Binding ReviewCommand","Binding ConfirmCommand","Binding CanEditType"):
         need("layout_view",token)
@@ -1105,6 +1122,11 @@ if __name__=="__main__":
         ("layout_mutation","ReferenceEquals(reviewed,_draft)"),
         ("reader",'payload["expectedSnapshot"]=previous.Snapshot'),
         ("layout_vm","_mutation.Take(_liveActor?.Invoke(),_rows)"),
+        ("layout_vm","linked.IsCancellationRequested || !ReferenceEquals(reviewed,_mutation)"),
+        ("layout_vm","!ReferenceEquals(rows,_rows)"),
+        ("layout_vm","dispatched=operation;"),
+        ("layout_vm","if(dispatched is { } operation)"),
+        ("layout_mutation_tests","Column_confirmation_rechecks_admission_before_taking_operation"),
         ("layout_view","Binding ConfirmCommand"),
         ("layout_admin","CanLeaveForHistoricalReview => !Removal.IsOpen && !_loading && !ColumnLayout.IsOpen"),
         ("layout_admin","if(ColumnLayout.IsOpen || Removal.IsOpen)return;"),

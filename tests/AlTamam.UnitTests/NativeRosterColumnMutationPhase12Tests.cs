@@ -130,6 +130,61 @@ public sealed class NativeRosterColumnMutationPhase12Tests
         Assert.Equal(1,backend.Commits);
     }
 
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("close")]
+    [InlineData("session")]
+    [InlineData("cancel")]
+    [InlineData("observer")]
+    public async Task Column_confirmation_rechecks_admission_before_taking_operation(string change)
+    {
+        var backend=new Backend();var vm=new NativeRosterLayoutViewModel();
+        NativeIdentity? live=Manager;
+        vm.Attach(backend,()=>live);await vm.OpenAsync();
+        vm.EditCommand.Execute(vm.Rows[4]);vm.DraftCaption="ملاحظة جديدة";
+        vm.ReviewCommand.Execute(null);Assert.True(vm.CanConfirm);
+        using var cancellation=new CancellationTokenSource();
+        bool observed=false;
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(!vm.IsBusy || observed)return;
+            observed=true;
+            if(change=="clear")vm.Clear();
+            else if(change=="close")vm.Close();
+            else if(change=="session")live=Manager with {SessionNonce="NONCE-B"};
+            else if(change=="cancel")cancellation.Cancel();
+            else throw new InvalidOperationException("Observer failure");
+        };
+        await vm.ConfirmAsync(cancellation.Token);
+        Assert.True(observed);Assert.Equal(0,backend.Commits);
+        Assert.False(vm.IsBusy);Assert.False(vm.HasUnverifiedCommit);Assert.False(vm.CanConfirm);
+        if(change=="cancel" || change=="observer")
+        {
+            Assert.True(vm.IsOpen);Assert.True(vm.CanReview);Assert.NotEmpty(vm.Error);
+            vm.ReviewCommand.Execute(null);await vm.ConfirmAsync();
+            Assert.Equal(1,backend.Commits);Assert.False(vm.HasUnverifiedCommit);
+        }
+        else
+        {
+            Assert.False(vm.IsOpen);Assert.Empty(vm.Rows);
+            live=Manager;await vm.OpenAsync();
+            Assert.True(vm.CreateCommand.CanExecute(null));
+        }
+    }
+
+    [Fact]
+    public async Task Column_confirmation_pre_cancelled_token_does_not_consume_review()
+    {
+        var backend=new Backend();var vm=new NativeRosterLayoutViewModel();
+        vm.Attach(backend,()=>Manager);await vm.OpenAsync();
+        vm.EditCommand.Execute(vm.Rows[4]);vm.DraftCaption="ملاحظة جديدة";
+        vm.ReviewCommand.Execute(null);
+        using var cancellation=new CancellationTokenSource();cancellation.Cancel();
+        await vm.ConfirmAsync(cancellation.Token);
+        Assert.Equal(0,backend.Commits);Assert.True(vm.CanConfirm);
+        Assert.False(vm.HasUnverifiedCommit);
+    }
+
     private sealed class Backend:INativeRosterLayoutReader,INativeRosterColumnMutationBackend
     {
         public int Commits;
