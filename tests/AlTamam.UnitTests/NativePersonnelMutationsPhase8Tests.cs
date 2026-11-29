@@ -153,6 +153,80 @@ public sealed class NativePersonnelMutationsPhase8Tests
         Assert.Equal(1, backend.Writes);
     }
 
+    [Theory]
+    [InlineData("create", "preview", "clear")]
+    [InlineData("create", "preview", "session")]
+    [InlineData("create", "preview", "cancel")]
+    [InlineData("create", "confirm", "clear")]
+    [InlineData("create", "confirm", "session")]
+    [InlineData("create", "confirm", "cancel")]
+    [InlineData("edit", "preview", "clear")]
+    [InlineData("edit", "preview", "session")]
+    [InlineData("edit", "preview", "cancel")]
+    [InlineData("edit", "preview", "row")]
+    [InlineData("edit", "confirm", "clear")]
+    [InlineData("edit", "confirm", "session")]
+    [InlineData("edit", "confirm", "cancel")]
+    [InlineData("edit", "confirm", "row")]
+    public async Task Personnel_identity_rechecks_admission_after_notification(string mode, string action, string change)
+    {
+        var backend = new Backend();
+        NativeIdentity? actor = Manager;
+        var row = Person();
+        bool current = true;
+        var vm = New(backend, () => actor, r => current && ReferenceEquals(r, row));
+        if (mode == "create")
+        {
+            vm.OpenCreate([new NativeDashboardSite("SITE-A", "المركز")]);
+            vm.FormSiteId = "SITE-A";
+        }
+        else
+        {
+            vm.OpenEdit(row);
+            vm.FormReason = "تصحيح الهوية";
+        }
+        vm.FormName = "أحمد الجديد";
+        vm.FormNumber = "001234";
+        if (action == "confirm")
+        {
+            await vm.PreviewAsync();
+            Assert.True(vm.CanConfirm);
+        }
+        else Assert.True(vm.CanPreview);
+        int previews = backend.Previews;
+        using var ct = new CancellationTokenSource();
+        bool observed = false;
+        vm.PropertyChanged += (_, _) =>
+        {
+            if (observed || !vm.IsBusy) return;
+            observed = true;
+            if (change == "clear") vm.ForceCancel();
+            else if (change == "session") actor = Manager with { SessionNonce = "NEW" };
+            else if (change == "row") current = false;
+            else ct.Cancel();
+        };
+        if (action == "preview") await vm.PreviewAsync(ct.Token);
+        else await vm.ConfirmAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(previews, backend.Previews);
+        Assert.Equal(0, backend.Writes);
+        Assert.False(vm.IsBusy);
+        Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Preview);
+        Assert.Null(vm.Receipt);
+        Assert.False(vm.CanConfirm);
+        if (change == "cancel")
+        {
+            Assert.True(vm.IsOpen);
+            vm.Close();
+        }
+        Assert.False(vm.IsOpen);
+        actor = Manager;
+        current = true;
+        vm.OpenCreate([new NativeDashboardSite("SITE-A", "المركز")]);
+        Assert.True(vm.IsOpen);
+    }
+
     private static NativePersonnelDisplayRow Person() =>
         new(1, "PRN-1", "1234", "رقيب", "أحمد", "المركز",
             "على القوة", true, 5, []);
