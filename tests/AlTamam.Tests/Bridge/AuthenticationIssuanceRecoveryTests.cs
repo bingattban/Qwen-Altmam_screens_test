@@ -34,8 +34,9 @@ public sealed class AuthenticationIssuanceRecoveryTests
                     """;
                 await q.ExecuteNonQueryAsync();
             }
-            await Assert.ThrowsAnyAsync<Exception>(() =>
+            var failure = await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() =>
                 service.AuthenticateAsync("founder", "Abc123", CancellationToken.None));
+            Assert.Equal(19, failure.SqliteErrorCode);
             using (var c = db.CreateOpenConnection())
             using (var q = c.CreateCommand())
             {
