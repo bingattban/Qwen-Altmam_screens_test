@@ -112,6 +112,7 @@ internal sealed class LocalReminderService
             var json = JsonSerializer.Serialize(data, JsonOptions);
             await File.WriteAllTextAsync(temp, json, new UTF8Encoding(false),
                 cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(temp, _path, true);
         }
         finally
@@ -119,6 +120,25 @@ internal sealed class LocalReminderService
             if (File.Exists(temp)) File.Delete(temp);
         }
     }
+
+    internal async Task<IReadOnlyList<Reminder>> CommitNativeReviewAsync(
+        BridgePrincipal principal,string command,JsonElement payload,Reminder? expected,CancellationToken ct=default)
+    {
+        if(!Authorized(principal))throw new UnauthorizedAccessException("Reminder session is unauthorized.");
+        if(command is not ("upsert" or "delete") || (command=="delete" && expected is null))
+            throw new InvalidDataException("Invalid reminder review.");
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,principal.SessionRevocation);
+        IReadOnlyList<Reminder>? saved=null;
+        await ExecuteAsync(command,payload,linked.Token,true,expected,items=>saved=items).ConfigureAwait(false);
+        linked.Token.ThrowIfCancellationRequested();
+        return saved??throw new InvalidDataException("Reviewed reminder was rejected; reload catalogue.");
+    }
+
+    private static bool MatchesReminder(Reminder? current,Reminder? expected)=>
+        current is not null && expected is not null &&
+        current.Id==expected.Id && current.Name==expected.Name && current.Subject==expected.Subject &&
+        current.DueLocal==expected.DueLocal && current.SnoozedUntilLocal==expected.SnoozedUntilLocal &&
+        current.Delivered==expected.Delivered && current.Completed==expected.Completed;
 
     /// <summary>Returns null only for messages belonging to the canonical application bridge.</summary>
     public async Task<string?> TryHandleAsync(string raw, string origin, bool isMainFrame,
@@ -173,7 +193,8 @@ internal sealed class LocalReminderService
         catch (JsonException) { return ""; }
     }
 
-    private async Task<object> ExecuteAsync(string command, JsonElement payload, CancellationToken ct)
+    private async Task<object> ExecuteAsync(string command, JsonElement payload, CancellationToken ct,
+        bool reviewed=false,Reminder? expected=null,Action<IReadOnlyList<Reminder>>? onSaved=null)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -217,6 +238,11 @@ internal sealed class LocalReminderService
 
             GetText(payload, "id", out var id);
             var existing = data.Items.FirstOrDefault(item => item.Id == id);
+            // Compare the exact reviewed record within the same file gate as the write.
+            if(reviewed && (expected is null
+                ? command!="upsert" || id.Length!=0
+                : id!=expected.Id || !MatchesReminder(existing,expected)))
+                return Error("تغير التنبيه بعد المراجعة؛ حدّث القائمة قبل الحفظ.");
             if (command == "upsert")
             {
                 if (!GetText(payload, "name", out var name) || name.Length is < 1 or > 120 ||
@@ -258,7 +284,9 @@ internal sealed class LocalReminderService
             else
                 return Error("أمر تنبيهات غير معروف.");
 
+            ct.ThrowIfCancellationRequested();
             await SaveAsync(data, ct).ConfigureAwait(false);
+            onSaved?.Invoke(data.Items.AsReadOnly());
             return new { ok = true, data = new { items = data.Items } };
         }
         finally { _gate.Release(); }
