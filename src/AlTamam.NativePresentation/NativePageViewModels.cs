@@ -384,20 +384,17 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     {
         get
         {
-            var actor = _liveActor?.Invoke() ?? _policyActor?.Invoke() ?? _historicalActor?.Invoke();
-            if (actor is null)
-                return "لم يتم تسجيل الدخول أو ربط جلسة معتمدة بخدمات الإعدادات.";
-            if (!AlTamam.Domain.Policies.RoleAuthorizationPolicy.CanExecuteClosedDayEmergencyOverride(actor.Role))
-                return "لا تملك صلاحية استدراك التحضير الناقص؛ بقية الإعدادات قيد التحويل.";
-            if (HasHistoricalAccess)
-                return "البحث التاريخي وتصحيح فترة محددة متاح للإدارة؛ بقية الإعدادات قيد التحويل.";
-            if (HasCatchUpAccess && HasPolicyAccess)
-                return "استدراك التحضير الناقص والتحكم في إذن التصحيح الاستثنائي متاح للإدارة؛ بقية الإعدادات قيد التحويل.";
-            if (HasPolicyAccess)
-                return "التحكم في إذن التصحيح الاستثنائي متاح للإدارة؛ بقية الإعدادات قيد التحويل.";
-            return HasCatchUpAccess
-                ? "استدراك التحضير الناقص متاح للإدارة؛ بقية الإعدادات قيد التحويل."
-                : "لم يتم ربط خدمات الإعدادات بعد.";
+            if(Overview.IsLoading)
+                return "جار قراءة الإعدادات المحفوظة.";
+            if(Overview.Snapshot is {} snapshot)
+                return AlTamam.Domain.Policies.RoleAuthorizationPolicy.CanExecuteClosedDayEmergencyOverride(snapshot.Role)
+                    ? "الإعدادات المحفوظة متاحة حسب صلاحيات الحساب. راجع التغييرات وأكدها قبل الحفظ."
+                    : "الإعدادات المحفوظة متاحة حسب صلاحيات الحساب. إعداد أوقات التمام والتصحيح التاريخي للإدارة فقط.";
+            if(Overview.CanRead)
+                return "لم تتوفر قراءة مؤكدة للإعدادات. استخدم تحديث الإعدادات.";
+            if(HasHistoricalAccess || HasCatchUpAccess || HasPolicyAccess)
+                return "خدمات المراجعة الإدارية المرتبطة متاحة حسب الصلاحية؛ قراءة الإعدادات العامة غير متاحة.";
+            return "لم يتم تسجيل الدخول أو ربط جلسة معتمدة بخدمات الإعدادات.";
         }
     }
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
