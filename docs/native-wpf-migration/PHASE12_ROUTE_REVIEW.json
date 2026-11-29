@@ -765,12 +765,20 @@
     {
       "screenId": "screen_064",
       "routeKey": "PersonPickerAndSearch",
-      "reviewStatus": "partial",
+      "reviewStatus": "candidate",
       "evidence": [
         "src/AlTamam.NativeDesktop/Views/NativePersonnelDirectoryView.xaml",
-        "src/AlTamam.NativeDesktop/Views/NativeAttendanceReviewView.xaml"
+        "src/AlTamam.NativeDesktop/Views/NativeAttendanceReviewView.xaml",
+        "src/AlTamam.NativePresentation/NativePersonLookupViewModel.cs",
+        "src/AlTamam.NativeDesktop/Views/NativeDashboardView.xaml",
+        "src/AlTamam.NativeDesktop/Dashboard/NativeSqlCipherDashboardReader.cs",
+        "src/AlTamam.NativePresentation/NativePersonnelGroupReportViewModel.cs",
+        "src/AlTamam.NativePresentation/NativeHistoricalPeriodReview.cs",
+        "src/AlTamam.NativePresentation/DailyAttendancePageViewModel.cs",
+        "src/AlTamam.WebUI/assets/js/bridge-client.js",
+        "src/AlTamam.Application/Bridge/BridgeSharedServices.cs"
       ],
-      "note": "Multiple feature-specific pickers/reviews exist; shared legacy route scope requires explicit comparison.",
+      "note": "Standalone legacy SearchPersons (nonempty term <=100, take 50, all standard roles and organizational statuses, read-only) now has independent native Dashboard lookup using original canonical service, no transfer of selection or mutation authority. Feature-owned daily, administration, historical and group selection remain separately constrained by current roster and session. Native entry is a Dashboard panel rather than a separate HTML page; candidate only, pending physical role-by-role lookup, empty/error/cancel/logout and selection acceptance.",
       "functionalParityVerified": false
     },
     {
