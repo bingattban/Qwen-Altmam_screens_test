@@ -77,7 +77,7 @@ public sealed class NativeAdministrativeCatchUpReview : INotifyPropertyChanged
 
     public async Task PreviewAsync(CancellationToken ct = default)
     {
-        if (_busy || _uncertain || Receipt is not null || _backend is null) return;
+        if (_busy || _uncertain || Receipt is not null || _backend is null || ct.IsCancellationRequested) return;
         if (!ContextValid()) { Close(); return; }
         RevokePreview();
         if (!DateOnly.TryParseExact(_date,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var day))
@@ -131,27 +131,41 @@ public sealed class NativeAdministrativeCatchUpReview : INotifyPropertyChanged
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         int generation = ++_generation;
         _pending = linked;
-        bool retry = _uncertain;
-        _busy = _uncertain = true;
+        bool retry = _uncertain, dispatched = false;
+        string priorError = Error, operationId = _operationId;
+        _busy = true;
         try
         {
             Notify();
             if (generation != _generation) return;
             if (!ContextValid()) { ForceClear(); return; }
-            if (linked.IsCancellationRequested)
+            if (linked.IsCancellationRequested || !ReferenceEquals(Preview,approved) ||
+                _operationId != operationId || (!retry && !approved.Matches(approved.Request,Today)))
             {
                 if (!retry) { _uncertain = false; RevokePreview(); }
-                Error = "لم يرسل طلب الاعتماد.";
+                Error = retry ? priorError : "لم يرسل طلب الاعتماد.";
                 return;
             }
-            var result = await _backend.CommitCatchUpAsync(_actor!,approved,_operationId,linked.Token);
+            _uncertain = true; dispatched = true;
+            var result = await _backend.CommitCatchUpAsync(_actor!,approved,operationId,linked.Token);
             if (generation != _generation || !ContextValid()) return;
             if (!approved.MatchesReceipt(result)) throw new InvalidDataException("Mismatched catch-up receipt.");
             Receipt = result;
             RevokePreview();
             _uncertain = false;
         }
-        catch { if (generation == _generation) Error = "نتيجة الاعتماد غير مؤكدة؛ أعد تأكيد العملية نفسها فقط أو تحقق من السجل."; }
+        catch
+        {
+            if (generation == _generation && ContextValid())
+            {
+                if (!dispatched)
+                {
+                    if (!retry) { _uncertain = false; RevokePreview(); }
+                    Error = retry ? priorError : "لم يرسل طلب الاعتماد.";
+                }
+                else Error = "نتيجة الاعتماد غير مؤكدة؛ أعد تأكيد العملية نفسها فقط أو تحقق من السجل.";
+            }
+        }
         finally { Finish(generation); }
     }
 
