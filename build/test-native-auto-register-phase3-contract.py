@@ -66,6 +66,18 @@ def problems(data):
                   "RefreshAsync(); // DISPLAY read only; never RunPendingAsync.",
                   "public NativeAutoPreparedRegisterViewModel AutoRegister"):
         need("dashboard_vm",token)
+    for token in ("long policyVersion = ++_policyReadVersion;",
+                  "++_policyReadVersion;",
+                  "_policyActor = null;",
+                  "_policyActor == _currentPrincipal?.Invoke()",
+                  "policyVersion != _policyReadVersion || ct.IsCancellationRequested",
+                  "await LoadAutoPolicyAsync(linked.Token);",
+                  "if (!HasCurrentPolicyActor || _scheduledDue is not { } due)"):
+        need("dashboard_vm",token)
+    for token in ("Superseded_policy_read_cannot_replace_new_clock_or_error",
+                  "Invalidated_policy_read_never_publishes_clock_or_error",
+                  "Existing_clock_is_hidden_on_session_replacement_and_while_rereading"):
+        need("tests",token)
     for token in ("NativeAutoPreparedRegisterView", 'DataContext="{Binding AutoRegister}"',
                   'Text="{Binding CountdownLabel}"'):
         need("dashboard_xaml",token)
@@ -139,6 +151,11 @@ if __name__ == "__main__":
        ("reader","ResolveSessionAsync(identity.SessionNonce"),
        ("reader","AutoAttendancePolicyService(database)"),
        ("dashboard_vm","AutoRegister.Close();"),
+       ("dashboard_vm","long policyVersion = ++_policyReadVersion;"),
+       ("dashboard_vm","_policyActor == _currentPrincipal?.Invoke()"),
+       ("dashboard_vm","policyVersion != _policyReadVersion || ct.IsCancellationRequested"),
+       ("dashboard_vm","await LoadAutoPolicyAsync(linked.Token);"),
+       ("tests","Invalidated_policy_read_never_publishes_clock_or_error"),
        ("register_vm","_pending?.Cancel()"),
        ("dashboard_xaml",'DataContext="{Binding AutoRegister}"'),
        ("register_xaml",'IsReadOnly="True"'),
