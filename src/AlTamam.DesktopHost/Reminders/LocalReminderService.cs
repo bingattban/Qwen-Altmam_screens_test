@@ -84,6 +84,24 @@ internal sealed class LocalReminderService
         return data;
     }
 
+    // Native WPF and the legacy bridge compile this same file. A catalogue
+    // read never marks reminders delivered, rings a bell or writes the file.
+    internal async Task<IReadOnlyList<Reminder>> ReadNativeCatalogueAsync(
+        BridgePrincipal principal,CancellationToken ct=default)
+    {
+        if(!Authorized(principal))throw new UnauthorizedAccessException("Reminder session is unauthorized.");
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,principal.SessionRevocation);
+        await _gate.WaitAsync(linked.Token).ConfigureAwait(false);
+        try
+        {
+            linked.Token.ThrowIfCancellationRequested();
+            var data=await ReadAsync(linked.Token).ConfigureAwait(false);
+            linked.Token.ThrowIfCancellationRequested();
+            return data.Items.AsReadOnly();
+        }
+        finally{_gate.Release();}
+    }
+
     private async Task SaveAsync(ReminderFile data, CancellationToken cancellationToken)
     {
         var directory = Path.GetDirectoryName(_path)!;
