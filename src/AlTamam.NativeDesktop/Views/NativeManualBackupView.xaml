@@ -9,6 +9,16 @@
         <StackPanel>
             <TextBlock Text="النسخ الاحتياطي اليدوي المشفر" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource NativeHeading}"/>
             <TextBlock Text="حفظ نسخة محلية والتحقق منها دون تعديل سجلات الحضور أو استعادة البيانات." TextWrapping="Wrap" Margin="0,5"/>
+            <StackPanel IsEnabled="{Binding CanOpenBackup}" Margin="0,5">
+                <TextBlock Text="إدخال مسار مجلد الحفظ المشترك يدويا (اختياري)" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBox Text="{Binding BackupFolderDraft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         MaxLength="600" FlowDirection="LeftToRight" Margin="0,5"
+                         AutomationProperties.Name="مسار مجلد النسخ والتصدير"/>
+                <TextBlock Text="أدخل مسارا كاملا لمجلد محلي، ثم راجع التغيير وأكده. لا يتم الحفظ بمجرد الإدخال."
+                           TextWrapping="Wrap" Foreground="{DynamicResource NativeMuted}"/>
+                <Button Content="مراجعة تغيير مسار الحفظ" Command="{Binding OpenTypedBackupFolderCommand}"
+                        HorizontalAlignment="Right" Padding="12,6" Margin="0,5"/>
+            </StackPanel>
             <WrapPanel>
                 <Button Content="اختيار مجلد الحفظ" Click="OnChooseFolder" IsEnabled="{Binding CanOpenBackup}" Padding="12,6" Margin="4"/>
                 <Button Content="إنشاء نسخة احتياطية" Command="{Binding OpenManualBackupCommand}" Padding="12,6" Margin="4"/>
