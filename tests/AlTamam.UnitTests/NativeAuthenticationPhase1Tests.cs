@@ -411,19 +411,20 @@ public sealed class NativeAuthenticationPhase1Tests
         Assert.True(await vm.LoginAsync("founder", "Abc123"));
         var revoke = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         backend.PendingRevoke = revoke;
+        using var cts = new CancellationTokenSource();
         Task invalidation;
         if (reason == "refresh-failed")
         {
             backend.PendingRefresh = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var refresh = backend.PendingRefresh;
-            invalidation = vm.RecordGenuineUserActivityAsync();
+            invalidation = vm.RecordGenuineUserActivityAsync(cts.Token);
             refresh.SetException(new System.IO.IOException("Refresh failed"));
         }
         else
         {
             var read = new TaskCompletionSource<NativeIdentity?>(TaskCreationOptions.RunContinuationsAsynchronously);
             backend.PendingResolve = read;
-            invalidation = vm.VerifyCurrentSessionAsync();
+            invalidation = vm.VerifyCurrentSessionAsync(cts.Token);
             if (reason == "read-failed") read.SetException(new System.IO.IOException("Read failed"));
             else if (reason == "expired") read.SetResult(null);
             else read.SetResult(new NativeIdentity("OTHER", "other", UserRole.Supervisor, "OTHER_NONCE"));
@@ -440,6 +441,7 @@ public sealed class NativeAuthenticationPhase1Tests
         await vm.RecordGenuineUserActivityAsync();
         Assert.Equal(1, backend.Revocations);
         Assert.Equal("NATIVE_NONCE", backend.LastRevokedNonce);
+        cts.Cancel();
         Assert.False(backend.LastRevokeTokenCancelled);
         if (cleanupFails) revoke.SetException(new System.IO.IOException("Cleanup failed"));
         else revoke.SetResult(true);
