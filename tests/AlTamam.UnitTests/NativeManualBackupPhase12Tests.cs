@@ -151,6 +151,45 @@ public sealed class NativeManualBackupPhase12Tests
         else Assert.False(review.IsOpen);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Backup_observer_failure_before_dispatch_does_not_claim_uncertainty(bool folderChange)
+    {
+        var backend=new Backend(); var review=new NativeManualBackupReview();
+        Assert.True(review.Open(backend,Actor,Snapshot,()=>Actor,()=>Snapshot,
+            folderChange?Path.Combine(Folder,"new"):null));
+        review.PropertyChanged+=(_,_)=>
+        {
+            if(review.IsBusy) throw new NativeBackupRejectedException();
+        };
+        await review.ConfirmAsync();
+        Assert.Equal(0,backend.Calls); Assert.False(review.IsBusy);
+        Assert.False(review.HasUnverifiedResult); Assert.True(review.NeedsReload);
+        Assert.NotEmpty(review.Error); Assert.True(review.Close());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Backup_snapshot_change_after_dispatch_retains_visible_uncertainty(bool lostReply)
+    {
+        var backend=new Backend(); var review=new NativeManualBackupReview();
+        var current=Snapshot;
+        Assert.True(review.Open(backend,Actor,Snapshot,()=>Actor,()=>current));
+        var pending=new TaskCompletionSource<NativeManualBackupReceipt>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.Pending=pending.Task;
+        var task=review.ConfirmAsync();
+        Assert.Equal(1,backend.Calls);
+        current=Snapshot with {Theme="dark"};
+        if(lostReply) pending.SetException(new IOException("Lost response"));
+        else pending.SetResult(Receipt(Folder));
+        await task;
+        Assert.True(review.HasUnverifiedResult); Assert.NotEmpty(review.Error);
+        Assert.Null(review.Receipt); Assert.False(review.CanClose);
+        Assert.False(review.CanConfirm); Assert.False(review.IsBusy);
+    }
+
     private sealed class Backend:INativeManualBackupBackend
     {
         public int Calls;
