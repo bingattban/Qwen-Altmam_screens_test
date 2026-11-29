@@ -21,7 +21,7 @@ public sealed class NativeSqlCipherDashboardReader(
     : INativeDashboardReader, INativeDashboardContinuationReader, INativePersonLookupReader, INativeAttendanceReviewBackend,
       INativeMonthlyAttendanceReader, INativeMonthlyCellDetailsReader, INativeClosedDayCorrectionBackend, INativeHistoricalRangeBackend, INativeAdministrativeCatchUpBackend, INativeClosedDayPolicyBackend,
       INativeMonthlyExcelExportBackend, INativeMonthlyExcelProgressBackend, INativePersonnelDirectoryReader,
-      INativePersonnelMutationBackend, INativePersonnelMovementBackend, INativeMovementArchiveBackend,
+      INativePersonnelMutationBackend, INativeCustomFieldValueReader, INativePersonnelMovementBackend, INativeMovementArchiveBackend,
       INativeRosterRemovalBackend, INativePersonnelSeparationBackend, INativeSeparationArchiveBackend, INativeArchivedReturnBackend, INativeSiteCatalogBackend, INativeStatusCatalogBackend, INativeSiteRetirementBackend, INativeBulkInternalTransferBackend, INativeBulkExternalTransferBackend, INativeExcelPersonnelImportBackend,
       INativeImportOutcomeHistoryBackend, INativePersonnelReportReader, INativeHistoricalPeriodReader,
       INativePersonnelGroupReportReader, INativePersonnelGroupExcelBackend, INativeIndividualExcelBackend, INativeAuditReader, INativeAuditDetailReader, INativeAuditEditBackend, INativeAuditHistoryReader, INativeAccountReader, INativeAccountCreateBackend, INativeAccountLifecycleBackend, INativeSettingsOverviewReader, INativeManualBackupBackend, INativeBackupScheduleBackend, INativeMonthlyExportScheduleBackend, INativeAttendanceClockBackend, INativeDefaultStatusBackend, INativeBackupInspectionBackend, INativeProgramDiagnosticsBackend, INativeThemeBackend, INativeRosterLayoutReader, INativeRosterColumnMutationBackend, INativeAttendanceDraftReader, INativeAttendanceDraftWriter, INativeAttendanceDraftDeleter
@@ -3446,6 +3446,45 @@ public sealed class NativeSqlCipherDashboardReader(
             filter.SiteId, filter.SearchTerm, filter.OrganizationalStatus,
             filter.Page, RequiredNumber(data, "total"),
             RequiredBoolean(data, "hasNext"), cols, rows);
+    }
+
+    // Canonical summary contains the visible active non-system custom fields.
+    // Use stable IDs and revision, never the display rank or projected grid position.
+    public async Task<NativeCustomFieldValueSnapshot> ReadCustomFieldValuesAsync(
+        NativeIdentity actor,string personId,long expectedRevision,CancellationToken ct=default)
+    {
+        using var nativeOperation = operations.Enter();
+        if(string.IsNullOrWhiteSpace(personId) || personId.Length is <2 or >128 ||
+            personId!=personId.Trim() || personId.Any(char.IsControl) || expectedRevision<1)
+            throw new InvalidDataException("Invalid custom value request.");
+        await VerifyPersonnelManagerAsync(actor,ct).ConfigureAwait(false);
+        var principal=await ResolveSitesPrincipalAsync(actor,ct).ConfigureAwait(false);
+        using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct,principal.SessionRevocation);
+        lifetime.Token.ThrowIfCancellationRequested();
+        var response=await new PersonRosterService(database)
+            .GetPersonSummaryAsync(new JsonObject{["personId"]=personId},lifetime.Token).ConfigureAwait(false);
+        await VerifyPersonnelManagerAsync(actor,lifetime.Token).ConfigureAwait(false);
+        lifetime.Token.ThrowIfCancellationRequested();
+        var data=RequiredObject(response,"GetPersonSummary(custom values)");
+        var definitions=RequiredArray(data,"customColumns");
+        var values=RequireObject(data["customFields"]);
+        if(definitions.Count>64 || values.Count>64)
+            throw new InvalidDataException("Unbounded custom field response.");
+        var fields=definitions.Select(node=>
+        {
+            var column=RequireObject(node);
+            string id=RequiredText(column,"columnId");
+            return new NativeCustomFieldValue(id,RequiredText(column,"caption"),
+                checked((int)RequiredNumber(column,"fieldType")),
+                checked((int)RequiredNumber(column,"displayOrder")),
+                values[id]?.GetValue<string>()??"");
+        }).ToArray();
+        if(values.Any(pair=>!fields.Any(field=>field.ColumnId==pair.Key)))
+            throw new InvalidDataException("Unexpected custom value identifier.");
+        return NativeCustomFieldValueSnapshot.Freeze(actor,personId,expectedRevision,
+            RequiredText(data,"personId"),RequiredNumber(data,"revision"),
+            RequiredText(data,"displayName"),RequiredText(data,"serviceNumberA"),
+            RequiredBoolean(data,"active"),checked((int)RequiredNumber(data,"organizationalStatus")),fields);
     }
 
     public async Task<NativePersonnelProfile> ReadProfileAsync(
