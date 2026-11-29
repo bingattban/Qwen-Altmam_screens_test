@@ -182,6 +182,114 @@ public sealed class NativeExcelPersonnelImportPhase8Tests
         }
     }
 
+    [Theory]
+    [InlineData("preview", "clear")]
+    [InlineData("preview", "session")]
+    [InlineData("preview", "cancel")]
+    [InlineData("commit", "clear")]
+    [InlineData("commit", "session")]
+    [InlineData("commit", "cancel")]
+    public async Task Import_rechecks_admission_after_notification(string action, string change)
+    {
+        var backend = new FakeBackend { NewSites = true, SimilarNames = true };
+        NativeIdentity? actor = Manager;
+        var vm = Create(backend, () => actor);
+        vm.Open();
+        if (action == "commit")
+        {
+            await vm.LoadWorkbookAsync("كشف.xlsx", Workbook());
+            vm.ReviewedPeopleAndIssues = true;
+            vm.ApproveCreatingSites = true;
+            vm.AcknowledgeSimilarNames = true;
+            Assert.True(vm.CanCommit);
+        }
+        int stages = backend.StageCalls;
+        using var ct = new CancellationTokenSource();
+        bool observed = false;
+        vm.PropertyChanged += (_, _) =>
+        {
+            if (observed || !vm.IsBusy) return;
+            observed = true;
+            if (change == "clear") vm.ForceCancel();
+            else if (change == "session") actor = Manager with { SessionNonce = "NEW" };
+            else ct.Cancel();
+        };
+        if (action == "preview") await vm.LoadWorkbookAsync("كشف.xlsx", Workbook(), ct.Token);
+        else await vm.ConfirmAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(stages, backend.StageCalls);
+        Assert.Equal(0, backend.CommitCalls);
+        Assert.False(vm.IsBusy);
+        Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Review); Assert.Null(vm.Receipt);
+        Assert.False(vm.ReviewedPeopleAndIssues);
+        Assert.False(vm.ApproveCreatingSites);
+        Assert.False(vm.AcknowledgeSimilarNames);
+        Assert.False(vm.CanCommit);
+        if (change == "cancel") { Assert.True(vm.IsOpen); vm.Close(); }
+        Assert.False(vm.IsOpen);
+        actor = Manager;
+        vm.Open();
+        Assert.True(vm.IsOpen);
+    }
+
+    [Theory]
+    [InlineData("close")]
+    [InlineData("reopen")]
+    [InlineData("session")]
+    [InlineData("mode")]
+    [InlineData("mode-revert")]
+    [InlineData("new-file")]
+    [InlineData("invalid-file")]
+    public async Task Workbook_picker_selection_is_bound_to_original_opening(string change)
+    {
+        var backend = new FakeBackend();
+        NativeIdentity? actor = Manager;
+        var vm = Create(backend, () => actor);
+        Assert.Null(vm.CaptureWorkbookSelection());
+        vm.Open();
+        var selection = vm.CaptureWorkbookSelection();
+        Assert.NotNull(selection);
+        Assert.True(selection!());
+        switch (change)
+        {
+            case "close": vm.Close(); break;
+            case "reopen": vm.Close(); vm.Open(); break;
+            case "session": actor = Manager with { SessionNonce = "NEW" }; break;
+            case "mode": vm.ImportAllSheets = true; break;
+            case "mode-revert": vm.ImportAllSheets = true; vm.ImportAllSheets = false; break;
+            case "new-file": await vm.LoadWorkbookAsync("كشف.xlsx", Workbook()); break;
+            case "invalid-file": await vm.LoadWorkbookAsync("unsafe.xls", Workbook()); break;
+        }
+        Assert.False(selection());
+        Assert.Equal(change == "new-file" ? 1 : 0, backend.StageCalls);
+        Assert.Equal(0, backend.CommitCalls);
+    }
+
+    [Fact]
+    public async Task Late_import_receipt_cannot_repaint_closed_dialog()
+    {
+        var backend = new FakeBackend();
+        var vm = Create(backend, () => Manager);
+        vm.Open();
+        await vm.LoadWorkbookAsync("كشف.xlsx", Workbook());
+        vm.ReviewedPeopleAndIssues = true;
+        var pending = new TaskCompletionSource<NativeExcelImportReceipt>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.CommitPending = pending.Task;
+        var task = vm.ConfirmAsync();
+        Assert.Equal(1, backend.CommitCalls);
+        vm.ForceCancel();
+        // Original session remains locked after an actually dispatched write.
+        vm.Open();
+        Assert.False(vm.IsOpen);
+        pending.SetResult(new("IMP-001", 1, 0, 0, 0, "2026-11-23T16:00:00Z"));
+        await task;
+        Assert.False(vm.IsOpen); Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Review); Assert.Null(vm.Receipt);
+        vm.Open(); Assert.False(vm.IsOpen);
+    }
+
     private sealed class FakeBackend : INativeExcelPersonnelImportBackend
     {
         public int StageCalls, CommitCalls;
@@ -189,6 +297,7 @@ public sealed class NativeExcelPersonnelImportPhase8Tests
         public bool NewSites, SimilarNames, ForbiddenCustomUpdates;
         public bool LostReceipt, ForgeReceipt;
         public Task<NativeExcelImportReview>? Pending;
+        public Task<NativeExcelImportReceipt>? CommitPending;
         public NativeExcelImportReview Make(string fileName)
         {
             int count = NewCountOverride >= 0 ? NewCountOverride : 1;
@@ -223,7 +332,7 @@ public sealed class NativeExcelPersonnelImportPhase8Tests
         {
             CommitCalls++;
             if (LostReceipt) throw new IOException("Commit response missing");
-            return Task.FromResult(new NativeExcelImportReceipt(
+            return CommitPending ?? Task.FromResult(new NativeExcelImportReceipt(
                 ForgeReceipt ? "IMP-OTHER" : "IMP-001",
                 reviewed.NewCount + (ForgeReceipt ? 2 : 0),
                 reviewed.RejectedCount,
