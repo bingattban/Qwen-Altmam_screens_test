@@ -95,8 +95,8 @@ def check_all(files):
     ):
         need("integration", token)
 
-    files("tests", "Status_catalogue_confirmation_rechecks_admission")
-    confirmation = check_all["vm"].split("public async Task ConfirmAsync(", 1)[-1].split("public void ", 1)[0]
+    need("tests", "Status_catalogue_confirmation_rechecks_admission")
+    confirmation = files["vm"].split("public async Task ConfirmAsync(", 1)[-1].split("public void ", 1)[0]
     ordered = ("Notify();", "if (version != _generation) return;",
                "if (!CanRead) { ForceCancel(); return; }",
                "if (linked.IsCancellationRequested || !ReferenceEquals(_reviewDraft, draft)",
