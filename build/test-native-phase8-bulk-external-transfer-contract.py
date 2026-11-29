@@ -114,6 +114,25 @@ def errors_in(files):
         "public void ForceCancel()"
     ):
         check("vm", snippet)
+    for method, boundary, ordered in (
+        ("PreviewAsync", "public async Task ConfirmAsync", (
+            "Notify();", "if (version != _generation) return;",
+            "if (!IsOriginalContextValid()) { ForceCancel(); return; }",
+            "if (linked.IsCancellationRequested) return;",
+            "await _backend.PreviewExternalBatchAsync(")),
+        ("ConfirmAsync", "public void Close()", (
+            "Notify();", "if (version != _generation) return;",
+            "if (!IsOriginalContextValid() || linked.IsCancellationRequested ||",
+            "_attempted = true;", "await _backend.CommitExternalBatchAsync(")),
+    ):
+        body=files["vm"].split("public async Task "+method+"(",1)[-1].split(boundary,1)[0]
+        positions=[body.find(token) for token in ordered]
+        if min(positions)<0 or positions!=sorted(positions):
+            errors.append("Bulk "+method+" admission order invalid")
+    check("vm","openGeneration == _openGeneration && CanEdit")
+    check("vm","++_openGeneration;")
+    check("tests","External_batch_admission_rechecks_after_notification")
+    check("tests","External_stale_option_cannot_revoke_new_review")
     if files["vm"].count("await _backend.CommitExternalBatchAsync(") != 1:
         errors.append("vm: there must be exactly ONE atomic original commit")
 
@@ -202,6 +221,10 @@ if __name__ == "__main__":
         ("lifecycle", "USER_LIFECYCLE_SUSPEND"),
         ("vm", "_accountAcknowledged"),
         ("vm", "_attempted = true"),
+        ("vm", "if (!IsOriginalContextValid() || linked.IsCancellationRequested ||"),
+        ("vm", "openGeneration == _openGeneration && CanEdit"),
+        ("tests", "External_batch_admission_rechecks_after_notification"),
+        ("tests", "External_stale_option_cannot_revoke_new_review"),
         ("admin", "BulkExternalMovement.AttachBackend("),
         ("shell", "Administration.BulkExternalMovement.ForceCancel()"),
         ("xaml", 'IsChecked="{Binding AccountSuspensionAcknowledged, Mode=TwoWay'),
