@@ -147,7 +147,7 @@ public sealed class NativePersonnelMutationViewModel : INotifyPropertyChanged
 
     public async Task PreviewAsync(CancellationToken ct = default)
     {
-        if (!CanPreview || _backend is null || _actor is not { } actor) return;
+        if (!CanPreview || _backend is null || _actor is not { } actor || ct.IsCancellationRequested) return;
         var draft = CurrentDraft();
         if (draft is null)
         {
@@ -165,9 +165,12 @@ public sealed class NativePersonnelMutationViewModel : INotifyPropertyChanged
         _error = "";
         _preview = null;
         _approvedDraft = null;
-        Notify();
         try
         {
+            Notify();
+            if (version != _generation) return;
+            if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested || CurrentDraft() != draft) return;
             var authoritative = await _backend.PreviewAsync(actor, draft, linked.Token);
             if (version != _generation || linked.IsCancellationRequested) return;
             if (!IsOriginalContextValid())
@@ -193,7 +196,7 @@ public sealed class NativePersonnelMutationViewModel : INotifyPropertyChanged
             {
                 _busy = false;
                 _pending = null;
-                Notify();
+                if (!IsOriginalContextValid()) ForceCancel(); else Notify();
             }
         }
     }
@@ -201,27 +204,37 @@ public sealed class NativePersonnelMutationViewModel : INotifyPropertyChanged
     public async Task ConfirmAsync(CancellationToken ct = default)
     {
         if (!CanConfirm || _backend is null ||
-            _actor is not { } actor || _preview is not { } preview)
+            _actor is not { } actor || _preview is not { } preview || ct.IsCancellationRequested)
             return;
         int version = ++_generation;
         _pending?.Cancel();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending = linked;
         _busy = true;
-        _writeAttempted = true;
         _error = "";
         string operationId = Guid.NewGuid().ToString("N");
-        Notify();
         try
         {
+            Notify();
+            if (version != _generation) return;
+            if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested || !ReferenceEquals(_preview, preview) || _approvedDraft is null ||
+                CurrentDraft() != _approvedDraft || preview.RequiresIdentityResolution || preview.CandidateCount != 0)
+            {
+                _preview = null; _approvedDraft = null;
+                _error = "ألغي التأكيد قبل إرسال العملية؛ أعد المعاينة.";
+                return;
+            }
+            _writeAttempted = true; // Only immediately before the canonical write.
             // Canonical service stores the durable idempotency receipt.
             // A lost reply does not authorize a second operationId or retry.
             var receipt = await _backend.CommitAsync(actor, preview, operationId, linked.Token);
-            if (version != _generation || linked.IsCancellationRequested ||
-                !IsOriginalContextValid())
+            if (version != _generation) return;
+            if (linked.IsCancellationRequested || !IsOriginalContextValid())
             {
-                _unverified = true;
                 _unverifiedActor = actor;
+                _unverified = true;
+                if (!IsOriginalContextValid()) ForceCancel();
                 return;
             }
             if (receipt.IsCreate != preview.Draft.IsCreate ||
@@ -239,6 +252,13 @@ public sealed class NativePersonnelMutationViewModel : INotifyPropertyChanged
         {
             if (version == _generation)
             {
+                if (!IsOriginalContextValid()) { ForceCancel(); return; }
+                if (!_writeAttempted)
+                {
+                    _preview = null; _approvedDraft = null;
+                    _error = "ألغي التأكيد قبل إرسال العملية؛ أعد المعاينة.";
+                    return;
+                }
                 _unverified = true;
                 _unverifiedActor = actor;
                 _preview = null;

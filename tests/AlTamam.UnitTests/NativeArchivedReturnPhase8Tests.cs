@@ -192,6 +192,65 @@ public sealed class NativeArchivedReturnPhase8Tests
         Assert.Single(backend.OperationIds);
     }
 
+    [Theory]
+    [InlineData("preview", "clear")]
+    [InlineData("preview", "session")]
+    [InlineData("preview", "row")]
+    [InlineData("preview", "cancel")]
+    [InlineData("confirm", "clear")]
+    [InlineData("confirm", "session")]
+    [InlineData("confirm", "row")]
+    [InlineData("confirm", "cancel")]
+    public async Task Archived_return_rechecks_admission_after_notification(string action, string change)
+    {
+        var backend = new FakeBackend();
+        NativeIdentity? actor = Manager;
+        var row = Archived();
+        bool current = true;
+        var vm = Create(backend, () => actor, r => current && ReferenceEquals(r, row));
+        vm.Open(row, Sites);
+        vm.SelectedSiteId = "SITE-RETURN";
+        if (action == "confirm")
+        {
+            await vm.PreviewAsync();
+            vm.IdentityConfirmed = true;
+            Assert.True(vm.CanConfirm);
+        }
+        else Assert.True(vm.CanPreview);
+        int previews = backend.Previews;
+        using var ct = new CancellationTokenSource();
+        bool observed = false;
+        vm.PropertyChanged += (_, _) =>
+        {
+            if (observed || !vm.IsBusy) return;
+            observed = true;
+            if (change == "clear") vm.ForceCancel();
+            else if (change == "session") actor = Manager with { SessionNonce = "NEW" };
+            else if (change == "row") current = false;
+            else ct.Cancel();
+        };
+        if (action == "preview") await vm.PreviewAsync(ct.Token);
+        else await vm.ConfirmAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Equal(previews, backend.Previews);
+        Assert.Equal(0, backend.Writes);
+        Assert.False(vm.IsBusy);
+        Assert.False(vm.HasUnverifiedCommit);
+        Assert.Null(vm.Preview);
+        Assert.Null(vm.Receipt);
+        Assert.False(vm.CanConfirm);
+        if (change == "cancel")
+        {
+            Assert.True(vm.IsOpen);
+            vm.Close();
+        }
+        Assert.False(vm.IsOpen);
+        actor = Manager;
+        current = true;
+        vm.Open(row, Sites);
+        Assert.True(vm.IsOpen);
+    }
+
     private sealed class FakeBackend : INativeArchivedReturnBackend
     {
         public int Previews, Writes;

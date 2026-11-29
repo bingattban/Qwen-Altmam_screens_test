@@ -134,7 +134,7 @@ public sealed class NativeArchivedReturnViewModel : INotifyPropertyChanged
 
     public async Task PreviewAsync(CancellationToken ct = default)
     {
-        if (!CanPreview || _backend is null || _actor is not { } actor)
+        if (!CanPreview || _backend is null || _actor is not { } actor || ct.IsCancellationRequested)
         {
             if (_open && _preview is null)
             {
@@ -154,9 +154,12 @@ public sealed class NativeArchivedReturnViewModel : INotifyPropertyChanged
         _approvedDraft = null;
         _identityConfirmed = false;
         _error = "";
-        Notify();
         try
         {
+            Notify();
+            if (version != _generation) return;
+            if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested || CurrentDraft() != draft) return;
             NativeArchivedReturnPreview result =
                 await _backend.PreviewReturnAsync(actor, draft, linked.Token);
             if (version != _generation || linked.IsCancellationRequested) return;
@@ -184,7 +187,7 @@ public sealed class NativeArchivedReturnViewModel : INotifyPropertyChanged
             {
                 _pending = null;
                 _busy = false;
-                Notify();
+                if (!IsOriginalContextValid()) ForceCancel(); else Notify();
             }
         }
     }
@@ -192,26 +195,37 @@ public sealed class NativeArchivedReturnViewModel : INotifyPropertyChanged
     public async Task ConfirmAsync(CancellationToken ct = default)
     {
         if (!CanConfirm || _backend is null || _actor is not { } actor ||
-            _preview is not { } preview)
+            _preview is not { } preview || ct.IsCancellationRequested)
             return;
         int version = ++_generation;
         _pending?.Cancel();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _pending = linked;
-        _attempted = true; // Set BEFORE first awaited write, never reset to retry.
         _busy = true;
         _error = "";
         string operationId = Guid.NewGuid().ToString("N");
-        Notify();
         try
         {
+            Notify();
+            if (version != _generation) return;
+            if (!IsOriginalContextValid()) { ForceCancel(); return; }
+            if (linked.IsCancellationRequested || !ReferenceEquals(_preview, preview) || _approvedDraft is null ||
+                CurrentDraft() != _approvedDraft || !_identityConfirmed || HasNumberConflict ||
+                SelectedCandidate(preview, _approvedDraft) is null)
+            {
+                _preview = null; _approvedDraft = null; _identityConfirmed = false;
+                _error = "ألغي التأكيد قبل إرسال العملية؛ أعد المعاينة.";
+                return;
+            }
+            _attempted = true; // Only immediately before the canonical write.
             NativeArchivedReturnReceipt receipt = await _backend.CommitReturnAsync(
                 actor, preview, operationId, linked.Token);
-            if (version != _generation || linked.IsCancellationRequested ||
-                !IsOriginalContextValid())
+            if (version != _generation) return;
+            if (linked.IsCancellationRequested || !IsOriginalContextValid())
             {
                 _uncertainActor = actor;
                 _uncertain = true;
+                if (!IsOriginalContextValid()) ForceCancel();
                 return;
             }
             if (!receipt.Returned || receipt.PersonId != preview.Draft.PersonId ||
@@ -230,6 +244,13 @@ public sealed class NativeArchivedReturnViewModel : INotifyPropertyChanged
         {
             if (version == _generation)
             {
+                if (!IsOriginalContextValid()) { ForceCancel(); return; }
+                if (!_attempted)
+                {
+                    _preview = null; _approvedDraft = null; _identityConfirmed = false;
+                    _error = "ألغي التأكيد قبل إرسال العملية؛ أعد المعاينة.";
+                    return;
+                }
                 _uncertainActor = actor;
                 _uncertain = true;
                 _preview = null;
