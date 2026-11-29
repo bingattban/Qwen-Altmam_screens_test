@@ -147,145 +147,168 @@ public sealed class BridgeSharedServices
 
         string normalized = NormalizeUsername(username);
         DateTimeOffset nowUtc = _time.GetUtcNow();
-        return await _db.ExecuteInWriteTransactionAsync(async (connection, tx) =>
+        string? attemptedNonce = null;
+        try
         {
-            using var find = connection.CreateCommand();
-            find.Transaction = tx;
-            find.CommandText = """
-                SELECT u.UserId,u.Username,u.Role,u.CredentialHash,u.PasswordSalt,
-                       u.ActiveFlag,u.LockedUntilUtc,u.FailedLoginCount,
-                       CASE WHEN u.Role=1 THEN 1
-                            WHEN u.LinkedPersonId IS NOT NULL AND EXISTS(
-                                SELECT 1 FROM Persons p
-                                WHERE p.PersonId=u.LinkedPersonId AND p.ActiveFlag=1
-                                  AND p.OrganizationalStatus=1) THEN 1
-                            ELSE 0 END
-                FROM Users u WHERE u.NormalizedUsername=$u;
-                """;
-            find.Parameters.AddWithValue("$u", normalized);
-            using SqliteDataReader reader = await find.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
-                return ((BridgePrincipal?)null, Error(BridgeErrorCodes.Unauthorized, "بيانات الدخول غير صحيحة."));
-
-            var userId = reader.GetString(0);
-            var storedName = reader.GetString(1);
-            var role = (UserRole)reader.GetInt32(2);
-            var hash = reader.GetString(3);
-            var salt = reader.GetString(4);
-            bool active = Convert.ToInt32(reader.GetValue(5)) == 1;
-            string? lockedUntil = reader.IsDBNull(6) ? null : reader.GetString(6);
-            int failureCount = reader.GetInt32(7);
-            bool eligibleForRoster = reader.GetInt32(8) == 1;
-            reader.Close();
-
-            if (!active)
-                return (null, Error(BridgeErrorCodes.Unauthorized, "الحساب معطّل."));
-            // Defense in depth for old/corrupt lifecycle state: personnel exit
-            // must NEVER leave an active account or a reusable session behind.
-            // Founder role remains separately governed to prevent accidental
-            // permanent loss of the only GeneralAdmin (03.13 policy conflict).
-            if (!eligibleForRoster)
+            return await _db.ExecuteInWriteTransactionAsync(async (connection, tx) =>
             {
-                using var suspend = connection.CreateCommand();
-                suspend.Transaction = tx;
-                suspend.CommandText = """
-                    UPDATE Users SET ActiveFlag=0,RowVersion=RowVersion+1,
-                        FailedLoginCount=0,LockedUntilUtc=NULL
-                    WHERE UserId=$user AND Role<>1 AND ActiveFlag=1;
-                    UPDATE UserSessions SET RevokedFlag=1
-                    WHERE UserId=$user AND RevokedFlag=0;
+                using var find = connection.CreateCommand();
+                find.Transaction = tx;
+                find.CommandText = """
+                    SELECT u.UserId,u.Username,u.Role,u.CredentialHash,u.PasswordSalt,
+                           u.ActiveFlag,u.LockedUntilUtc,u.FailedLoginCount,
+                           CASE WHEN u.Role=1 THEN 1
+                                WHEN u.LinkedPersonId IS NOT NULL AND EXISTS(
+                                    SELECT 1 FROM Persons p
+                                    WHERE p.PersonId=u.LinkedPersonId AND p.ActiveFlag=1
+                                      AND p.OrganizationalStatus=1) THEN 1
+                                ELSE 0 END
+                    FROM Users u WHERE u.NormalizedUsername=$u;
                     """;
-                suspend.Parameters.AddWithValue("$user",userId);
-                await suspend.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-                await BridgeAuditWriter.WriteAsync(connection,tx,_time,
-                    "USER_LIFECYCLE_SUSPEND_GUARD",
-                    "تعطيل حساب لا يرتبط بفرد نشط في القوة",
-                    "USR-SYSTEM","النظام","النظام","User",userId,storedName,
-                    new JsonObject{["active"]=true}.ToJsonString(),
-                    new JsonObject{["active"]=false,["reason"]="inactive-or-missing-roster"}.ToJsonString(),
-                    "رفض تسجيل الدخول وإلغاء الجلسات بسبب انتهاء أهلية الفرد",
-                    "اكتشاف حساب مرتبط بفرد غير نشط",
-                    _time.GetLocalNow().ToString("yyyy-MM-dd"),
-                    Guid.NewGuid().ToString("N"),ct).ConfigureAwait(false);
-                return (null,Error(BridgeErrorCodes.Unauthorized,
-                    "الفرد المرتبط بالحساب غير نشط؛ عُطّل الحساب ويلزم تفعيله مجدداً من الإدارة."));
-            }
-            if (lockedUntil is not null && DateTimeOffset.TryParse(lockedUntil, out DateTimeOffset lockEnd) && lockEnd > nowUtc)
-                return (null, Error(BridgeErrorCodes.Unauthorized, "الحساب مقفل مؤقتاً بعد محاولات فاشلة متكررة."));
+                find.Parameters.AddWithValue("$u", normalized);
+                using SqliteDataReader reader = await find.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+                    return ((BridgePrincipal?)null, Error(BridgeErrorCodes.Unauthorized, "بيانات الدخول غير صحيحة."));
 
-            if (!PasswordSecurity.VerifyPassword(password, hash, salt))
-            {
-                // Temporary lockouts are recoverable: once a 15-minute
-                // cooldown expires the next wrong attempt starts at 1/5, not
-                // an immediate new lock. Use injected TimeProvider instead
-                // of SQLite's unrelated wall clock.
-                bool cooldownPassed = lockedUntil is not null &&
-                    DateTimeOffset.TryParse(lockedUntil,out DateTimeOffset lastLockEnd) &&
-                    lastLockEnd <= nowUtc;
-                int failures = cooldownPassed ? 1 : failureCount + 1;
-                string? until = failures >= 5 ? nowUtc.AddMinutes(15).ToString("O") : null;
-                using var fail = connection.CreateCommand();
-                fail.Transaction = tx;
-                fail.CommandText = """
-                    UPDATE Users SET FailedLoginCount=$failures,
-                        LockedUntilUtc=$until WHERE UserId=$id;
-                    INSERT INTO FailedLoginEvents (UsernameAttempted,AttemptedAtUtc,FailureReason)
-                    VALUES ($u,$now,'bad-password');
-                    """;
-                fail.Parameters.AddWithValue("$id",userId);
-                fail.Parameters.AddWithValue("$u",normalized);
-                fail.Parameters.AddWithValue("$now",nowUtc.ToString("O"));
-                fail.Parameters.AddWithValue("$failures",failures);
-                fail.Parameters.AddWithValue("$until",(object?)until ?? DBNull.Value);
-                await fail.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                var userId = reader.GetString(0);
+                var storedName = reader.GetString(1);
+                var role = (UserRole)reader.GetInt32(2);
+                var hash = reader.GetString(3);
+                var salt = reader.GetString(4);
+                bool active = Convert.ToInt32(reader.GetValue(5)) == 1;
+                string? lockedUntil = reader.IsDBNull(6) ? null : reader.GetString(6);
+                int failureCount = reader.GetInt32(7);
+                bool eligibleForRoster = reader.GetInt32(8) == 1;
+                reader.Close();
+
+                if (!active)
+                    return (null, Error(BridgeErrorCodes.Unauthorized, "الحساب معطّل."));
+                // Defense in depth for old/corrupt lifecycle state: personnel exit
+                // must NEVER leave an active account or a reusable session behind.
+                // Founder role remains separately governed to prevent accidental
+                // permanent loss of the only GeneralAdmin (03.13 policy conflict).
+                if (!eligibleForRoster)
+                {
+                    using var suspend = connection.CreateCommand();
+                    suspend.Transaction = tx;
+                    suspend.CommandText = """
+                        UPDATE Users SET ActiveFlag=0,RowVersion=RowVersion+1,
+                            FailedLoginCount=0,LockedUntilUtc=NULL
+                        WHERE UserId=$user AND Role<>1 AND ActiveFlag=1;
+                        UPDATE UserSessions SET RevokedFlag=1
+                        WHERE UserId=$user AND RevokedFlag=0;
+                        """;
+                    suspend.Parameters.AddWithValue("$user",userId);
+                    await suspend.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                    await BridgeAuditWriter.WriteAsync(connection,tx,_time,
+                        "USER_LIFECYCLE_SUSPEND_GUARD",
+                        "تعطيل حساب لا يرتبط بفرد نشط في القوة",
+                        "USR-SYSTEM","النظام","النظام","User",userId,storedName,
+                        new JsonObject{["active"]=true}.ToJsonString(),
+                        new JsonObject{["active"]=false,["reason"]="inactive-or-missing-roster"}.ToJsonString(),
+                        "رفض تسجيل الدخول وإلغاء الجلسات بسبب انتهاء أهلية الفرد",
+                        "اكتشاف حساب مرتبط بفرد غير نشط",
+                        _time.GetLocalNow().ToString("yyyy-MM-dd"),
+                        Guid.NewGuid().ToString("N"),ct).ConfigureAwait(false);
+                    return (null,Error(BridgeErrorCodes.Unauthorized,
+                        "الفرد المرتبط بالحساب غير نشط؛ عُطّل الحساب ويلزم تفعيله مجدداً من الإدارة."));
+                }
+                if (lockedUntil is not null && DateTimeOffset.TryParse(lockedUntil, out DateTimeOffset lockEnd) && lockEnd > nowUtc)
+                    return (null, Error(BridgeErrorCodes.Unauthorized, "الحساب مقفل مؤقتاً بعد محاولات فاشلة متكررة."));
+
+                if (!PasswordSecurity.VerifyPassword(password, hash, salt))
+                {
+                    // Temporary lockouts are recoverable: once a 15-minute
+                    // cooldown expires the next wrong attempt starts at 1/5, not
+                    // an immediate new lock. Use injected TimeProvider instead
+                    // of SQLite's unrelated wall clock.
+                    bool cooldownPassed = lockedUntil is not null &&
+                        DateTimeOffset.TryParse(lockedUntil,out DateTimeOffset lastLockEnd) &&
+                        lastLockEnd <= nowUtc;
+                    int failures = cooldownPassed ? 1 : failureCount + 1;
+                    string? until = failures >= 5 ? nowUtc.AddMinutes(15).ToString("O") : null;
+                    using var fail = connection.CreateCommand();
+                    fail.Transaction = tx;
+                    fail.CommandText = """
+                        UPDATE Users SET FailedLoginCount=$failures,
+                            LockedUntilUtc=$until WHERE UserId=$id;
+                        INSERT INTO FailedLoginEvents (UsernameAttempted,AttemptedAtUtc,FailureReason)
+                        VALUES ($u,$now,'bad-password');
+                        """;
+                    fail.Parameters.AddWithValue("$id",userId);
+                    fail.Parameters.AddWithValue("$u",normalized);
+                    fail.Parameters.AddWithValue("$now",nowUtc.ToString("O"));
+                    fail.Parameters.AddWithValue("$failures",failures);
+                    fail.Parameters.AddWithValue("$until",(object?)until ?? DBNull.Value);
+                    await fail.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                    await BridgeAuditWriter.WriteAsync(connection,tx,_time,
+                        "AUTH_LOGIN_FAILED","محاولة دخول بكلمة مرور غير صحيحة",
+                        userId,storedName,null,"User",userId,storedName,
+                        new JsonObject{["failedAttempts"]=failureCount}.ToJsonString(),
+                        new JsonObject{["failedAttempts"]=failures,["lockedUntilUtc"]=until}.ToJsonString(),
+                        "لم يتم تسجيل الدخول","bad-password",
+                        _time.GetLocalNow().ToString("yyyy-MM-dd"),
+                        Guid.NewGuid().ToString("N"),ct).ConfigureAwait(false);
+                    return (null, Error(BridgeErrorCodes.Unauthorized, "بيانات الدخول غير صحيحة."));
+                }
+
+                // A second login cannot replace or preserve a currently signed-in
+                // user's session. Log out explicitly, or let 300s inactivity expire.
+                using(var existing=connection.CreateCommand())
+                {
+                    existing.Transaction=tx;
+                    existing.CommandText="""
+                        SELECT EXISTS(SELECT 1 FROM UserSessions
+                          WHERE RevokedFlag=0 AND ExpiresAtUtc>$now);
+                        """;
+                    existing.Parameters.AddWithValue("$now",nowUtc.ToString("O"));
+                    if(Convert.ToInt32(await existing.ExecuteScalarAsync(ct).ConfigureAwait(false))!=0)
+                        return (null, Error(BridgeErrorCodes.Unauthorized,
+                            "توجد جلسة مستخدم نشطة. لتغيير الحساب سجّل الخروج أولاً."));
+                }
+                string nonce = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+                DateTimeOffset expiry = nowUtc.AddMinutes(5);
+                using var session = connection.CreateCommand();
+                session.Transaction = tx;
+                session.CommandText = @"INSERT INTO UserSessions (SessionNonce, UserId, Role, IssuedAtUtc, ExpiresAtUtc, RevokedFlag)
+                                        VALUES ($n, $id, $role, $now, $exp, 0);
+                                        UPDATE Users SET FailedLoginCount = 0, LockedUntilUtc = NULL WHERE UserId = $id;";
+                session.Parameters.AddWithValue("$n", nonce);
+                session.Parameters.AddWithValue("$id", userId);
+                session.Parameters.AddWithValue("$role", (int)role);
+                session.Parameters.AddWithValue("$now", nowUtc.ToString("O"));
+                session.Parameters.AddWithValue("$exp", expiry.ToString("O"));
+                await session.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                // Only track a nonce after its insert succeeds. An earlier failure
+                // cannot accidentally revoke an unrelated, previously active nonce.
+                attemptedNonce = nonce;
                 await BridgeAuditWriter.WriteAsync(connection,tx,_time,
-                    "AUTH_LOGIN_FAILED","محاولة دخول بكلمة مرور غير صحيحة",
+                    "AUTH_LOGIN_SUCCESS","تسجيل دخول ناجح",
                     userId,storedName,null,"User",userId,storedName,
-                    new JsonObject{["failedAttempts"]=failureCount}.ToJsonString(),
-                    new JsonObject{["failedAttempts"]=failures,["lockedUntilUtc"]=until}.ToJsonString(),
-                    "لم يتم تسجيل الدخول","bad-password",
-                    _time.GetLocalNow().ToString("yyyy-MM-dd"),
+                    null,new JsonObject{["role"]=role.ToString()}.ToJsonString(),
+                    "بدأت جلسة محلية مصرح بها دون حفظ رمز الجلسة أو كلمة المرور",
+                    null,_time.GetLocalNow().ToString("yyyy-MM-dd"),
                     Guid.NewGuid().ToString("N"),ct).ConfigureAwait(false);
-                return (null, Error(BridgeErrorCodes.Unauthorized, "بيانات الدخول غير صحيحة."));
-            }
 
-            // A second login cannot replace or preserve a currently signed-in
-            // user's session. Log out explicitly, or let 300s inactivity expire.
-            using(var existing=connection.CreateCommand())
+                return (new BridgePrincipal(userId, storedName, role, nonce), (BridgeResponse?)null);
+            }, ct).ConfigureAwait(false);
+        }
+        catch (Exception issuanceFailure) when (attemptedNonce is not null)
+        {
+            // The original transaction has already unwound and released its
+            // write gate. A failed commit/response is not proof of rollback.
+            // Revoke only this attempt, independently of caller cancellation.
+            try
             {
-                existing.Transaction=tx;
-                existing.CommandText="""
-                    SELECT EXISTS(SELECT 1 FROM UserSessions
-                      WHERE RevokedFlag=0 AND ExpiresAtUtc>$now);
-                    """;
-                existing.Parameters.AddWithValue("$now",nowUtc.ToString("O"));
-                if(Convert.ToInt32(await existing.ExecuteScalarAsync(ct).ConfigureAwait(false))!=0)
-                    return (null, Error(BridgeErrorCodes.Unauthorized,
-                        "توجد جلسة مستخدم نشطة. لتغيير الحساب سجّل الخروج أولاً."));
+                await RevokeSessionAsync(attemptedNonce, CancellationToken.None).ConfigureAwait(false);
             }
-            string nonce = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
-            DateTimeOffset expiry = nowUtc.AddMinutes(5);
-            using var session = connection.CreateCommand();
-            session.Transaction = tx;
-            session.CommandText = @"INSERT INTO UserSessions (SessionNonce, UserId, Role, IssuedAtUtc, ExpiresAtUtc, RevokedFlag)
-                                    VALUES ($n, $id, $role, $now, $exp, 0);
-                                    UPDATE Users SET FailedLoginCount = 0, LockedUntilUtc = NULL WHERE UserId = $id;";
-            session.Parameters.AddWithValue("$n", nonce);
-            session.Parameters.AddWithValue("$id", userId);
-            session.Parameters.AddWithValue("$role", (int)role);
-            session.Parameters.AddWithValue("$now", nowUtc.ToString("O"));
-            session.Parameters.AddWithValue("$exp", expiry.ToString("O"));
-            await session.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            await BridgeAuditWriter.WriteAsync(connection,tx,_time,
-                "AUTH_LOGIN_SUCCESS","تسجيل دخول ناجح",
-                userId,storedName,null,"User",userId,storedName,
-                null,new JsonObject{["role"]=role.ToString()}.ToJsonString(),
-                "بدأت جلسة محلية مصرح بها دون حفظ رمز الجلسة أو كلمة المرور",
-                null,_time.GetLocalNow().ToString("yyyy-MM-dd"),
-                Guid.NewGuid().ToString("N"),ct).ConfigureAwait(false);
-
-            return (new BridgePrincipal(userId, storedName, role, nonce), (BridgeResponse?)null);
-        }, ct).ConfigureAwait(false);
+            catch (Exception cleanupFailure)
+            {
+                throw new InvalidOperationException("Authentication issuance recovery failed.",
+                    new AggregateException(issuanceFailure, cleanupFailure));
+            }
+            throw;
+        }
     }
 
     /// <summary>Resolves a live nonce only while its saved role matches the current authorized user role.</summary>

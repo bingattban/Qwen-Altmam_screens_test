@@ -295,6 +295,52 @@ public sealed class NativeAuthenticationPhase1Tests
         Assert.Equal(1, backend.Logins);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unanswered_sign_in_blocks_reentry_until_restart(bool cancelled)
+    {
+        var backend = new FakeBackend();
+        var vm = new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        using var cts = new CancellationTokenSource();
+        var pending = new TaskCompletionSource<NativeLoginResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.PendingSignIn = pending;
+        var login = vm.LoginAsync("founder", "Abc123", ct: cts.Token);
+        Assert.False(login.IsCompleted);
+        if (cancelled)
+        {
+            cts.Cancel();
+            pending.SetCanceled(cts.Token);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => login);
+        }
+        else
+        {
+            pending.SetException(new System.IO.IOException("No issuance receipt"));
+            Assert.False(await login);
+        }
+        Assert.False(vm.IsReady);
+        Assert.False(vm.IsBusy);
+        Assert.False(vm.IsAuthenticated);
+        Assert.False(vm.NavigateCommand.CanExecute(NativeScreen.Dashboard));
+        Assert.False(await vm.LoginAsync("founder", "Abc123"));
+        Assert.Equal(1, backend.Logins);
+        Assert.Equal(0, backend.Revocations);
+    }
+
+    [Fact]
+    public async Task Explicit_credentials_rejection_allows_another_attempt()
+    {
+        var backend = new FakeBackend { Error = "Rejected credentials" };
+        var vm = new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        Assert.False(await vm.LoginAsync("founder", "wrong"));
+        Assert.True(vm.IsReady);
+        backend.Error = null;
+        Assert.True(await vm.LoginAsync("founder", "Abc123"));
+        Assert.Equal(2, backend.Logins);
+    }
+
     private sealed class FakeBackend : INativeAuthenticationBackend
     {
         public bool IsProvisioned { get; set; } = true;

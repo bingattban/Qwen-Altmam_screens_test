@@ -20,6 +20,8 @@ SOURCES = {
     "backend": "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs",
     "vm": "src/AlTamam.NativePresentation/NativeShellViewModel.cs",
     "tests": "tests/AlTamam.UnitTests/NativeAuthenticationPhase1Tests.cs",
+    "shared": "src/AlTamam.Application/Bridge/BridgeSharedServices.cs",
+    "issuance_tests": "tests/AlTamam.Tests/Bridge/AuthenticationIssuanceRecoveryTests.cs",
     "production": "src/AlTamam.DesktopHost/MainWindow.xaml.cs",
     "release": ".github/workflows/windows-release.yml",
     "matrix": "docs/native-wpf-migration/SCREEN_MIGRATION_MATRIX.json",
@@ -97,6 +99,33 @@ def check(files: dict[str, str]) -> list[str]:
                   "Founder_created_but_sign_in_failed_reconciles_durable_setup",
                   "Failed_founder_reconciliation_requires_restart_instead_of_guessing"):
         require("tests",token,"Native admission recovery regression coverage required")
+    shared=files["shared"].split("public async Task<(BridgePrincipal? Principal, BridgeResponse? Failure)> AuthenticateAsync(",1)[-1].split("/// <summary>Resolves a live nonce",1)[0]
+    for body, tokens in (
+        (login, ("signInDispatched = true;", "await backend.SignInAsync(",
+                 "issued = answer.Identity;", "signInReturned = true;",
+                 "if (signInDispatched && !signInReturned)", "_isReady = false;",
+                 "if (issued is not null && !admitted)")),
+        (shared, ("string? attemptedNonce = null;", "ExecuteInWriteTransactionAsync(",
+                  "SELECT EXISTS(SELECT 1 FROM UserSessions", "await session.ExecuteNonQueryAsync(ct)",
+                  "attemptedNonce = nonce;", '"AUTH_LOGIN_SUCCESS"',
+                  "return (new BridgePrincipal", "}, ct).ConfigureAwait(false);",
+                  "catch (Exception issuanceFailure) when (attemptedNonce is not null)",
+                  "await RevokeSessionAsync(attemptedNonce, CancellationToken.None)",
+                  "new AggregateException(issuanceFailure, cleanupFailure)", "throw;")),
+    ):
+        position=0
+        for token in tokens:
+            found=body.find(token,position)
+            if found<0:
+                problems.append("Authentication issuance recovery order violated: "+token)
+                break
+            position=found+len(token)
+    for token in ("Unanswered_sign_in_blocks_reentry_until_restart",
+                  "Explicit_credentials_rejection_allows_another_attempt"):
+        require("tests",token,"Unanswered sign-in regression coverage required")
+    for token in ("DEFERRABLE INITIALLY DEFERRED", "failure.SqliteErrorCode",
+                  "Deferred_commit_failure_rolls_back_session_and_audit_and_allows_retry"):
+        require("issuance_tests",token,"Real SQLCipher deferred-commit regression required")
     require("vm", "RevokeSessionAsync(session.SessionNonce", "Logout must revoke the durable nonce")
     require("login_csharp", "PasswordInput.Password", "Must use native PasswordBox, no fake password binding")
     require("login_csharp", "PasswordInput.Clear()", "Native PasswordBox must clear submitted credentials")
@@ -137,6 +166,13 @@ if __name__ == "__main__":
         ("vm", "if (_active is { } live && Matches(prior, live))"),
         ("vm", "if (_active is not { } live || !Matches(session, live)) return;"),
         ("vm", "if (_active is { } live && Matches(session, live))"),
+        ("vm", "signInDispatched = true;"),
+        ("vm", "signInReturned = true;"),
+        ("vm", "if (signInDispatched && !signInReturned)"),
+        ("shared", "attemptedNonce = nonce;"),
+        ("shared", "await RevokeSessionAsync(attemptedNonce, CancellationToken.None)"),
+        ("shared", "new AggregateException(issuanceFailure, cleanupFailure)"),
+        ("issuance_tests", "DEFERRABLE INITIALLY DEFERRED"),
         ("vm", "issued = answer.Identity;"),
         ("vm", "admitted = true;"),
         ("vm", "if (issued is not null && !admitted)"),
