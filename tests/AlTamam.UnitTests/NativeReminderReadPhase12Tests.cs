@@ -79,4 +79,63 @@ public sealed class NativeReminderReadPhase12Tests
             Assert.False(review.MatchesReceipt(NativeReminderCatalogue.Freeze(Actor,
                 rows.Select(x=>x.Id==changed.Id?x with {Completed=true}:x).ToArray()),Actor));
     }
+    [Fact]
+    public async Task Reminder_management_requires_review_and_verified_receipt()
+    {
+        var backend=new ReminderBackend();var vm=new NativeReminderManagementViewModel();
+        vm.Attach(backend,backend,()=>Actor,()=>true);
+        await vm.OpenAsync();Assert.True(vm.CanEdit);Assert.False(vm.CanConfirm);
+        vm.Name="عنوان";vm.Subject="محتوى";
+        vm.DueLocal=DateTime.Now.AddDays(1).ToString("yyyy-MM-ddTHH:mm",System.Globalization.CultureInfo.InvariantCulture);
+        vm.Prepare(false);Assert.True(vm.CanConfirm);
+        vm.Name="عنوان جديد";Assert.False(vm.CanConfirm);
+        await vm.ConfirmAsync();Assert.Equal(0,backend.Writes);
+        vm.Prepare(false);await vm.ConfirmAsync();Assert.Equal(1,backend.Writes);
+        Assert.Equal(2,vm.Items.Count);Assert.False(vm.CanConfirm);
+        vm.Clear();Assert.Empty(vm.Items);
+    }
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("session")]
+    [InlineData("cancel")]
+    public async Task Reminder_management_revoked_review_never_dispatches(string change)
+    {
+        var backend=new ReminderBackend();var vm=new NativeReminderManagementViewModel();
+        NativeIdentity? actor=Actor;vm.Attach(backend,backend,()=>actor,()=>true);
+        await vm.OpenAsync();vm.Selected=vm.Items[0];vm.Prepare(true);
+        using var ct=new CancellationTokenSource();bool observed=false;
+        vm.PropertyChanged+=(_,_)=>
+        {
+            if(!vm.IsBusy || observed)return;observed=true;
+            if(change=="clear")vm.Clear();
+            else if(change=="session")actor=Actor with {SessionNonce="NEW"};
+            else ct.Cancel();
+        };
+        await vm.ConfirmAsync(ct.Token);
+        Assert.Equal(0,backend.Writes);Assert.False(vm.CanConfirm);
+    }
+    [Fact]
+    public async Task Reminder_management_lost_receipt_cannot_replay()
+    {
+        var backend=new ReminderBackend{Lose=true};var vm=new NativeReminderManagementViewModel();
+        vm.Attach(backend,backend,()=>Actor,()=>true);
+        await vm.OpenAsync();vm.Selected=vm.Items[0];vm.Prepare(true);
+        await vm.ConfirmAsync();Assert.False(vm.CanConfirm);
+        await vm.ConfirmAsync();vm.Clear();await vm.OpenAsync();
+        Assert.False(vm.IsOpen);Assert.Equal(1,backend.Writes);
+    }
+    private sealed class ReminderBackend:INativeReminderReader,INativeReminderWriter
+    {
+        public int Writes;public bool Lose;
+        public Task<NativeReminderCatalogue> ReadRemindersAsync(NativeIdentity actor,CancellationToken ct=default)=>
+            Task.FromResult(NativeReminderCatalogue.Freeze(actor,[Item()]));
+        public Task<NativeReminderCatalogue> CommitReminderAsync(NativeIdentity actor,NativeReminderReview review,CancellationToken ct=default)
+        {
+            Writes++;if(Lose)throw new System.IO.IOException("Lost receipt.");
+            var rows=review.Catalogue.Items.Where(x=>x.Id!=review.Previous?.Id).ToList();
+            if(!review.Delete)rows.Add(new(review.Previous?.Id??"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                review.Name,review.Subject,review.DueLocal,null,false,false));
+            return Task.FromResult(NativeReminderCatalogue.Freeze(actor,rows));
+        }
+    }
 }
