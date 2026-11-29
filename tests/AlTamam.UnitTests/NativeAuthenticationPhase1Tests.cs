@@ -341,6 +341,61 @@ public sealed class NativeAuthenticationPhase1Tests
         Assert.Equal(2, backend.Logins);
     }
 
+    [Theory]
+    [InlineData("success")]
+    [InlineData("failure")]
+    [InlineData("cancelled")]
+    public async Task Logout_scrubs_shell_before_durable_reply_and_blocks_uncertain_reentry(string outcome)
+    {
+        var backend = new FakeBackend();
+        var vm = new NativeShellViewModel();
+        await vm.InitializeAuthenticationAsync(backend);
+        Assert.True(await vm.LoginAsync("founder", "Abc123"));
+        using var cts = new CancellationTokenSource();
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.PendingRevoke = pending;
+        var logout = vm.LogoutAsync(cts.Token);
+        Assert.False(logout.IsCompleted);
+        Assert.False(vm.IsAuthenticated);
+        Assert.False(vm.IsReady);
+        Assert.True(vm.IsBusy);
+        Assert.Equal("", vm.Username);
+        Assert.False(vm.NavigateCommand.CanExecute(NativeScreen.Dashboard));
+        Assert.False(vm.NavigateCommand.CanExecute(NativeScreen.Settings));
+        Assert.False(await vm.LoginAsync("founder", "Abc123"));
+        int refreshes = backend.Refreshes;
+        await vm.RecordGenuineUserActivityAsync();
+        Assert.Equal(refreshes, backend.Refreshes);
+        if (outcome == "cancelled")
+        {
+            cts.Cancel();
+            pending.SetCanceled(cts.Token);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => logout);
+        }
+        else
+        {
+            if (outcome == "failure") pending.SetException(new System.IO.IOException("Revocation failed"));
+            else pending.SetResult(true);
+            await logout;
+        }
+        Assert.False(vm.IsBusy);
+        Assert.False(vm.IsAuthenticated);
+        Assert.Equal("NATIVE_NONCE", backend.LastRevokedNonce);
+        Assert.Equal(1, backend.Revocations);
+        Assert.Equal(outcome == "success", vm.IsReady);
+        if (outcome == "success")
+        {
+            backend.SessionValid = true;
+            Assert.True(await vm.LoginAsync("founder", "Abc123"));
+        }
+        else
+        {
+            Assert.False(await vm.LoginAsync("founder", "Abc123"));
+            Assert.Equal(1, backend.Logins);
+            Assert.Contains("أعد تشغيل", vm.LoginError);
+        }
+    }
+
     private sealed class FakeBackend : INativeAuthenticationBackend
     {
         public bool IsProvisioned { get; set; } = true;
@@ -355,6 +410,7 @@ public sealed class NativeAuthenticationPhase1Tests
         public TaskCompletionSource<NativeLoginResult>? PendingSignIn {get;set;}
         public TaskCompletionSource<NativeIdentity?>? PendingResolve {get;set;}
         public TaskCompletionSource<bool>? PendingRefresh {get;set;}
+        public TaskCompletionSource<bool>? PendingRevoke {get;set;}
         public bool LastWasFirstRun { get; private set; }
         public string LastFullName { get; private set; } = "";
         public string? LastRevokedNonce { get; private set; }
@@ -402,6 +458,9 @@ public sealed class NativeAuthenticationPhase1Tests
             LastRevokedNonce = nonce;
             Revocations++;
             LastRevokeTokenCancelled = ct.IsCancellationRequested;
+            var pending = PendingRevoke;
+            PendingRevoke = null;
+            if (pending is not null) return pending.Task;
             if (RevokeFailure) throw new System.IO.IOException("Revocation failed");
             SessionValid = false;
             return Task.CompletedTask;

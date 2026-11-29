@@ -126,6 +126,31 @@ def check(files: dict[str, str]) -> list[str]:
     for token in ("DEFERRABLE INITIALLY DEFERRED", "failure.SqliteErrorCode",
                   "Deferred_commit_failure_rolls_back_session_and_audit_and_allows_retry"):
         require("issuance_tests",token,"Real SQLCipher deferred-commit regression required")
+    logout=files["vm"].split("public async Task LogoutAsync(",1)[-1].split("private static bool Matches(",1)[0]
+    forget=files["vm"].split("private void ForgetSession(",1)[-1].split("private void Fail(",1)[0]
+    revoke=files["shared"].split("public async Task RevokeSessionAsync(",1)[-1].split("// ------------------------------------------------------------------ reads",1)[0]
+    observer=files["shared"].split("private static void CancelRevokedLifetime(",1)[-1].split("/// <summary>Revokes the presenting session",1)[0]
+    for body, tokens in (
+        (logout, ("_isReady = false;", 'ForgetSession("");',
+                  "await backend.RevokeSessionAsync(session.SessionNonce, ct);",
+                  "_isReady = true;", "catch (OperationCanceledException)", "أعد تشغيل البرنامج",
+                  "catch", "أعد تشغيل البرنامج", "IsBusySet(false);")),
+        (forget, ("_active = null;", "Dashboard.Clear();", "Administration.Clear();", "Settings.Clear();")),
+        (revoke, ("_logoutStarted.TryAdd(sessionNonce, 0);", "CancelRevokedLifetime(lifetime);",
+                  "ExecuteInWriteTransactionAsync(", "UPDATE UserSessions SET RevokedFlag = 1",
+                  '"AUTH_LOGOUT"')),
+        (observer, ("lifetime.Cancel(throwOnFirstException: false);", "catch (AggregateException)")),
+    ):
+        position=0
+        for token in tokens:
+            found=body.find(token,position)
+            if found<0:
+                problems.append("Durable logout / local fail-closed order violated: "+token)
+                break
+            position=found+len(token)
+    require("shared", "if (_logoutStarted.ContainsKey(sessionNonce)) CancelRevokedLifetime(lifetime);", "Racing resolve must not propagate callback faults")
+    require("tests", "Logout_scrubs_shell_before_durable_reply_and_blocks_uncertain_reentry", "Native logout regression required")
+    require("issuance_tests", "Faulting_revocation_callback_cannot_prevent_durable_logout_or_duplicate_audit", "Real SQLCipher logout regression required")
     require("vm", "RevokeSessionAsync(session.SessionNonce", "Logout must revoke the durable nonce")
     require("login_csharp", "PasswordInput.Password", "Must use native PasswordBox, no fake password binding")
     require("login_csharp", "PasswordInput.Clear()", "Native PasswordBox must clear submitted credentials")
@@ -166,6 +191,14 @@ if __name__ == "__main__":
         ("vm", "if (_active is { } live && Matches(prior, live))"),
         ("vm", "if (_active is not { } live || !Matches(session, live)) return;"),
         ("vm", "if (_active is { } live && Matches(session, live))"),
+        ("vm", 'ForgetSession("");'),
+        ("vm", "await backend.RevokeSessionAsync(session.SessionNonce, ct);"),
+        ("vm", "_active = null;"),
+        ("shared", "_logoutStarted.TryAdd(sessionNonce, 0);"),
+        ("shared", "CancelRevokedLifetime(lifetime);"),
+        ("shared", "lifetime.Cancel(throwOnFirstException: false);"),
+        ("shared", "catch (AggregateException)"),
+        ("issuance_tests", "Faulting_revocation_callback_cannot_prevent_durable_logout_or_duplicate_audit"),
         ("vm", "signInDispatched = true;"),
         ("vm", "signInReturned = true;"),
         ("vm", "if (signInDispatched && !signInReturned)"),
