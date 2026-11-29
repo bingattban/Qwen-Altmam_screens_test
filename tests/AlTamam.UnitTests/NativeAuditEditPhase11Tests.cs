@@ -208,6 +208,76 @@ public sealed class NativeAuditEditPhase11Tests
         Assert.Equal(2,backend.ListReads);
     }
 
+    [Theory]
+    [InlineData(false,"clear")]
+    [InlineData(false,"session")]
+    [InlineData(false,"row")]
+    [InlineData(false,"detail")]
+    [InlineData(false,"cancel")]
+    [InlineData(true,"clear")]
+    [InlineData(true,"session")]
+    [InlineData(true,"row")]
+    [InlineData(true,"detail")]
+    [InlineData(true,"cancel")]
+    public async Task Audit_confirmation_rechecks_context_after_notification(bool hide,string change)
+    {
+        var backend=new Backend();
+        var review=new NativeAuditEditReview();
+        NativeIdentity? actor=Admin;
+        NativeAuditRow? row=Row;
+        NativeAuditDetail? detail=Detail;
+        Assert.True(review.Open(backend,Admin,Row,Detail,()=>actor,()=>row,()=>detail,hide));
+        if(!hide) review.Description="وصف جديد";
+        review.Reason="سبب المراجعة"; review.Preview();
+        Assert.True(review.CanConfirm);
+        using var ct=new CancellationTokenSource();
+        bool observed=false;
+        review.PropertyChanged+=(_,_) =>
+        {
+            if(observed || !review.IsBusy) return;
+            observed=true;
+            if(change=="clear") review.ForceClear();
+            else if(change=="session") actor=Admin with { SessionNonce="NEW" };
+            else if(change=="row") row=null;
+            else if(change=="detail") detail=null;
+            else ct.Cancel();
+        };
+        await review.ConfirmAsync(ct.Token);
+        Assert.True(observed);
+        Assert.Empty(backend.Requests);
+        Assert.False(review.IsBusy);
+        Assert.False(review.HasUnverifiedCommit);
+        Assert.Null(review.Prepared); Assert.Null(review.Receipt);
+        Assert.Equal(change is not ("clear" or "session"),review.NeedsReload);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Audit_cancelled_retry_retains_exact_unverified_intent(bool hide)
+    {
+        var backend=new Backend { Fail=true };
+        var review=new NativeAuditEditReview();
+        Assert.True(review.Open(backend,Admin,Row,Detail,()=>Admin,()=>Row,()=>Detail,hide));
+        if(!hide) review.Description="وصف جديد";
+        review.Reason="سبب المراجعة"; review.Preview();
+        await review.ConfirmAsync();
+        var original=Assert.Single(backend.Requests);
+        var error=review.Error;
+        using var ct=new CancellationTokenSource();
+        review.PropertyChanged+=(_,_) => { if(review.IsBusy) ct.Cancel(); };
+        await review.ConfirmAsync(ct.Token);
+        Assert.Single(backend.Requests);
+        Assert.Same(original,review.Prepared);
+        Assert.Equal(error,review.Error);
+        Assert.True(review.HasUnverifiedCommit);
+        Assert.False(review.Close());
+        backend.Fail=false;
+        await review.ConfirmAsync();
+        Assert.Equal(original,backend.Requests[1]);
+        Assert.NotNull(review.Receipt);
+    }
+
     private sealed class Backend : INativeAuditEditBackend, INativeAuditReader, INativeAuditDetailReader
     {
         public List<NativeAuditEditRequest> Requests=[];
