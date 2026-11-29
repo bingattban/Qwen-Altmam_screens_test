@@ -2738,3 +2738,11 @@ Base `b9af0dadb06bc83a53a8ffae7f9ab61538d15345` (#164 exact-head Core 4629285944
 ## Phase 12.08g.9i — backup confirmation dispatch and changed snapshot evidence
 
 Base `e984084473c532ebdbd5b34a10a780c6f33e0d41` (#165 exact-head Core 46294330932 and Release 46294330931 passed nine shards, real Windows E2E, development x86 Portable acceptance and independent SHA256). Existing backup admission already checked generation, identity, snapshot and cancellation; distinguish observer failures before dispatch from actual uncertain writes, retain original schedule retry intent/error, and display a conservative non-success warning if snapshot changes after dispatch. Preserve canonical rejection, no replay of manual backup and exact idempotent schedule retry. Eight regression cases; mandatory source invariants and negative mutations. No new files, schema, roles, dependencies, canonical backup/restore engine, scheduler, layout or packaging changes. 67/69 source candidates (97.10%); Screen_065 and 067 partial. Fresh exact-head Windows CI required; physical and four-package acceptance outstanding.
+
+### Phase 12.08g.9i — Phase 4 guard alignment
+
+Core 46295776455 and Release 46295776453 preflight rejected the stronger exact prepared-intent admission expression due to a stale literal guard. Updated Phase 4 positive/negative checks to require the stronger expression and actual dispatch boundary. Corrected exact-head Core 46296074538 and Release 46296074526 passed all required development gates; #166 merged as `5f10772fc1719dfec8e8423c8ed65fd34200276d`.
+
+## Phase 12.08g.9j — reviewed settings dispatch evidence
+
+Monthly Excel export schedule, attendance due/lock time and default attendance status: distinguish observer failure before dispatch from ambiguous backend write; recheck exact prepared intent after notification; require reload on undispatched invalidation, and preserve visible conservative warnings when the original snapshot changes after dispatch. Nine regression cases, ordered mandatory Phase 4 guards and negative mutations. Existing canonical services, scheduler, permissions, schema, dependencies, layout and packaging unchanged. Screen_065 and 067 still partial; 67/69 source candidates (97.10%). Fresh exact-head Windows CI and physical/four-package acceptance outstanding.
