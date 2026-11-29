@@ -181,6 +181,8 @@ if __name__ == "__main__":
         ("backend", "new AdminConfigurationService(database)"),
         ("backend", '["expectedRevision"] = revision'),
         ("vm", "_attempted = true"),
+        ("vm", "if (linked.IsCancellationRequested || !ReferenceEquals(_reviewDraft, draft)"),
+        ("tests", "Site_catalogue_confirmation_rechecks_admission"),
         ("vm", "_uncertainActor = actor"),
         ("admin", "SiteCatalog.AttachBackend("),
         ("shell", "Administration.SiteCatalog.ForceCancel()"),
