@@ -18,7 +18,7 @@ namespace AlTamam.NativeDesktop.Auth;
 /// write the encrypted database simultaneously. This pilot never simulates
 /// authentication, bypasses founding-account policy or stores a password.
 /// </summary>
-public sealed class NativeSqlCipherAuthenticationBackend : INativeAuthenticationBackend, INativeReminderReader, INativeReminderWriter, IDisposable, IAsyncDisposable
+public sealed class NativeSqlCipherAuthenticationBackend : INativeAuthenticationBackend, INativeReminderReader, INativeReminderWriter, INativeReminderDelivery, IDisposable, IAsyncDisposable
 {
     private readonly AlTamamDbContext _database;
     private readonly BridgeSharedServices _services;
@@ -206,6 +206,47 @@ public sealed class NativeSqlCipherAuthenticationBackend : INativeAuthentication
             item.Id,item.Name,item.Subject,item.DueLocal,item.SnoozedUntilLocal,item.Delivered,item.Completed)).ToArray());
         if(!review.MatchesReceipt(saved,actor))throw new InvalidDataException("Unverified reminder receipt.");
         return saved;
+    }
+
+    private async Task<BridgePrincipal> ResolveReminderActorAsync(NativeIdentity actor,CancellationToken ct)
+    {
+        var principal=await _services.ResolveSessionAsync(actor.SessionNonce,ct).ConfigureAwait(false);
+        if(principal is null || principal.UserId!=actor.UserId || principal.Username!=actor.Username ||
+            principal.Role!=actor.Role || principal.SessionNonce!=actor.SessionNonce)
+            throw new UnauthorizedAccessException("Reminder actor changed.");
+        ct.ThrowIfCancellationRequested();
+        return principal;
+    }
+    private static NativeReminderItem MapReminder(AlTamam.DesktopHost.Reminders.LocalReminderService.Reminder item)=>
+        new(item.Id,item.Name,item.Subject,item.DueLocal,item.SnoozedUntilLocal,item.Delivered,item.Completed);
+
+    public async Task<NativeReminderInbox> PollRemindersAsync(NativeIdentity actor,CancellationToken ct=default)
+    {
+        using var nativeOperation=_operations.Enter();
+        var principal=await ResolveReminderActorAsync(actor,ct).ConfigureAwait(false);
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,principal.SessionRevocation);
+        var rows=await _reminders.PollNativeAsync(principal,linked.Token).ConfigureAwait(false);
+        await ResolveReminderActorAsync(actor,linked.Token).ConfigureAwait(false);
+        return NativeReminderInbox.Freeze(actor,rows.Select(row=>new NativeReminderNotice(MapReminder(row.Item),row.Silent)).ToArray());
+    }
+
+    public async Task AcknowledgeReminderAsync(NativeIdentity actor,NativeReminderNotice notice,bool snooze,CancellationToken ct=default)
+    {
+        using var nativeOperation=_operations.Enter();
+        _=NativeReminderInbox.Freeze(actor,[notice]);
+        var principal=await ResolveReminderActorAsync(actor,ct).ConfigureAwait(false);
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,principal.SessionRevocation);
+        var item=notice.Item;
+        var expected=new AlTamam.DesktopHost.Reminders.LocalReminderService.Reminder
+        {
+            Id=item.Id,Name=item.Name,Subject=item.Subject,DueLocal=item.DueLocal,
+            SnoozedUntilLocal=item.SnoozedUntilLocal,Delivered=item.Delivered,Completed=item.Completed
+        };
+        var rows=await _reminders.AcknowledgeNativeAsync(principal,expected,snooze,linked.Token).ConfigureAwait(false);
+        await ResolveReminderActorAsync(actor,linked.Token).ConfigureAwait(false);
+        var saved=NativeReminderCatalogue.Freeze(actor,rows.Select(MapReminder).ToArray());
+        if(!NativeReminderInbox.MatchesAcknowledgement(notice,saved.Items.SingleOrDefault(row=>row.Id==item.Id),snooze))
+            throw new InvalidDataException("Unverified reminder acknowledgement.");
     }
 
     public Task RefreshIdleDeadlineAsync(string nonce, CancellationToken ct = default)
