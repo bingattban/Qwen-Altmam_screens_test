@@ -538,14 +538,14 @@ jobs:
             $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
             # The expanded probe includes actual writes and multiple template
             # transitions. Retain a hard outer bound as well as per-condition waits.
-            if (-not $process.WaitForExit(360000)) {
+            if (-not $process.WaitForExit(540000)) {
               try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
               finally {
                 foreach ($log in @($stdout, $stderr)) {
                   if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
                 }
               }
-              throw 'Real native WPF probe timed out after 360 seconds; see last stage above'
+              throw 'Real native WPF probe timed out after 540 seconds; see last stage above'
             }
             $output = Get-Content -LiteralPath $stdout -Raw
             $errors = Get-Content -LiteralPath $stderr -Raw
@@ -562,7 +562,8 @@ jobs:
               'NATIVE PROBE CHECKPOINT: reports template and both authorized destinations verified',
               'NATIVE PROBE CHECKPOINT: settings template, canonical overview and encrypted integrity verified',
               'NATIVE PROBE CHECKPOINT: personnel create and identity correction durable readback verified',
-              'NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified'
+              'NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified',
+              'NATIVE PROBE CHECKPOINT: bounded leave and permission, invalidation and durable range history verified'
             )) {
               if (-not $output.Contains($checkpoint)) { throw "Missing native attendance runtime evidence: $checkpoint" }
             }
