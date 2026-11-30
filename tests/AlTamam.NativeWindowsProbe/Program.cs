@@ -1496,6 +1496,46 @@ internal static class Program
             ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm &&
             Directory.GetFiles(folder).Length == prior.Count,
             "fresh filtered group preview creates no files");
+        // Test the actual historical filter bindings, not just date text.
+        var statusFilter = FindVisible<ComboBox>(presenter, c =>
+            System.Windows.Automation.AutomationProperties.GetName(c) == "مرشح الحالة التاريخية للمجموعة");
+        var movementFilter = FindVisible<ComboBox>(presenter, c =>
+            System.Windows.Automation.AutomationProperties.GetName(c) == "تصفية حركات التقرير الجماعي");
+        Require(statusFilter is { IsEnabled: true } && movementFilter is { IsEnabled: true } &&
+            group.StatusFilterOptions.Any(option => option.Id == "STS-ABSENT") &&
+            group.MovementTypeOptions.Any(option => option.Value == 1),
+            "group historical filter controls expose canonical choices");
+        statusFilter!.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, "STS-ABSENT");
+        statusFilter.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+        Require(group.StatusIdDraft == "STS-ABSENT" && group.Report is null &&
+            !excel.IsOpen && excel.Preview is null && !excel.ConfirmCommand.CanExecute(null) &&
+            !excel.OpenPreviewCommand.CanExecute(null) && Directory.GetFiles(folder).Length == prior.Count,
+            "group historical status filter revokes old Excel approval");
+        movementFilter!.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, 1);
+        movementFilter.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+        Require(group.MovementTypeDraft == 1 && group.StatusIdDraft == "STS-ABSENT" &&
+            group.SelectedCount == 2 && ids.SetEquals(group.SelectedPeople.Select(row => row.PersonId)) &&
+            group.Report is null && !excel.OpenPreviewCommand.CanExecute(null),
+            "group movement filter preserves approved identities without stale report");
+        await RecordProbeOperatorActionAsync(vm, "group historical status and movement filters");
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 2, AttendanceTotal: 1, MovementTotal: 0,
+                StatusId: "STS-ABSENT", MovementType: 1 } &&
+            group.Report.DateFrom == date && group.Report.DateTo == date &&
+            ids.SetEquals(group.Report.PersonIds) &&
+            group.Report.StatusTotals.Count == 1 && group.Report.StatusTotals[0].StatusId == "STS-ABSENT" &&
+            group.Report.StatusTotals[0].Count == 1 &&
+            group.Report.DailyStatuses.Count == 1 && group.Report.DailyStatuses[0].StatusId == "STS-ABSENT",
+            "group historical filters retain exact dates identities and canonical totals: " + group.ErrorMessage);
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Preview is { PersonCount: 2, AttendanceTotal: 1, MovementTotal: 0,
+                StatusId: "STS-ABSENT", MovementType: 1 } &&
+            excel.Preview.DateFrom == date && excel.Preview.DateTo == date &&
+            ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm &&
+            Directory.GetFiles(folder).Length == prior.Count,
+            "group filtered Excel review binds exact historical filters and writes nothing");
         await RecordProbeOperatorActionAsync(vm, "confirm group Excel");
         // Operator activity refreshes the existing session; take the baseline
         // after that action so only the report operation is measured.
@@ -1548,6 +1588,7 @@ internal static class Program
         Require(!group.IsOpen && group.Report is null && group.SelectedCount == 0 &&
             !excel.IsOpen && excel.Preview is null && excel.Receipt is null,
             "closing group report scrubs selected identities and export evidence");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical status and movement filters verified");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified");
     }
 
