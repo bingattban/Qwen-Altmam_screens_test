@@ -8,6 +8,7 @@ using System.Globalization;
 using System.Windows.Threading;
 using AlTamam.Application.Bridge;
 using AlTamam.Application.Scheduling;
+using AlTamam.Contracts.Bridge;
 using AlTamam.Domain.Enums;
 using AlTamam.Infrastructure.Persistence;
 using AlTamam.NativeDesktop.Dashboard;
@@ -36,7 +37,8 @@ internal static class Program
             catch (Exception ex)
             {
                 // Synthetic fixture only; still avoid logging credentials or nonce.
-                Console.Error.WriteLine("NATIVE WINDOWS PROBE FAIL: " + ex.GetType().Name + " " + ex.Message);
+                string code = ex is BridgeProtocolException bridge ? " [" + bridge.ErrorCode + "]" : "";
+                Console.Error.WriteLine("NATIVE WINDOWS PROBE FAIL: " + ex.GetType().Name + code + " " + ex.Message);
             }
             finally { app.Shutdown(exitCode); }
         };
@@ -704,6 +706,21 @@ internal static class Program
         public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
     }
 
+    private static async Task SeedFixtureSchedulerWatermarkAsync(AlTamamDbContext db, DateTimeOffset observed)
+    {
+        // Only this disposable synthetic database is seeded. No production
+        // clock checkpoint is modified, removed or bypassed.
+        using var connection = db.CreateOpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc)
+            VALUES('LastObservedUtcTimestamp',$observed,$observed)
+            ON CONFLICT(SettingKey) DO UPDATE SET SettingValue=excluded.SettingValue,UpdatedAtUtc=excluded.UpdatedAtUtc;
+            """;
+        command.Parameters.AddWithValue("$observed", observed.ToString("O", CultureInfo.InvariantCulture));
+        await command.ExecuteNonQueryAsync();
+    }
+
     private static async Task ProbeScheduledRangesAsync(AlTamamDbContext db)
     {
         string date;
@@ -722,6 +739,31 @@ internal static class Program
         var clock = new FixtureSchedulerClock { Day = start, Hour = 7 };
         var scheduler = new AutoAttendanceService(db, clock);
         Require(await scheduler.GetDueTimeAsync() == TimeSpan.FromHours(8), "canonical default due time");
+        // The interactive fixture used wall-clock timestamps. Establish a
+        // deterministic scheduler-only epoch after logout. First prove the
+        // canonical rollback guard rejects an earlier clock without writes.
+        TraceStage("scheduler rollback guard");
+        clock.Hour = 6;
+        await SeedFixtureSchedulerWatermarkAsync(db, clock.GetUtcNow());
+        long auditBefore = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long closuresBefore = await CountAsync(db, "SELECT COUNT(*) FROM PeriodClosures;");
+        clock.Hour = 5;
+        bool rollbackRejected = false;
+        try
+        {
+            await scheduler.RunPendingAsync();
+        }
+        catch (BridgeProtocolException ex) when (ex.ErrorCode == BridgeErrorCodes.ClockRollbackSuspected)
+        {
+            rollbackRejected = true;
+        }
+        Require(rollbackRejected &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == auditBefore &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PeriodClosures;") == closuresBefore,
+            "rollback guard rejects simulated earlier clock without durable mutations");
+        clock.Hour = 7;
         TraceStage("scheduler before due time");
         Require((await scheduler.RunPendingAsync()).Count == 0 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 0 &&
