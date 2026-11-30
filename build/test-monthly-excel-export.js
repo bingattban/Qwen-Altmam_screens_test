@@ -1,5 +1,29 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
+const {spawnSync}=require("node:child_process");
+// Run the entire existing UI/export scenario for fixed local calendar dates.
+// The month-end window legitimately contains just one calendar column.
+const scenarios=[
+  [2026,11,18,12],[2026,11,29,2],[2026,11,30,1],
+  [2026,12,31,1],[2027,1,1,12],[2028,2,29,1],[2027,2,28,1]
+];
+if(!process.argv[2]){
+  for(const scenario of scenarios){
+    const result=spawnSync(process.execPath,[__filename,scenario.join(",")],{stdio:"inherit"});
+    if(result.error)throw result.error;
+    if(result.status!==0)process.exit(result.status??1);
+  }
+  console.log("MONTHLY CALENDAR REGRESSION PASS: all "+scenarios.length+" fixed date scenarios");
+  process.exit(0);
+}
+const scenario=process.argv[2].split(",").map(Number);
+assert.ok(scenarios.some(item=>item.join(",")===scenario.join(",")),"known calendar fixture required");
+const [fixtureYear,fixtureMonth,fixtureDay,expectedVisibleCount]=scenario;
+const fixtureTime=new Date(fixtureYear,fixtureMonth-1,fixtureDay,12,0,0,0).getTime();
+class FixtureDate extends Date{
+  constructor(...args){super(...(args.length?args:[fixtureTime]));}
+  static now(){return fixtureTime;}
+}
 class El{
   constructor(tag){this.tag=tag;this.children=[];this.handlers={};this.attrs={};
     this.className="";this.textContent="";this.style={};this.value="";this.hidden=false;
@@ -22,7 +46,7 @@ class El{
 const viewport=new El("main"),logoutAction=new El("button"),sidebar=new El("aside"),
   badge=new El("span"),events={},calls=[];
 let deferMonthlyPreview=false,resolveMonthlyPreview=null;
-const today=new Date(),year=today.getFullYear(),month=today.getMonth()+1;
+const today=new FixtureDate(),year=today.getFullYear(),month=today.getMonth()+1;
 const firstDay=year+"-"+String(month).padStart(2,"0")+"-01";
 const currentVisibleDay=year+"-"+String(month).padStart(2,"0")+"-"+String(today.getDate()).padStart(2,"0");
 const bridge={hasBridge:()=>true,onInvalidation:()=>{},setSessionNonce:()=>{},
@@ -68,17 +92,27 @@ const document={activeElement:null,createElement:tag=>new El(tag),
   querySelector:selector=>selector===".app-sidebar"?sidebar:null,
   addEventListener:(name,fn)=>{events[name]=fn;}};
 const context={window:{AltamamBridge:bridge,AltamamNavigation:{navigateTop:()=>{}}},
-  document,location:{hash:"#monthly"},history:{replaceState:()=>{}},Date,Intl,console};
+  document,location:{hash:"#monthly"},history:{replaceState:()=>{}},Date:FixtureDate,Intl,console};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,
   "../src/AlTamam.WebUI/assets/js/functional-screens.js"),"utf8"),context);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 async function main(){
   await events.DOMContentLoaded();await tick();await tick();
   const headers=viewport.all().filter(x=>x.tag==="th");
-  assert.ok(headers.length>5,"monthly roster has fixed columns and calendar days");
+  assert.ok(headers.length>=5,"monthly roster has four fixed columns and at least one calendar day");
   const dayCount=new Date(year,month,0).getDate();
   const firstVisible=today.getDate();
   const visibleCount=Math.min(12,dayCount-firstVisible+1);
+  assert.equal(visibleCount,expectedVisibleCount,"explicit fixture window size");
+  assert.deepEqual(headers.slice(0,4).map(x=>x.textContent),["الرقم","الرقم (ع)","الاسم","الموقع"],"all four identity headings remain present");
+  const initialGrid=calls.filter(x=>x.action==="QueryMonthlyGrid").at(-1);
+  assert.equal(initialGrid.payload.dayFrom,firstVisible,"request starts at today");
+  assert.equal(initialGrid.payload.dayTo,firstVisible+expectedVisibleCount-1,"request ends within month");
+  const later=viewport.all().find(x=>x.tag==="button"&&x.textContent==="الأيام التالية");
+  const earlier=viewport.all().find(x=>x.tag==="button"&&x.textContent==="الأيام السابقة");
+  assert.ok(later&&earlier,"day navigation exists");
+  assert.equal(later.disabled,firstVisible+expectedVisibleCount-1===dayCount,"next window disabled only at month end");
+  assert.equal(earlier.disabled,firstVisible===1,"previous window disabled only at month start");
   assert.equal(headers.length,4+visibleCount,
     "four identity columns and only the requested bounded calendar day window");
   for(let index=0;index<visibleCount;index++)
@@ -235,6 +269,6 @@ async function main(){
     "QueryMonthlyGrid","GetMonthlyCellDetails","PreviewMonthlyExport","ExportMonthlyWorkbookSet",
     "GetSettingsOverview","GetDashboardSummary","SetOutputDirectory"].includes(x.action)).length,0,
     "read-only click must never commit attendance or modify history");
-  console.log("MONTHLY EXCEL + MONTHLY CELL UI PASS: guarded preview, native export response, date-bound read-only details");
+  console.log("MONTHLY EXCEL + MONTHLY CELL UI PASS: "+currentVisibleDay+"; guarded preview, native export response, date-bound read-only details");
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
