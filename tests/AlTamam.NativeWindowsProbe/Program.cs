@@ -186,6 +186,76 @@ internal static class Program
         Console.WriteLine("NATIVE PROBE CHECKPOINT: audit template and canonical login event verified");
     }
 
+    private static T? FindVisible<T>(DependencyObject root, Func<T, bool> predicate) where T : FrameworkElement
+    {
+        if (root is T element && element.IsLoaded && element.IsVisible && predicate(element))
+            return element;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var found = FindVisible(VisualTreeHelper.GetChild(root, i), predicate);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private static async Task ProbeReportsAndSettingsAsync(Window window, NativeShellViewModel vm)
+    {
+        var presenter = (ContentControl)window.Content;
+        // Match MainWindow's ancestor-window command bindings.
+        window.DataContext = vm;
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.Reports), "reports navigation available");
+        vm.NavigateCommand.Execute(NativeScreen.Reports);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Reports) &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenPersonnelReportsCommand)) is not null);
+        var personnel = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenPersonnelReportsCommand))!;
+        var monthly = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenMonthlyReportsCommand));
+        Require(personnel.IsEnabled && monthly is { IsEnabled: true }, "founder report destinations enabled");
+        Require(personnel.Command.CanExecute(personnel.CommandParameter), "personnel report command available");
+        personnel.Command.Execute(personnel.CommandParameter);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Administration) &&
+            vm.Administration.IsDataConnected && !vm.Administration.IsLoading &&
+            FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+
+        vm.NavigateCommand.Execute(NativeScreen.Reports);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Reports) &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenMonthlyReportsCommand)) is not null);
+        monthly = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenMonthlyReportsCommand))!;
+        Require(monthly.IsEnabled && monthly.Command.CanExecute(monthly.CommandParameter), "monthly report command available");
+        monthly.Command.Execute(monthly.CommandParameter);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.MonthlyAttendance) &&
+            vm.MonthlyAttendance.IsDataConnected && !vm.MonthlyAttendance.IsLoading &&
+            FindVisual<NativeMonthlyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
+        Require(!vm.MonthlyAttendance.Excel.IsExporting, "report entry never starts export");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: reports template and both authorized destinations verified");
+
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.Settings), "settings navigation available");
+        vm.NavigateCommand.Execute(NativeScreen.Settings);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Settings) &&
+            vm.Settings.Overview.HasSnapshot && !vm.Settings.Overview.IsLoading &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Settings.Overview.RefreshCommand)) is not null);
+        var snapshot = vm.Settings.Overview.Snapshot!;
+        Require(snapshot.Username == vm.Username && snapshot.Role == UserRole.GeneralAdministration &&
+            snapshot.HasAttendanceSettings && snapshot.HasMonthlyExport, "canonical founder settings overview");
+        Require(!vm.Settings.IsReviewOpen, "settings entry never opens mutation review");
+        var refresh = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Settings.Diagnostics.RefreshCommand));
+        Require(refresh is { IsEnabled: true } && refresh.Command.CanExecute(refresh.CommandParameter),
+            "program information button available");
+        refresh!.Command.Execute(refresh.CommandParameter);
+        await WaitForAsync(() => vm.Settings.Diagnostics.HasInformation && !vm.Settings.Diagnostics.IsBusy);
+        var info = vm.Settings.Diagnostics.Information!;
+        Require(info.IsValid && info.Architecture == System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString() &&
+            info.SchemaVersion == AlTamamDbContext.CurrentSchemaVersion, "actual process and schema metadata");
+        var integrity = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Settings.Diagnostics.CheckCommand));
+        Require(integrity is { IsEnabled: true } && integrity.Command.CanExecute(integrity.CommandParameter),
+            "database integrity button available");
+        integrity!.Command.Execute(integrity.CommandParameter);
+        await WaitForAsync(() => vm.Settings.Diagnostics.Integrity is not null && !vm.Settings.Diagnostics.IsBusy);
+        Require(vm.Settings.Diagnostics.Integrity == NativeIntegrityStatus.Passed, "canonical encrypted database integrity");
+        Require(!vm.Settings.IsReviewOpen && ReferenceEquals(snapshot, vm.Settings.Overview.Snapshot),
+            "diagnostic reads preserve settings snapshot without mutation");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: settings template, canonical overview and encrypted integrity verified");
+    }
+
     private static async Task RunAsync(System.Windows.Application app)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
@@ -248,6 +318,7 @@ internal static class Program
                 Console.WriteLine("NATIVE PROBE CHECKPOINT: dashboard visual tree loaded");
                 await ProbeAttendanceAsync(window, vm);
                 await ProbeAdministrationAsync(window, vm);
+                await ProbeReportsAndSettingsAsync(window, vm);
 
                 await vm.LogoutAsync();
                 Require(vm.IsReady && !vm.IsAuthenticated && !vm.Dashboard.IsDataConnected, "logout scrubs shell");
@@ -264,6 +335,9 @@ internal static class Program
                 Require(!vm.NavigateCommand.CanExecute(NativeScreen.Administration) &&
                     !vm.NavigateCommand.CanExecute(NativeScreen.Accounts) &&
                     !vm.NavigateCommand.CanExecute(NativeScreen.AuditLog), "logout denies administrative navigation");
+                Require(!vm.Settings.Overview.HasSnapshot && !vm.Settings.Diagnostics.HasInformation &&
+                    vm.Settings.Diagnostics.Integrity is null && !vm.NavigateCommand.CanExecute(NativeScreen.Settings) &&
+                    !vm.NavigateCommand.CanExecute(NativeScreen.Reports), "logout scrubs settings and denies reports");
                 Require(backend.LastIssued is { } issued &&
                     await new BridgeSharedServices(db).ResolveSessionAsync(issued.SessionNonce) is null,
                     "independent durable revocation");
