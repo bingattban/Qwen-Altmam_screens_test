@@ -221,6 +221,31 @@ def check(files: dict[str, str]) -> list[str]:
             "Release must require daily attendance runtime checkpoint")
     require("release", "NATIVE PROBE CHECKPOINT: monthly attendance navigation, template and calendar verified",
             "Release must require monthly attendance runtime checkpoint")
+    for token in (
+        "vm.NavigateCommand.Execute(NativeScreen.Administration);",
+        "vm.NavigateCommand.Execute(NativeScreen.Accounts);",
+        "vm.NavigateCommand.Execute(NativeScreen.AuditLog);",
+        "vm.Administration.IsDataConnected && !vm.Administration.IsLoading",
+        "vm.Accounts.IsDataConnected && !vm.Accounts.IsLoading",
+        "vm.Audit.IsDataConnected && !vm.Audit.IsLoading",
+        'vm.Audit.Operation = "AUTH_LOGIN_SUCCESS";',
+        "await vm.Audit.SearchAsync();",
+        "displayed account is canonical row",
+        "displayed audit is canonical row",
+        "logout scrubs administrative account and audit data",
+        "logout denies administrative navigation",
+    ):
+        require("windows_probe", token, "Native administrative acceptance removed: "+token)
+    admin=probe.find("await ProbeAdministrationAsync(window, vm);")
+    if not start<admin<end:
+        problems.append("Administrative runtime acceptance must follow attendance and precede logout")
+    for marker in (
+        "NATIVE PROBE CHECKPOINT: administration personnel directory verified",
+        "NATIVE PROBE CHECKPOINT: founder accounts template and canonical row verified",
+        "NATIVE PROBE CHECKPOINT: audit template and canonical login event verified",
+    ):
+        require("windows_probe", marker, "Missing administrative runtime marker")
+        require("release", marker, "Release must require administrative runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -242,6 +267,15 @@ if __name__ == "__main__":
         ("theme_app",'Source="Themes/Light.xaml"'),
         ("attendance_review", "AuditEventId, Mode=OneWay"),
         ("windows_probe", "await ProbeAttendanceAsync(window, vm);"),
+        ("windows_probe", "await ProbeAdministrationAsync(window, vm);"),
+        ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.Administration);"),
+        ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.Accounts);"),
+        ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.AuditLog);"),
+        ("windows_probe", "await vm.Audit.SearchAsync();"),
+        ("windows_probe", "logout scrubs administrative account and audit data"),
+        ("release", "NATIVE PROBE CHECKPOINT: administration personnel directory verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: founder accounts template and canonical row verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: audit template and canonical login event verified"),
         ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.DailyAttendance);"),
         ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.MonthlyAttendance);"),
         ("windows_probe", "DateTime.DaysInMonth(period.Year, period.Month)"),

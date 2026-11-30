@@ -549,7 +549,10 @@ jobs:
             }
             foreach ($checkpoint in @(
               'NATIVE PROBE CHECKPOINT: daily attendance navigation, template and SQLCipher roster verified',
-              'NATIVE PROBE CHECKPOINT: monthly attendance navigation, template and calendar verified'
+              'NATIVE PROBE CHECKPOINT: monthly attendance navigation, template and calendar verified',
+              'NATIVE PROBE CHECKPOINT: administration personnel directory verified',
+              'NATIVE PROBE CHECKPOINT: founder accounts template and canonical row verified',
+              'NATIVE PROBE CHECKPOINT: audit template and canonical login event verified'
             )) {
               if (-not $output.Contains($checkpoint)) { throw "Missing native attendance runtime evidence: $checkpoint" }
             }
