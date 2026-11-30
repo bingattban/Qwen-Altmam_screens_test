@@ -31,8 +31,26 @@ def check(source: str, driver: str, workflow: str) -> list[str]:
     request='api.invoke("GetCurrentSession",{}, {timeoutMs: 45000})'
     if start in source and request in source and source.index(start)>source.index(request):
         bad.append("Session verification must run after authenticated login")
-    if 'TimeSpan.FromSeconds(115)' not in source:
-        bad.append("Native recovery must remain bounded")
+    if 'TimeSpan.FromSeconds(180)' not in source or '$process.WaitForExit(240000)' not in driver:
+        bad.append("Native recovery and enclosing process must remain bounded")
+    read_budget=(
+        'function installRecoverySettingsReadBudget(api,trace)',
+        'const reads=new Set(["GetSettingsOverview","GetApplicationVersion",',
+        '"GetAutoAttendancePolicy","GetActiveAttendanceStatuses"]);',
+        'if(!reads.has(action))return original.call(this,action,payload,options);',
+        'options?.timeoutMs===undefined',
+        '{...options,timeoutMs:45000}:options;',
+        'return original.call(this,action,payload,budget).then(',
+        'error=>{record(error?.errorCode||"failed");throw error;}',
+        'if(trace.length>8)trace.shift();',
+        'settingsReadTrace.join("|")',
+        'restoreBridgeInvoke=installRecoverySettingsReadBudget(api,settingsReadTrace);',
+        'restoreBridgeInvoke();',
+    )
+    if not all(token in source for token in read_budget):
+        bad.append("Recovery settings read allowance, error propagation or bounded diagnostics removed")
+    if all(token in source for token in (read_budget[-2],start)) and source.index(read_budget[-2]) > source.index(start):
+        bad.append("Read budget must be installed before recovery authentication")
     if "Phase13Diagnostics" not in driver or 'throw "UI-E2E FAIL:' not in driver:
         bad.append("Failing E2E runs must retain independent non-success diagnostics")
     if "name: phase13-real-windows-e2e-release" not in workflow or "if-no-files-found: error" not in workflow:
@@ -49,6 +67,11 @@ def test_mutations(src: str, driver: str, workflow: str):
         (src.replace('authenticated.data?.username!=="phase04-owner"','false',1),driver,workflow),
         (src.replace('!authenticated.data?.sessionNonce','false',1),driver,workflow),
         (src.replace('setStage("configure-recovery-output");','',1),driver,workflow),
+        (src.replace('if(!reads.has(action))return original.call(this,action,payload,options);','',1),driver,workflow),
+        (src.replace('{...options,timeoutMs:45000}:options;','{...options,timeoutMs:180000}:options;',1),driver,workflow),
+        (src.replace('error=>{record(error?.errorCode||"failed");throw error;}','error=>null',1),driver,workflow),
+        (src.replace('restoreBridgeInvoke();','',1),driver,workflow),
+        (src.replace('TimeSpan.FromSeconds(180)','TimeSpan.FromSeconds(900)',1),driver,workflow),
         (src,driver.replace('Phase13Diagnostics','NoFailureTrace',1),workflow),
         (src,driver,workflow.replace('name: phase13-failed-webview-diagnostics','name: unexpected',1))
     ]
