@@ -47,12 +47,26 @@ internal static class Program
         if (!condition) throw new InvalidOperationException(stage);
     }
 
-    private static async Task WaitForAsync(Func<bool> condition)
+    private static async Task WaitForAsync(Func<bool> condition,
+        [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        while (!condition())
-            await Task.Delay(25, timeout.Token);
-        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        try
+        {
+            while (!condition())
+                await Task.Delay(25, timeout.Token);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Native probe condition timed out at Program.cs:{line}");
+        }
+    }
+
+    private static void TraceStage(string stage)
+    {
+        Console.WriteLine($"NATIVE PROBE STAGE: {DateTimeOffset.UtcNow:O} {stage}");
+        Console.Out.Flush();
     }
 
     private static T? FindVisual<T>(DependencyObject root) where T : DependencyObject
@@ -288,13 +302,16 @@ internal static class Program
         await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Administration) &&
             vm.Administration.IsDataConnected && !vm.Administration.IsLoading &&
             FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+        TraceStage("personnel directory ready");
         var mutation = vm.Administration.Mutation;
         Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 0, "fixture initially has no personnel");
 
+        TraceStage("opening create form");
         ExecuteBoundButton(presenter, vm.Administration.OpenCreateCommand);
         await WaitForAsync(() => mutation.IsOpen && mutation.IsCreate &&
             FindVisible<TextBox>(presenter, t => System.Windows.Automation.AutomationProperties.GetName(t) ==
                 "اسم الفرد الكامل") is not null);
+        TraceStage("create form loaded");
         const string originalName = "فرد اختباري أصلي";
         const string originalNumber = "812345";
         EnterText(presenter, "اسم الفرد الكامل", originalName);
@@ -302,6 +319,7 @@ internal static class Program
         Require(mutation.FormName == originalName && mutation.FormNumber == originalNumber,
             "real create input bindings");
         Require(!mutation.ConfirmCommand.CanExecute(null), "no creation before preview");
+        TraceStage("create inputs verified; requesting preview");
         ExecuteBoundButton(presenter, mutation.PreviewCommand);
         await WaitForAsync(() => mutation.HasPreview && !mutation.IsBusy);
         Require(mutation.CanConfirm && mutation.Preview!.CanonicalNumber == originalNumber,
@@ -309,8 +327,10 @@ internal static class Program
         Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 0 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_CREATE';") == 0,
             "create preview is non-mutating");
+        TraceStage("create preview read-only verified; confirming");
         ExecuteBoundButton(presenter, mutation.ConfirmCommand);
         await WaitForAsync(() => mutation.HasReceipt && !mutation.IsBusy);
+        TraceStage("create receipt received");
         var created = mutation.Receipt!;
         Require(created.IsCreate && created.Revision == 1 && !mutation.ConfirmCommand.CanExecute(null),
             "verified creation receipt and no duplicate confirmation");
@@ -324,6 +344,7 @@ internal static class Program
         Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 1 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_CREATE';") == 1,
             "exactly one durable person and creation audit");
+        TraceStage("create durable readback verified; opening edit");
 
         // The edit command is also bound by the real directory template.
         Require(vm.Administration.OpenEditCommand.CanExecute(row), "current row may be edited");
@@ -331,12 +352,14 @@ internal static class Program
         await WaitForAsync(() => mutation.IsOpen && mutation.IsEdit &&
             FindVisible<TextBox>(presenter, t => System.Windows.Automation.AutomationProperties.GetName(t) ==
                 "سبب تعديل الهوية لسجل العمليات") is not null);
+        TraceStage("edit form loaded");
         const string correctedName = "فرد اختباري مصحح";
         const string correctedNumber = "812346";
         EnterText(presenter, "اسم الفرد الكامل", correctedName);
         EnterText(presenter, "الرقم العسكري الثابت", correctedNumber);
         EnterText(presenter, "سبب تعديل الهوية لسجل العمليات", "تصحيح اختباري موثق");
         Require(!mutation.ConfirmCommand.CanExecute(null), "no identity edit before preview");
+        TraceStage("edit inputs verified; requesting preview");
         ExecuteBoundButton(presenter, mutation.PreviewCommand);
         await WaitForAsync(() => mutation.HasPreview && !mutation.IsBusy);
         Require(mutation.CanConfirm && mutation.Preview!.OldName == originalName &&
@@ -345,11 +368,13 @@ internal static class Program
         Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE RowVersion=1 AND CurrentServiceNumberA='812345';") == 1 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_IDENTITY_UPDATE';") == 0,
             "edit preview is non-mutating");
+        TraceStage("edit preview read-only verified; confirming");
         ExecuteBoundButton(presenter, mutation.ConfirmCommand);
         await WaitForAsync(() => mutation.HasReceipt && !mutation.IsBusy);
         Require(mutation.Receipt is { IsCreate: false, Revision: 2 } corrected &&
             corrected.PersonId == created.PersonId && !mutation.ConfirmCommand.CanExecute(null),
             "identity correction preserves stable person id and advances revision once");
+        TraceStage("edit receipt received; reloading directory");
         ExecuteBoundButton(presenter, mutation.CloseCommand);
         await WaitForAsync(() => !mutation.IsOpen && vm.Administration.IsDataConnected &&
             !vm.Administration.IsLoading && vm.Administration.Rows.Count == 1 && vm.Administration.Rows[0].Revision == 2);
@@ -361,6 +386,7 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory;") == 2 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_IDENTITY_UPDATE';") == 1,
             "durable identity history and exactly one correction audit");
+        TraceStage("edit durable readback verified; reloading dashboard");
         vm.NavigateCommand.Execute(NativeScreen.Dashboard);
         await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Dashboard) &&
             vm.Dashboard.IsDataConnected && !vm.Dashboard.IsLoading && vm.Dashboard.TotalForce == 1);
@@ -433,7 +459,9 @@ internal static class Program
                 await ProbeAttendanceAsync(window, vm);
                 await ProbeAdministrationAsync(window, vm);
                 await ProbeReportsAndSettingsAsync(window, vm);
+                TraceStage("starting personnel write acceptance");
                 await ProbePersonnelWritesAsync(window, vm, db);
+                TraceStage("personnel acceptance complete; logging out");
 
                 await vm.LogoutAsync();
                 Require(vm.IsReady && !vm.IsAuthenticated && !vm.Dashboard.IsDataConnected, "logout scrubs shell");
@@ -473,8 +501,10 @@ internal static class Program
             }
             finally
             {
+                TraceStage("closing window and draining operations");
                 window.Close();
                 await operations.StopAndDrainAsync();
+                TraceStage("operation drain complete");
             }
         }
         finally { Directory.Delete(folder, recursive: true); }
