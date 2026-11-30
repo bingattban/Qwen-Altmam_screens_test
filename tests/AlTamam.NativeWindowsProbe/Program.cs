@@ -1139,6 +1139,8 @@ internal static class Program
                 await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);
                 await RecordProbeOperatorActionAsync(bulkVm, "individual historical report");
                 await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);
+                await RecordProbeOperatorActionAsync(bulkVm, "group historical report");
+                await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);
                 await bulkVm.LogoutAsync();
                 Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                     daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
@@ -1377,6 +1379,136 @@ internal static class Program
         ExecuteBoundButton(presenter, history.CloseCommand);
         Require(!history.IsOpen && history.Report is null, "individual report closes and scrubs history");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified");
+    }
+
+    private static async Task ProbeGroupExcelAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, string outputFolder)
+    {
+        TraceStage("group historical report selection");
+        string folder = Path.Combine(outputFolder, "individual");
+        Require(OutputDirectorySettings.IsSafeDirectory(folder, db.DatabasePath, out var safe) &&
+            string.Equals(folder, safe, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(await new OutputDirectorySettings(db).GetAsync(), folder, StringComparison.OrdinalIgnoreCase),
+            "group export uses existing reviewed fixture directory");
+        var prior = Directory.GetFiles(folder).ToDictionary(path => path,
+            path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.OrdinalIgnoreCase);
+        Require(prior.Count == 2, "group fixture retains prior individual report and sentinel");
+
+        var admin = vm.Administration;
+        Require(ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected &&
+            admin.Rows.Count == 3, "group report starts from authorized roster");
+        ExecuteBoundButton(presenter, admin.OpenGroupReportCommand);
+        var group = admin.GroupReport;
+        var excel = group.Excel;
+        await WaitForAsync(() => group.IsOpen && !group.IsLoading &&
+            FindVisible<NativePersonnelGroupReportView>(presenter, _ => true) is not null);
+        Require(group.IsPagedPicker && group.CandidateRows.Count == 3 &&
+            group.SelectedCount == 0 && !group.RunCommand.CanExecute(null) &&
+            !excel.OpenPreviewCommand.CanExecute(null), "group report never automatically approves roster");
+        var view = FindVisible<NativePersonnelGroupReportView>(presenter, _ => true)!;
+        var picker = (ListBox)view.FindName("GroupPeopleSelector");
+        var chosen = group.CandidateRows.Where(row => row.ServiceNumberA == "923451" ||
+            row.ServiceNumberA == "923453").ToArray();
+        Require(chosen.Length == 2, "two group fixture identities");
+        foreach (var row in chosen) picker.SelectedItems.Add(row);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(picker.SelectedItems.Count == 2 && group.SelectedCount == 0 &&
+            !group.RunCommand.CanExecute(null), "visible group selection alone is not approval");
+        ExecuteBoundButton(presenter, group.AddPageSelectionCommand);
+        var ids = chosen.Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal);
+        Require(group.SelectedCount == 2 && ids.SetEquals(group.SelectedPeople.Select(row => row.PersonId)),
+            "group approval contains exactly selected stable identities");
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 2, AttendanceTotal: 1, MovementTotal: 0 } &&
+            ids.SetEquals(group.Report.PersonIds) &&
+            group.Report.Persons.Single(row => row.ServiceNumberA == "923451").AttendanceTotal == 1 &&
+            group.Report.Persons.Single(row => row.ServiceNumberA == "923453").AttendanceTotal == 0 &&
+            group.Report.StatusTotals.Sum(row => row.Count) == 1 &&
+            group.Report.DailyStatuses.Count == 1 &&
+            group.Report.DailyStatuses[0].StatusId == "STS-ABSENT" &&
+            group.Report.DailyStatuses[0].Count == 1 && group.Report.DailyStatuses[0].PersonCount == 1,
+            "canonical group report includes prepared and unprepared identities without outside totals: " + group.ErrorMessage);
+        string date = group.Report!.DailyStatuses[0].Date;
+        string absence = group.Report.DailyStatuses[0].StatusName;
+        await RecordProbeOperatorActionAsync(vm, "group export preview");
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Preview is { PersonCount: 2, AttendanceTotal: 1 } &&
+            ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm,
+            "group preview verifies approved identities and totals: " + excel.Error);
+        EnterText(presenter, "تاريخ بداية التقرير الجماعي YYYY-MM-DD", date);
+        EnterText(presenter, "تاريخ نهاية التقرير الجماعي YYYY-MM-DD", date);
+        Require(!excel.IsOpen && excel.Preview is null && !excel.ConfirmCommand.CanExecute(null) &&
+            group.Report is null && !excel.OpenPreviewCommand.CanExecute(null),
+            "changed group period invalidates report and Excel approval");
+        Require(Directory.GetFiles(folder).Length == prior.Count, "invalidated group preview writes no files");
+        await RecordProbeOperatorActionAsync(vm, "group filtered report");
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 2, AttendanceTotal: 1 } &&
+            group.Report.DateFrom == date && group.Report.DateTo == date &&
+            ids.SetEquals(group.Report.PersonIds), "group date-filtered report retains reviewed identities and exact period");
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Preview is { PersonCount: 2, AttendanceTotal: 1 } &&
+            excel.Preview.DateFrom == date && excel.Preview.DateTo == date &&
+            ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm &&
+            Directory.GetFiles(folder).Length == prior.Count,
+            "fresh filtered group preview creates no files");
+        await RecordProbeOperatorActionAsync(vm, "confirm group Excel");
+        // Operator activity refreshes the existing session; take the baseline
+        // after that action so only the report operation is measured.
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        ExecuteBoundButton(presenter, excel.ConfirmCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Receipt is { SheetCount: 4, PersonCount: 2, AttendanceTotal: 1, MovementTotal: 0, DailyRows: 1 } &&
+            excel.Preview is null && !excel.ConfirmCommand.CanExecute(null),
+            "group Excel verified four-sheet receipt and single-use review: " + excel.Error);
+        string file = excel.Receipt!.FilePath;
+        Require(string.Equals(Path.GetDirectoryName(file), folder, StringComparison.OrdinalIgnoreCase) &&
+            !prior.ContainsKey(file) && Directory.GetFiles(folder).Length == prior.Count + 1 &&
+            Directory.GetFiles(folder, "*.part").Length == 0 &&
+            prior.All(pair => File.Exists(pair.Key) &&
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(pair.Key))) == pair.Value),
+            "group Excel preserves every prior file and publishes no partial");
+        using (var archive = ZipFile.OpenRead(file))
+        {
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            using var workbook = archive.GetEntry("xl/workbook.xml")!.Open();
+            Require(XDocument.Load(workbook).Descendants(ns + "sheet").Count() == 4,
+                "independent group workbook has four declared sheets");
+            var sheets = archive.Entries.Where(entry => entry.FullName.StartsWith("xl/worksheets/sheet", StringComparison.Ordinal) &&
+                entry.FullName.EndsWith(".xml", StringComparison.Ordinal)).ToArray();
+            Require(sheets.Length == 4, "independent group workbook has four worksheet parts");
+            var values = new List<string>();
+            foreach (var entry in sheets)
+            {
+                using var stream = entry.Open();
+                var doc = XDocument.Load(stream);
+                values.AddRange(doc.Descendants(ns + "t").Select(t => t.Value));
+                values.AddRange(doc.Descendants(ns + "v").Select(v => v.Value));
+            }
+            if (archive.GetEntry("xl/sharedStrings.xml") is { } shared)
+            {
+                using var stream = shared.Open();
+                values.AddRange(XDocument.Load(stream).Descendants(ns + "t").Select(t => t.Value));
+            }
+            Require(values.Contains("923451") && values.Contains("923453") && !values.Contains("923452") &&
+                values.Contains(absence) && values.Any(value => value.Contains(date, StringComparison.Ordinal)),
+                "group XLSX includes selected identities and excludes unrelated person");
+        }
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "group export preserves attendance and existing audit history");
+        ExecuteBoundButton(presenter, excel.CloseCommand);
+        ExecuteBoundButton(presenter, group.CloseCommand);
+        Require(!group.IsOpen && group.Report is null && group.SelectedCount == 0 &&
+            !excel.IsOpen && excel.Preview is null && excel.Receipt is null,
+            "closing group report scrubs selected identities and export evidence");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified");
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes

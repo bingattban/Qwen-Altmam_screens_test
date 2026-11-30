@@ -405,8 +405,8 @@ def check(files: dict[str, str]) -> list[str]:
         require("windows_probe", token, "Bulk acceptance evidence removed: "+token)
     for token in (
         "-ArgumentList '--bulk'",
-        "$process.WaitForExit(540000)",
-        "throw 'Native bulk probe timed out after 540 seconds'",
+        "$process.WaitForExit(660000)",
+        "throw 'Native bulk probe timed out after 660 seconds'",
         'throw "Native bulk attendance probe failed: $errors"',
     ):
         require("release", token, "Independent bulk gate removed: "+token)
@@ -476,6 +476,32 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified"
     require("windows_probe", marker, "Missing individual Excel runtime marker")
     require("release", marker, "Release must require individual Excel runtime marker")
+    for token in (
+        "await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);",
+        "group report never automatically approves roster",
+        "visible group selection alone is not approval",
+        "group approval contains exactly selected stable identities",
+        "canonical group report includes prepared and unprepared identities without outside totals",
+        "group preview verifies approved identities and totals",
+        "changed group period invalidates report and Excel approval",
+        "invalidated group preview writes no files",
+        "group date-filtered report retains reviewed identities and exact period",
+        "fresh filtered group preview creates no files",
+        "group Excel verified four-sheet receipt and single-use review",
+        "group Excel preserves every prior file and publishes no partial",
+        "independent group workbook has four declared sheets",
+        "independent group workbook has four worksheet parts",
+        "group XLSX includes selected identities and excludes unrelated person",
+        "group export preserves attendance and existing audit history",
+        "closing group report scrubs selected identities and export evidence",
+    ):
+        require("windows_probe", token, "Group Excel evidence removed: "+token)
+    group_export=probe.find("await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);")
+    if not individual<group_export<probe.find("await bulkVm.LogoutAsync();"):
+        problems.append("Group export must follow individual export and precede durable logout")
+    marker="NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified"
+    require("windows_probe", marker, "Missing group Excel runtime marker")
+    require("release", marker, "Release must require group Excel runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -506,6 +532,14 @@ if __name__ == "__main__":
         ("windows_probe", "await RunBulkAsync(app);"),
         ("windows_probe", "await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);"),
         ("windows_probe", "await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);"),
+        ("windows_probe", "await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);"),
+        ("windows_probe", "visible group selection alone is not approval"),
+        ("windows_probe", "changed group period invalidates report and Excel approval"),
+        ("windows_probe", "fresh filtered group preview creates no files"),
+        ("windows_probe", "independent group workbook has four worksheet parts"),
+        ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),
+        ("windows_probe", "group export preserves attendance and existing audit history"),
+        ("release", "NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified"),
         ("windows_probe", "individual preview writes no workbook or export audit"),
         ("windows_probe", "individual Excel verified nine-sheet receipt and single-use approval"),
         ("windows_probe", "independent individual workbook has nine worksheet parts"),
@@ -524,7 +558,7 @@ if __name__ == "__main__":
         ("windows_probe", "group revision exactly two durable histories and excluded third person"),
         ("windows_probe", "bulk logout scrubs selection and revokes durable session"),
         ("release", "-ArgumentList '--bulk'"),
-        ("release", "$process.WaitForExit(540000)"),
+        ("release", "$process.WaitForExit(660000)"),
         ("release", "NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout"),
         ("release", "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified"),
         ("windows_probe", "bridge.ErrorCode"),

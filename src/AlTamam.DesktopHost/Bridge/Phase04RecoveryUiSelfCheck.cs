@@ -93,6 +93,31 @@ internal static class Phase04RecoveryUiSelfCheck
             (()=>{
               window.__r01RecoveryUi={status:"running",stage:"modules-ready",uiState:"initializing"};
               let stage="modules-ready",resetDispatches=0,logoutCompletions=0;
+              const settingsReadTrace=[];
+              let restoreBridgeInvoke=()=>{};
+              // Only in this disposable recovery E2E browser. The fixture
+              // deliberately uses unpooled SQLCipher handles for reset/rescue.
+              // Keep production defaults and every mutation deadline intact.
+              function installRecoverySettingsReadBudget(api,trace){
+                const original=api.invoke;
+                const reads=new Set(["GetSettingsOverview","GetApplicationVersion",
+                  "GetAutoAttendancePolicy","GetActiveAttendanceStatuses"]);
+                const wrapped=function(action,payload,options){
+                  if(!reads.has(action))return original.call(this,action,payload,options);
+                  const started=performance.now();
+                  const budget=options?.timeoutMs===undefined
+                    ?{...options,timeoutMs:45000}:options;
+                  const record=(outcome)=>{
+                    trace.push(action+":"+outcome+":"+Math.round(performance.now()-started)+"ms");
+                    if(trace.length>8)trace.shift();
+                  };
+                  return original.call(this,action,payload,budget).then(
+                    result=>{record("ok");return result;},
+                    error=>{record(error?.errorCode||"failed");throw error;});
+                };
+                api.invoke=wrapped;
+                return ()=>{if(api.invoke===wrapped)api.invoke=original;};
+              }
               // Test-only, one-way browser -> native event transport. Avoid asking
               // WebView2 to synchronously evaluate JavaScript while a live native
               // WebMessageReceived handler or a UI navigation is settling.
@@ -135,7 +160,8 @@ internal static class Phase04RecoveryUiSelfCheck
                   ",authReady="+(current?.querySelector(".auth-form")?.dataset?.authReady??"missing")+
                   ",authSubmitDisabled="+(current?.querySelector('.auth-form button[type="submit"]')?.disabled??"missing")+
                   ",dashboard="+!!current?.querySelector(".daily-roster-panel")+
-                  ",error="+(issue?.textContent||"none").trim().slice(0,180)+"]";
+                  ",error="+(issue?.textContent||"none").trim().slice(0,180)+
+                  ",settingsReads="+settingsReadTrace.join("|")+"]";
               };
               const setStage=next=>{
                 stage=next;
@@ -175,6 +201,7 @@ internal static class Phase04RecoveryUiSelfCheck
                   typeof window.AltamamDialog?.detailsReview==="function"&&
                   typeof window.AltamamDialog?.alert==="function"&&viewport()
                     ?window.AltamamBridge:null,"shipped bridge and UI modules");
+                restoreBridgeInvoke=installRecoverySettingsReadBudget(api,settingsReadTrace);
                 setStage("session-transition");
                 // After a root reload, boot() may still be resolving the inherited
                 // authenticated session. Do not race its GetCurrentSession or issue
@@ -298,7 +325,10 @@ internal static class Phase04RecoveryUiSelfCheck
                   reason:stage+": "+String(error?.message||error)};
                 reportProgress();
               })
-                .finally(()=>document.removeEventListener("altamam:bridge-loading",countReset));
+                .finally(()=>{
+                  restoreBridgeInvoke();
+                  document.removeEventListener("altamam:bridge-loading",countReset);
+                });
               return "R01_RECOVERY_INJECTED";
             })();
             """;
@@ -331,7 +361,7 @@ internal static class Phase04RecoveryUiSelfCheck
             string? lastUiState = null;
             // Bounded independently of the original 240-second Windows process.
             // Full 15.06/SQLCipher recovery requirements remain mandatory.
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(115));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(180));
             while (true)
             {
                 try { await reported.WaitAsync(deadline.Token).ConfigureAwait(true); }

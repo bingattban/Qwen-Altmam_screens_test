@@ -573,14 +573,14 @@ jobs:
             $stdout = Join-Path $probe 'bulk.stdout.txt'
             $stderr = Join-Path $probe 'bulk.stderr.txt'
             $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--bulk' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-            if (-not $process.WaitForExit(540000)) {
+            if (-not $process.WaitForExit(660000)) {
               try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
               finally {
                 foreach ($log in @($stdout, $stderr)) {
                   if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
                 }
               }
-              throw 'Native bulk probe timed out after 540 seconds'
+              throw 'Native bulk probe timed out after 660 seconds'
             }
             $output = Get-Content -LiteralPath $stdout -Raw
             $errors = Get-Content -LiteralPath $stderr -Raw
@@ -589,7 +589,8 @@ jobs:
                 -not $output.Contains('NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout') -or
                 -not $output.Contains('NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified') -or
                 -not $output.Contains('NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified')) {
+                -not $output.Contains('NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified') -or
+                -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified')) {
               throw "Native bulk attendance probe failed: $errors"
             }
           }
