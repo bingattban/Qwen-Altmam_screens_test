@@ -568,6 +568,28 @@ jobs:
             )) {
               if (-not $output.Contains($checkpoint)) { throw "Missing native attendance runtime evidence: $checkpoint" }
             }
+            # A separate process/fixture avoids extending the interactive
+            # session or sharing any state with the scheduler scenario.
+            $stdout = Join-Path $probe 'bulk.stdout.txt'
+            $stderr = Join-Path $probe 'bulk.stderr.txt'
+            $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--bulk' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            if (-not $process.WaitForExit(360000)) {
+              try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+              finally {
+                foreach ($log in @($stdout, $stderr)) {
+                  if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
+                }
+              }
+              throw 'Native bulk probe timed out after 360 seconds'
+            }
+            $output = Get-Content -LiteralPath $stdout -Raw
+            $errors = Get-Content -LiteralPath $stderr -Raw
+            Write-Host $output
+            if ($process.ExitCode -ne 0 -or -not $output -or
+                -not $output.Contains('NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout') -or
+                -not $output.Contains('NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified')) {
+              throw "Native bulk attendance probe failed: $errors"
+            }
           }
           finally {
             if ($null -ne $process -and -not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
