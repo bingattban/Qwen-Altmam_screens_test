@@ -69,6 +69,17 @@ internal static class Program
         Console.Out.Flush();
     }
 
+    // The probe invokes WPF commands directly, not MainWindow's physical
+    // mouse/keyboard handlers. Model explicit operator actions here, never
+    // renew on a timer, during a background wait, or after logout.
+    private static async Task RecordProbeOperatorActionAsync(NativeShellViewModel vm, string stage)
+    {
+        Require(vm.IsAuthenticated, "no authenticated operator before " + stage);
+        await vm.RecordGenuineUserActivityAsync();
+        Require(vm.IsAuthenticated && vm.IsReady, "operator session expired or invalid before " + stage);
+        TraceStage("operator activity verified: " + stage);
+    }
+
     private static T? FindVisual<T>(DependencyObject root) where T : DependencyObject
     {
         if (root is T match) return match;
@@ -347,6 +358,7 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_CREATE';") == 1,
             "exactly one durable person and creation audit");
         TraceStage("create durable readback verified; opening edit");
+        await RecordProbeOperatorActionAsync(vm, "open identity correction");
 
         // The edit command is also bound by the real directory template.
         Require(vm.Administration.OpenEditCommand.CanExecute(row), "current row may be edited");
@@ -506,6 +518,7 @@ internal static class Program
         await WaitForAsync(() => !review.IsOpen && daily.IsDataConnected && !daily.IsLoading &&
             daily.Rows.Count == 1 && daily.Rows[0].StatusName == revisedLabel);
 
+        await RecordProbeOperatorActionAsync(vm, "open after-cutoff review");
         // Keep the real configured 20:00 lock. Only the fixture clock moves.
         clock.Hour = 21;
         await OpenDailyReviewAsync(presenter, vm, initial: false);
@@ -522,8 +535,11 @@ internal static class Program
         ExecuteBoundButton(presenter, review.CancelCommand);
         clock.Hour = 10;
 
+        await RecordProbeOperatorActionAsync(vm, "open monthly readback after cutoff");
         Require(vm.NavigateCommand.CanExecute(NativeScreen.MonthlyAttendance), "monthly readback navigation available");
         vm.NavigateCommand.Execute(NativeScreen.MonthlyAttendance);
+        await WaitForAsync(() => !vm.MonthlyAttendance.IsLoading);
+        Require(vm.MonthlyAttendance.IsDataConnected, "monthly canonical read failed: " + vm.MonthlyAttendance.LoadError);
         await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.MonthlyAttendance) &&
             vm.MonthlyAttendance.IsDataConnected && !vm.MonthlyAttendance.IsLoading &&
             FindVisual<NativeMonthlyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
@@ -620,6 +636,7 @@ internal static class Program
         await WaitForAsync(() => !review.IsOpen && daily.IsDataConnected && !daily.IsLoading &&
             daily.Rows.Count == 1 && daily.Rows[0].StatusName == leaveLabel);
 
+        await RecordProbeOperatorActionAsync(vm, "open permission review");
         TraceStage("permission range preview");
         await OpenDailyReviewAsync(presenter, vm, initial: false);
         ChooseAttendanceStatus(presenter, review, "STS-PERMISSION");
@@ -657,8 +674,11 @@ internal static class Program
         ExecuteBoundButton(presenter, review.CancelCommand);
         await WaitForAsync(() => !review.IsOpen && daily.IsDataConnected && !daily.IsLoading &&
             daily.Rows.Count == 1 && daily.Rows[0].StatusName == permissionLabel);
+        await RecordProbeOperatorActionAsync(vm, "open monthly readback after permission");
         Require(vm.NavigateCommand.CanExecute(NativeScreen.MonthlyAttendance), "bounded range monthly readback available");
         vm.NavigateCommand.Execute(NativeScreen.MonthlyAttendance);
+        await WaitForAsync(() => !vm.MonthlyAttendance.IsLoading);
+        Require(vm.MonthlyAttendance.IsDataConnected, "monthly canonical read failed: " + vm.MonthlyAttendance.LoadError);
         await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.MonthlyAttendance) &&
             vm.MonthlyAttendance.IsDataConnected && !vm.MonthlyAttendance.IsLoading &&
             FindVisual<NativeMonthlyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
@@ -733,12 +753,18 @@ internal static class Program
                 Require(dashboard.IsLoaded && dashboard.IsVisible && dashboard.ActualWidth > 0, "native dashboard visual tree");
                 Require(dashboard.FindName("PersonnelGrid") is DataGrid, "native dashboard grid");
                 Console.WriteLine("NATIVE PROBE CHECKPOINT: dashboard visual tree loaded");
+                await RecordProbeOperatorActionAsync(vm, "open daily and monthly rosters");
                 await ProbeAttendanceAsync(window, vm);
+                await RecordProbeOperatorActionAsync(vm, "open administration and accounts");
                 await ProbeAdministrationAsync(window, vm);
+                await RecordProbeOperatorActionAsync(vm, "open reports and settings");
                 await ProbeReportsAndSettingsAsync(window, vm);
                 TraceStage("starting personnel write acceptance");
+                await RecordProbeOperatorActionAsync(vm, "open personnel create");
                 await ProbePersonnelWritesAsync(window, vm, db);
+                await RecordProbeOperatorActionAsync(vm, "open daily attendance write");
                 await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);
+                await RecordProbeOperatorActionAsync(vm, "open bounded attendance");
                 await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);
                 TraceStage("personnel, attendance and bounded range acceptance complete; logging out");
 
