@@ -66,14 +66,14 @@ internal static class Program
         return null;
     }
 
-    private static void RequireGrid(DataGrid grid, IReadOnlyList<string> fixedHeaders, int expectedColumns)
+    private static void RequireGrid(DataGrid grid, IReadOnlyList<string> fixedHeaders, int expectedColumns, int expectedRows = 0)
     {
         Require(grid.IsLoaded && grid.IsVisible && grid.IsReadOnly && !grid.CanUserAddRows &&
             !grid.CanUserDeleteRows && !grid.AutoGenerateColumns, "read-only native roster grid");
         Require(grid.Columns.Count == expectedColumns, "exact native roster column count");
         Require(grid.Columns.Take(fixedHeaders.Count).Select(column => column.Header?.ToString())
             .SequenceEqual(fixedHeaders), "fixed roster column labels and order");
-        Require(grid.Items.Count == 0, "empty canonical fixture grid must not invent rows");
+        Require(grid.Items.Count == expectedRows, "native grid must display exactly the canonical fixture rows");
     }
 
     private static async Task ProbeAttendanceAsync(Window window, NativeShellViewModel vm)
@@ -118,6 +118,72 @@ internal static class Program
         Require(!vm.MonthlyAttendance.Correction.IsOpen && !vm.MonthlyAttendance.RangeCorrection.IsOpen,
             "no implicit monthly correction review");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: monthly attendance navigation, template and calendar verified");
+    }
+
+    private static DataGrid? FindNamedGrid(DependencyObject root, string automationName)
+    {
+        if (root is DataGrid grid &&
+            System.Windows.Automation.AutomationProperties.GetName(grid) == automationName)
+            return grid;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var found = FindNamedGrid(VisualTreeHelper.GetChild(root, i), automationName);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private static async Task ProbeAdministrationAsync(Window window, NativeShellViewModel vm)
+    {
+        var presenter = (ContentControl)window.Content;
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.Administration), "administration navigation available");
+        vm.NavigateCommand.Execute(NativeScreen.Administration);
+        await WaitForAsync(() => vm.Administration.IsDataConnected && !vm.Administration.IsLoading &&
+            FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+        Require(ReferenceEquals(presenter.Content, vm.Administration), "administration template follows navigation");
+        var directory = FindVisual<NativePersonnelDirectoryView>(presenter)!;
+        var personnelGrid = (DataGrid)directory.FindName("PersonnelGrid");
+        RequireGrid(personnelGrid, new[] { "الرقم", "الرقم (ع)", "الرتبة", "الاسم", "الموقع", "الحالة" },
+            6 + vm.Administration.CustomColumns.Count);
+        Require(vm.Administration.TotalRows == 0 && vm.Administration.Rows.Count == 0,
+            "canonical empty personnel directory");
+        Require(vm.Administration.CanLeaveForHistoricalReview, "no implicit personnel mutation review");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: administration personnel directory verified");
+
+        const string accountGridName = "كشف حسابات المستخدمين للقراءة فقط";
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.Accounts), "founder accounts navigation available");
+        vm.NavigateCommand.Execute(NativeScreen.Accounts);
+        await WaitForAsync(() => vm.Accounts.IsDataConnected && !vm.Accounts.IsLoading &&
+            FindNamedGrid(presenter, accountGridName) is { IsLoaded: true, IsVisible: true });
+        Require(ReferenceEquals(presenter.Content, vm.Accounts), "accounts template follows navigation");
+        var accountGrid = FindNamedGrid(presenter, accountGridName)!;
+        Require(vm.Accounts.Total == 1 && vm.Accounts.Rows.Count == 1 &&
+            vm.Accounts.Rows[0].Username == vm.Username, "canonical founder account row");
+        RequireGrid(accountGrid, new[] { "الرقم", "اسم المستخدم", "الاسم", "الرقم (ع)", "الصلاحية", "الحالة",
+            "صلاحية الإدارة", "أنشئ بواسطة", "تاريخ الإنشاء UTC", "إدارة الحساب" }, 10, 1);
+        Require(ReferenceEquals(accountGrid.Items[0], vm.Accounts.Rows[0]), "displayed account is canonical row");
+        Require(!vm.Accounts.Create.IsOpen && !vm.Accounts.Lifecycle.IsOpen, "no implicit account mutation review");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: founder accounts template and canonical row verified");
+
+        const string auditGridName = "كشف سجل العمليات للقراءة فقط";
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.AuditLog), "audit navigation available");
+        vm.NavigateCommand.Execute(NativeScreen.AuditLog);
+        await WaitForAsync(() => vm.Audit.IsDataConnected && !vm.Audit.IsLoading &&
+            FindNamedGrid(presenter, auditGridName) is { IsLoaded: true, IsVisible: true });
+        Require(ReferenceEquals(presenter.Content, vm.Audit), "audit template follows navigation");
+        vm.Audit.Operation = "AUTH_LOGIN_SUCCESS";
+        await vm.Audit.SearchAsync();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var auditGrid = FindNamedGrid(presenter, auditGridName)!;
+        Require(vm.Audit.IsDataConnected && vm.Audit.Total == 1 && vm.Audit.Rows.Count == 1,
+            "canonical filtered login audit row");
+        RequireGrid(auditGrid, new[] { "الرقم", "العملية", "المنفذ", "المستهدف", "الوصف",
+            "تاريخ التنفيذ UTC", "النتيجة", "مخفي", "التفاصيل" }, 9, 1);
+        Require(ReferenceEquals(auditGrid.Items[0], vm.Audit.Rows[0]), "displayed audit is canonical row");
+        Require(!vm.Audit.Edit.IsOpen && !vm.Audit.History.IsOpen && !vm.Audit.IsDetailOpen,
+            "no implicit audit mutation or detail review");
+        Require(!vm.Accounts.IsDataConnected && vm.Accounts.Rows.Count == 0, "leaving accounts clears account rows");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: audit template and canonical login event verified");
     }
 
     private static async Task RunAsync(System.Windows.Application app)
@@ -181,6 +247,7 @@ internal static class Program
                 Require(dashboard.FindName("PersonnelGrid") is DataGrid, "native dashboard grid");
                 Console.WriteLine("NATIVE PROBE CHECKPOINT: dashboard visual tree loaded");
                 await ProbeAttendanceAsync(window, vm);
+                await ProbeAdministrationAsync(window, vm);
 
                 await vm.LogoutAsync();
                 Require(vm.IsReady && !vm.IsAuthenticated && !vm.Dashboard.IsDataConnected, "logout scrubs shell");
@@ -190,6 +257,13 @@ internal static class Program
                 Require(!vm.DailyAttendance.IsDataConnected && vm.DailyAttendance.Rows.Count == 0 &&
                     !vm.MonthlyAttendance.IsDataConnected && vm.MonthlyAttendance.Rows.Count == 0,
                     "logout scrubs both attendance rosters");
+                Require(!vm.Administration.IsDataConnected && vm.Administration.Rows.Count == 0 &&
+                    !vm.Accounts.IsDataConnected && vm.Accounts.Rows.Count == 0 &&
+                    !vm.Audit.IsDataConnected && vm.Audit.Rows.Count == 0,
+                    "logout scrubs administrative account and audit data");
+                Require(!vm.NavigateCommand.CanExecute(NativeScreen.Administration) &&
+                    !vm.NavigateCommand.CanExecute(NativeScreen.Accounts) &&
+                    !vm.NavigateCommand.CanExecute(NativeScreen.AuditLog), "logout denies administrative navigation");
                 Require(backend.LastIssued is { } issued &&
                     await new BridgeSharedServices(db).ResolveSessionAsync(issued.SessionNonce) is null,
                     "independent durable revocation");
