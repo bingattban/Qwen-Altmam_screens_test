@@ -162,7 +162,7 @@
                             </Style>
                         </TextBlock.Style>
                         <Run Text="تم اعتماد الحالات وحفظها في سجل العمليات. رقم التدقيق: "/>
-                        <Run Text="{Binding AuditEventId}"/>
+                        <Run Text="{Binding AuditEventId, Mode=OneWay}"/>
                     </TextBlock>
                 </StackPanel>
                 <DockPanel Grid.Row="5" Margin="0,7,0,0">
