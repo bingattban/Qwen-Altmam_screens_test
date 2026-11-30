@@ -406,8 +406,8 @@ def check(files: dict[str, str]) -> list[str]:
         require("windows_probe", token, "Bulk acceptance evidence removed: "+token)
     for token in (
         "-ArgumentList '--bulk'",
-        "$process.WaitForExit(660000)",
-        "throw 'Native bulk probe timed out after 660 seconds'",
+        "$process.WaitForExit(840000)",
+        "throw 'Native bulk probe timed out after 840 seconds'",
         'throw "Native bulk attendance probe failed: $errors"',
     ):
         require("release", token, "Independent bulk gate removed: "+token)
@@ -503,6 +503,15 @@ def check(files: dict[str, str]) -> list[str]:
         "group site change invalidates previous review without changing approved identities",
         "group site scoped report reconciles saved attendance and selected persons",
         "group site scoped Excel preview exactly matches reviewed filters without publication",
+        "await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);",
+        "cross-site fixture verifies durable second-site assignment",
+        "cross-site second-site attendance committed canonically",
+        "cross-site saved records prove two populated historical sites",
+        "cross-site unfiltered report reconciles both sites and excludes other persons",
+        "cross-site switching filter invalidates previous report and Excel approval",
+        "cross-site each filter excludes the other populated site without removing group members",
+        "cross-site Excel preview binds each selected site without writing",
+        "cross-site reads and previews preserve durable records audits and prior files",
         "fresh filtered group preview creates no files",
         "group Excel verified four-sheet receipt and single-use review",
         "group Excel preserves every prior file and publishes no partial",
@@ -526,6 +535,12 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: group historical site filter verified"
     require("windows_probe", marker, "Missing historical group site runtime marker")
     require("release", marker, "Release must require historical group site runtime marker")
+    cross_site=probe.find("await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);")
+    if not group_export<cross_site<probe.find("await bulkVm.LogoutAsync();"):
+        problems.append("Cross-site scenario must follow original group acceptance and precede logout")
+    marker="NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified"
+    require("windows_probe", marker, "Missing populated cross-site runtime marker")
+    require("release", marker, "Release must require populated cross-site runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -580,6 +595,17 @@ if __name__ == "__main__":
         ("windows_probe", "group site scoped Excel preview exactly matches reviewed filters without publication"),
         ("windows_probe", "NATIVE PROBE CHECKPOINT: group historical site filter verified"),
         ("release", "NATIVE PROBE CHECKPOINT: group historical site filter verified"),
+        ("windows_probe", "await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);"),
+        ("windows_probe", "cross-site fixture verifies durable second-site assignment"),
+        ("windows_probe", "cross-site second-site attendance committed canonically"),
+        ("windows_probe", "cross-site saved records prove two populated historical sites"),
+        ("windows_probe", "cross-site unfiltered report reconciles both sites and excludes other persons"),
+        ("windows_probe", "cross-site switching filter invalidates previous report and Excel approval"),
+        ("windows_probe", "cross-site each filter excludes the other populated site without removing group members"),
+        ("windows_probe", "cross-site Excel preview binds each selected site without writing"),
+        ("windows_probe", "cross-site reads and previews preserve durable records audits and prior files"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),
         ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),
@@ -603,7 +629,7 @@ if __name__ == "__main__":
         ("windows_probe", "group revision exactly two durable histories and excluded third person"),
         ("windows_probe", "bulk logout scrubs selection and revokes durable session"),
         ("release", "-ArgumentList '--bulk'"),
-        ("release", "$process.WaitForExit(660000)"),
+        ("release", "$process.WaitForExit(840000)"),
         ("release", "NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout"),
         ("release", "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified"),
         ("windows_probe", "bridge.ErrorCode"),
