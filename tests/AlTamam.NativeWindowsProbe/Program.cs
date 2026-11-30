@@ -83,6 +83,7 @@ internal static class Program
                 Require(window.IsLoaded && login.IsLoaded && login.IsVisible, "native login view did not load");
                 Require(login.FlowDirection == FlowDirection.RightToLeft, "RTL login");
                 Require(vm.IsReady && vm.IsFirstRun && !vm.IsAuthenticated, "fresh database login gate");
+                Console.WriteLine("NATIVE PROBE CHECKPOINT: RTL login loaded");
                 Require(!vm.NavigateCommand.CanExecute(NativeScreen.Dashboard), "pre-auth dashboard denied");
                 var username = (TextBox)login.FindName("UsernameInput");
                 var password = (PasswordBox)login.FindName("PasswordInput");
@@ -103,12 +104,14 @@ internal static class Program
                 Require(vm.IsAuthenticated && vm.ActiveRole == UserRole.GeneralAdministration && !vm.IsFirstRun, "real founder login");
                 Require(vm.Dashboard.IsDataConnected && vm.Dashboard.TotalForce == 0, "canonical empty fixture dashboard");
                 Require(vm.NavigateCommand.CanExecute(NativeScreen.Dashboard), "authenticated dashboard access");
+                Console.WriteLine("NATIVE PROBE CHECKPOINT: SQLCipher founder and dashboard read verified");
 
                 var dashboard = new NativeDashboardView { DataContext = vm.Dashboard };
                 window.Content = dashboard;
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Require(dashboard.IsLoaded && dashboard.IsVisible && dashboard.ActualWidth > 0, "native dashboard visual tree");
                 Require(dashboard.FindName("PersonnelGrid") is DataGrid, "native dashboard grid");
+                Console.WriteLine("NATIVE PROBE CHECKPOINT: dashboard visual tree loaded");
 
                 await vm.LogoutAsync();
                 Require(vm.IsReady && !vm.IsAuthenticated && !vm.Dashboard.IsDataConnected, "logout scrubs shell");
