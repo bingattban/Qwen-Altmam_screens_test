@@ -16,6 +16,7 @@ SOURCES = {
     "host": "src/AlTamam.NativeDesktop/MainWindow.xaml",
     "login": "src/AlTamam.NativeDesktop/Views/NativeLoginView.xaml",
     "login_csharp": "src/AlTamam.NativeDesktop/Views/NativeLoginView.xaml.cs",
+    "attendance_review": "src/AlTamam.NativeDesktop/Views/NativeAttendanceReviewView.xaml",
     "native_app": "src/AlTamam.NativeDesktop/App.xaml.cs",
     "backend": "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs",
     "vm": "src/AlTamam.NativePresentation/NativeShellViewModel.cs",
@@ -39,6 +40,16 @@ def check(files: dict[str, str]) -> list[str]:
         except ET.ParseError as exc:
             problems.append("Invalid WPF XAML "+file+": "+str(exc))
     require("login", 'FlowDirection="RightToLeft"', "Arabic RTL login required")
+    # Run.Text defaults to TwoWay in WPF, unlike TextBlock.Text. An immutable
+    # audit receipt must never be a write target, even inside a collapsed review.
+    try:
+        runs = [node.attrib.get("Text", "") for node in
+                ET.fromstring(files["attendance_review"]).iter("{http://schemas.microsoft.com/winfx/2006/xaml/presentation}Run")]
+        receipt = [binding for binding in runs if "AuditEventId" in binding]
+        if receipt != ["{Binding AuditEventId, Mode=OneWay}"]:
+            problems.append("Attendance audit receipt Run.Text requires explicit OneWay binding")
+    except ET.ParseError as exc:
+        problems.append("Invalid attendance review XAML: " + str(exc))
     problems.extend(check_visual_resources(files["login"],files["theme_light"],files["theme_dark"],files["theme_app"],(
         ("Background","NativeHeader","#0F2942"),
         ("Background","NativeAccentFill","#0F766E"),
@@ -203,6 +214,7 @@ if __name__ == "__main__":
         ("theme_light",'x:Key="NativeAccentFill" Color="#0F766E"'),
         ("theme_dark",'x:Key="NativeAccentFill"'),
         ("theme_app",'Source="Themes/Light.xaml"'),
+        ("attendance_review", "AuditEventId, Mode=OneWay"),
         ("vm", "ResolveSessionAsync(answer.Identity.SessionNonce"),
         ("vm", "IsAuthenticated && _pages.ContainsKey"),
         ("vm", "if (_active is not { } live || !Matches(prior, live)) return;"),
