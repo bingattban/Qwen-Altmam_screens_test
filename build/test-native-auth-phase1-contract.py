@@ -17,6 +17,7 @@ SOURCES = {
     "login": "src/AlTamam.NativeDesktop/Views/NativeLoginView.xaml",
     "login_csharp": "src/AlTamam.NativeDesktop/Views/NativeLoginView.xaml.cs",
     "attendance_review": "src/AlTamam.NativeDesktop/Views/NativeAttendanceReviewView.xaml",
+    "windows_probe": "tests/AlTamam.NativeWindowsProbe/Program.cs",
     "native_app": "src/AlTamam.NativeDesktop/App.xaml.cs",
     "backend": "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs",
     "vm": "src/AlTamam.NativePresentation/NativeShellViewModel.cs",
@@ -195,6 +196,31 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "dotnet publish src/AlTamam.DesktopHost/AlTamam.DesktopHost.csproj",
             "Do not silently ship the native pilot before 69-route parity")
     require("release", "verify-release-test-shards.py", "All 1162+ original tests remain required")
+    # The runtime attendance acceptance must use the real templates and
+    # navigation, require successful SQLCipher reads, and remain before logout.
+    for token in (
+        "presenter.SetBinding(ContentControl.ContentProperty",
+        "vm.NavigateCommand.Execute(NativeScreen.DailyAttendance);",
+        "vm.DailyAttendance.IsDataConnected && !vm.DailyAttendance.IsLoading",
+        "FindVisual<NativeDailyAttendanceView>(presenter)",
+        "vm.NavigateCommand.Execute(NativeScreen.MonthlyAttendance);",
+        "vm.MonthlyAttendance.IsDataConnected && !vm.MonthlyAttendance.IsLoading",
+        "FindVisual<NativeMonthlyAttendanceView>(presenter)",
+        "DateTime.DaysInMonth(period.Year, period.Month)",
+        "grid.Columns.Count == expectedColumns",
+        "grid.IsLoaded && grid.IsVisible && grid.IsReadOnly",
+        "logout scrubs both attendance rosters",
+    ):
+        require("windows_probe", token, "Native attendance probe coverage removed: "+token)
+    probe=files["windows_probe"]
+    start=probe.find("await ProbeAttendanceAsync(window, vm);")
+    end=probe.find("await vm.LogoutAsync();")
+    if start<0 or end<=start:
+        problems.append("Real attendance probe must finish before durable logout")
+    require("release", "NATIVE PROBE CHECKPOINT: daily attendance navigation, template and SQLCipher roster verified",
+            "Release must require daily attendance runtime checkpoint")
+    require("release", "NATIVE PROBE CHECKPOINT: monthly attendance navigation, template and calendar verified",
+            "Release must require monthly attendance runtime checkpoint")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -215,6 +241,13 @@ if __name__ == "__main__":
         ("theme_dark",'x:Key="NativeAccentFill"'),
         ("theme_app",'Source="Themes/Light.xaml"'),
         ("attendance_review", "AuditEventId, Mode=OneWay"),
+        ("windows_probe", "await ProbeAttendanceAsync(window, vm);"),
+        ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.DailyAttendance);"),
+        ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.MonthlyAttendance);"),
+        ("windows_probe", "DateTime.DaysInMonth(period.Year, period.Month)"),
+        ("windows_probe", "logout scrubs both attendance rosters"),
+        ("release", "NATIVE PROBE CHECKPOINT: daily attendance navigation, template and SQLCipher roster verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: monthly attendance navigation, template and calendar verified"),
         ("vm", "ResolveSessionAsync(answer.Identity.SessionNonce"),
         ("vm", "IsAuthenticated && _pages.ContainsKey"),
         ("vm", "if (_active is not { } live || !Matches(prior, live)) return;"),

@@ -2,6 +2,9 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
+using System.Globalization;
 using System.Windows.Threading;
 using AlTamam.Application.Bridge;
 using AlTamam.Domain.Enums;
@@ -50,6 +53,71 @@ internal static class Program
         while (!condition())
             await Task.Delay(25, timeout.Token);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+    }
+
+    private static T? FindVisual<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root is T match) return match;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var found = FindVisual<T>(VisualTreeHelper.GetChild(root, i));
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private static void RequireGrid(DataGrid grid, IReadOnlyList<string> fixedHeaders, int expectedColumns)
+    {
+        Require(grid.IsLoaded && grid.IsVisible && grid.IsReadOnly && !grid.CanUserAddRows &&
+            !grid.CanUserDeleteRows && !grid.AutoGenerateColumns, "read-only native roster grid");
+        Require(grid.Columns.Count == expectedColumns, "exact native roster column count");
+        Require(grid.Columns.Take(fixedHeaders.Count).Select(column => column.Header?.ToString())
+            .SequenceEqual(fixedHeaders), "fixed roster column labels and order");
+        Require(grid.Items.Count == 0, "empty canonical fixture grid must not invent rows");
+    }
+
+    private static async Task ProbeAttendanceAsync(Window window, NativeShellViewModel vm)
+    {
+        // Exercise the same implicit DataTemplates and CurrentPage binding
+        // as MainWindow, not manually chosen substitute attendance controls.
+        var presenter = new ContentControl { DataContext = vm };
+        presenter.SetBinding(ContentControl.ContentProperty, new Binding(nameof(NativeShellViewModel.CurrentPage))
+        { Mode = BindingMode.OneWay });
+        window.Content = presenter;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.DailyAttendance), "daily navigation available");
+        vm.NavigateCommand.Execute(NativeScreen.DailyAttendance);
+        await WaitForAsync(() => vm.DailyAttendance.IsDataConnected && !vm.DailyAttendance.IsLoading &&
+            FindVisual<NativeDailyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
+        Require(ReferenceEquals(presenter.Content, vm.DailyAttendance), "daily template follows navigation");
+        var daily = FindVisual<NativeDailyAttendanceView>(presenter)!;
+        var dailyGrid = (DataGrid)daily.FindName("DailyGrid");
+        RequireGrid(dailyGrid, new[] { "الرقم", "الرقم (ع)", "الرتبة", "الاسم", "الموقع", "الحالة" },
+            6 + vm.DailyAttendance.CustomColumns.Count);
+        Require(vm.DailyAttendance.TotalRows == 0 && vm.DailyAttendance.Rows.Count == 0, "daily SQLCipher empty roster");
+        Require(!vm.DailyAttendance.Review.IsOpen && !vm.DailyAttendance.Drafts.IsOpen, "no implicit daily mutation review");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: daily attendance navigation, template and SQLCipher roster verified");
+
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.MonthlyAttendance), "monthly navigation available");
+        vm.NavigateCommand.Execute(NativeScreen.MonthlyAttendance);
+        await WaitForAsync(() => vm.MonthlyAttendance.IsDataConnected && !vm.MonthlyAttendance.IsLoading &&
+            FindVisual<NativeMonthlyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
+        Require(ReferenceEquals(presenter.Content, vm.MonthlyAttendance), "monthly template follows navigation");
+        var monthly = FindVisual<NativeMonthlyAttendanceView>(presenter)!;
+        var monthlyGrid = (DataGrid)monthly.FindName("MonthlyGrid");
+        Require(DateTime.TryParseExact(vm.MonthlyAttendance.SelectedPeriod + "-01", "yyyy-MM-dd",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var period), "canonical monthly period");
+        int days = DateTime.DaysInMonth(period.Year, period.Month);
+        Require(vm.MonthlyAttendance.Days.SequenceEqual(Enumerable.Range(1, days)), "exact calendar sequence");
+        RequireGrid(monthlyGrid, new[] { "الرقم", "الرقم (ع)", "الرتبة", "الاسم", "الموقع" },
+            5 + days + vm.MonthlyAttendance.CustomColumns.Count);
+        Require(monthlyGrid.Columns.Skip(5).Take(days).Select(column => column.Header?.ToString())
+            .SequenceEqual(Enumerable.Range(1, days).Select(day => day.ToString("00"))), "rendered calendar day headers");
+        Require(vm.MonthlyAttendance.TotalRows == 0 && vm.MonthlyAttendance.Rows.Count == 0, "monthly SQLCipher empty roster");
+        Require(!vm.MonthlyAttendance.Correction.IsOpen && !vm.MonthlyAttendance.RangeCorrection.IsOpen,
+            "no implicit monthly correction review");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: monthly attendance navigation, template and calendar verified");
     }
 
     private static async Task RunAsync(System.Windows.Application app)
@@ -112,10 +180,16 @@ internal static class Program
                 Require(dashboard.IsLoaded && dashboard.IsVisible && dashboard.ActualWidth > 0, "native dashboard visual tree");
                 Require(dashboard.FindName("PersonnelGrid") is DataGrid, "native dashboard grid");
                 Console.WriteLine("NATIVE PROBE CHECKPOINT: dashboard visual tree loaded");
+                await ProbeAttendanceAsync(window, vm);
 
                 await vm.LogoutAsync();
                 Require(vm.IsReady && !vm.IsAuthenticated && !vm.Dashboard.IsDataConnected, "logout scrubs shell");
-                Require(!vm.NavigateCommand.CanExecute(NativeScreen.Dashboard), "post-logout navigation denied");
+                Require(!vm.NavigateCommand.CanExecute(NativeScreen.Dashboard) &&
+                    !vm.NavigateCommand.CanExecute(NativeScreen.DailyAttendance) &&
+                    !vm.NavigateCommand.CanExecute(NativeScreen.MonthlyAttendance), "post-logout navigation denied");
+                Require(!vm.DailyAttendance.IsDataConnected && vm.DailyAttendance.Rows.Count == 0 &&
+                    !vm.MonthlyAttendance.IsDataConnected && vm.MonthlyAttendance.Rows.Count == 0,
+                    "logout scrubs both attendance rosters");
                 Require(backend.LastIssued is { } issued &&
                     await new BridgeSharedServices(db).ResolveSessionAsync(issued.SessionNonce) is null,
                     "independent durable revocation");
