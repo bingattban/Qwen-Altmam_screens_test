@@ -400,6 +400,143 @@ internal static class Program
         Console.WriteLine("NATIVE PROBE CHECKPOINT: personnel create and identity correction durable readback verified");
     }
 
+    // Only the isolated probe supplies a clock. Production uses TimeProvider.System.
+    private sealed class FixtureAttendanceClock : TimeProvider
+    {
+        public int Hour { get; set; } = 10;
+        public override DateTimeOffset GetUtcNow() =>
+            new DateTimeOffset(DateTime.Today.AddHours(Hour)).ToUniversalTime();
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Local;
+    }
+
+    private static async Task OpenDailyReviewAsync(ContentControl presenter, NativeShellViewModel vm, bool initial)
+    {
+        var daily = FindVisual<NativeDailyAttendanceView>(presenter)!;
+        var grid = (DataGrid)daily.FindName("DailyGrid");
+        var row = vm.DailyAttendance.Rows.Single();
+        Require(row.IsUnprepared == initial && !row.IsTransferDay, "expected daily attendance mode");
+        RequireGrid(grid, new[] { "الرقم", "الرقم (ع)", "الرتبة", "الاسم", "الموقع", "الحالة" },
+            6 + vm.DailyAttendance.CustomColumns.Count, 1);
+        grid.SelectedItem = row;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(presenter, vm.DailyAttendance.ReviewPersonCommand);
+        var review = vm.DailyAttendance.Review;
+        await WaitForAsync(() => review.IsOpen && !review.IsBusy);
+        Require(review.IsInitial == initial && review.SelectedCount == 1 && review.StatusChoices.Count > 0,
+            "native attendance review loaded canonical choices");
+    }
+
+    private static void ChooseAttendanceStatus(ContentControl presenter, NativeAttendanceReviewViewModel review, string statusId)
+    {
+        var combo = FindVisible<ComboBox>(presenter, c =>
+            System.Windows.Automation.AutomationProperties.GetName(c) == "اختر الحالة الجديدة");
+        Require(combo is { IsEnabled: true } && review.StatusChoices.Any(c => c.StatusId == statusId),
+            "canonical attendance choice available");
+        combo!.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, statusId);
+        combo.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+        Require(review.SelectedStatusId == statusId && !review.ConfirmCommand.CanExecute(null),
+            "native status binding and explicit preview requirement");
+    }
+
+    private static async Task ProbeAttendanceWritesAsync(Window window, NativeShellViewModel vm,
+        AlTamamDbContext db, FixtureAttendanceClock clock)
+    {
+        var presenter = (ContentControl)window.Content;
+        TraceStage("starting populated attendance acceptance");
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.DailyAttendance), "daily write navigation available");
+        vm.NavigateCommand.Execute(NativeScreen.DailyAttendance);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.DailyAttendance) &&
+            vm.DailyAttendance.IsDataConnected && !vm.DailyAttendance.IsLoading &&
+            FindVisual<NativeDailyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
+        var daily = vm.DailyAttendance;
+        var review = daily.Review;
+        string personId = daily.Rows.Single().PersonId;
+        Require(daily.Rows[0].ServiceNumberA == "812346" &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0,
+            "created fixture person is unprepared");
+
+        await OpenDailyReviewAsync(presenter, vm, initial: true);
+        ChooseAttendanceStatus(presenter, review, "STS-PRESENT");
+        TraceStage("initial attendance preview");
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(review.HasPreview && review.PreviewPersons.Count == 1 &&
+            review.PreviewPersons[0].PersonId == personId && review.PreviewPersons[0].PreviousStatusId == "",
+            "initial preview matches unprepared person");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_COMMIT';") == 0,
+            "initial attendance preview writes no record or audit");
+        ExecuteBoundButton(presenter, review.ConfirmCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(review.IsCompleted && !review.HasUnverifiedCommit && review.CommittedCount == 1 &&
+            review.AuditEventId.StartsWith("AUD-", StringComparison.Ordinal) &&
+            !review.ConfirmCommand.CanExecute(null), "initial attendance verified receipt");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-PRESENT' AND RevisionNumber=1;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_COMMIT';") == 1,
+            "exactly one initial attendance and audit");
+        ExecuteBoundButton(presenter, review.CancelCommand);
+        await WaitForAsync(() => !review.IsOpen && daily.IsDataConnected && !daily.IsLoading &&
+            daily.Rows.Count == 1 && !daily.Rows[0].IsUnprepared);
+
+        await OpenDailyReviewAsync(presenter, vm, initial: false);
+        ChooseAttendanceStatus(presenter, review, "STS-ABSENT");
+        TraceStage("same-day attendance revision preview");
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(review.HasPreview && review.PreviewPersons.Count == 1 &&
+            review.PreviewPersons[0].PersonId == personId && review.PreviewPersons[0].PreviousStatusId == "STS-PRESENT",
+            "revision preview preserves prior attendance");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-PRESENT' AND RevisionNumber=1;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == 0,
+            "revision preview writes no attendance history or audit");
+        string revisedLabel = review.TargetStatusName;
+        ExecuteBoundButton(presenter, review.ConfirmCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(review.IsCompleted && !review.HasUnverifiedCommit && review.CommittedCount == 1 &&
+            !review.ConfirmCommand.CanExecute(null), "attendance revision verified receipt");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions WHERE BeforeStatusId='STS-PRESENT' AND AfterStatusId='STS-ABSENT';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == 1,
+            "one durable attendance revision and immutable prior status");
+        ExecuteBoundButton(presenter, review.CancelCommand);
+        await WaitForAsync(() => !review.IsOpen && daily.IsDataConnected && !daily.IsLoading &&
+            daily.Rows.Count == 1 && daily.Rows[0].StatusName == revisedLabel);
+
+        // Keep the real configured 20:00 lock. Only the fixture clock moves.
+        clock.Hour = 21;
+        await OpenDailyReviewAsync(presenter, vm, initial: false);
+        ChooseAttendanceStatus(presenter, review, "STS-PRESENT");
+        TraceStage("after-cutoff attendance preview must be rejected");
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(!review.HasPreview && !review.ConfirmCommand.CanExecute(null) &&
+            !string.IsNullOrWhiteSpace(review.ErrorMessage), "canonical cutoff blocks new approval");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == 1,
+            "cutoff rejection leaves durable attendance unchanged");
+        ExecuteBoundButton(presenter, review.CancelCommand);
+        clock.Hour = 10;
+
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.MonthlyAttendance), "monthly readback navigation available");
+        vm.NavigateCommand.Execute(NativeScreen.MonthlyAttendance);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.MonthlyAttendance) &&
+            vm.MonthlyAttendance.IsDataConnected && !vm.MonthlyAttendance.IsLoading &&
+            FindVisual<NativeMonthlyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
+        var monthly = vm.MonthlyAttendance.Rows.Single();
+        using var connection = db.CreateOpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT StatusSymbolSnapshot FROM AttendanceRecords;";
+        string symbol = (string)(await command.ExecuteScalarAsync())!;
+        Require(monthly.PersonId == personId && monthly.Days[DateTime.Today.Day - 1].Symbol == symbol &&
+            !string.IsNullOrWhiteSpace(symbol), "monthly cell matches durable revised attendance");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified");
+    }
+
     private static async Task RunAsync(System.Windows.Application app)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
@@ -420,7 +557,8 @@ internal static class Program
             var operations = new NativeOperationDrainGate();
             var vm = new NativeShellViewModel();
             await vm.InitializeAuthenticationAsync(backend);
-            vm.AttachDashboardReader(new NativeSqlCipherDashboardReader(services, db, operations));
+            var attendanceClock = new FixtureAttendanceClock();
+            vm.AttachDashboardReader(new NativeSqlCipherDashboardReader(services, db, operations, attendanceClock));
 
             var login = new NativeLoginView { DataContext = vm };
             var window = new Window { Width = 1200, Height = 760, Content = login, FlowDirection = FlowDirection.RightToLeft };
@@ -465,7 +603,8 @@ internal static class Program
                 await ProbeReportsAndSettingsAsync(window, vm);
                 TraceStage("starting personnel write acceptance");
                 await ProbePersonnelWritesAsync(window, vm, db);
-                TraceStage("personnel acceptance complete; logging out");
+                await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);
+                TraceStage("personnel and attendance acceptance complete; logging out");
 
                 await vm.LogoutAsync();
                 Require(vm.IsReady && !vm.IsAuthenticated && !vm.Dashboard.IsDataConnected, "logout scrubs shell");
