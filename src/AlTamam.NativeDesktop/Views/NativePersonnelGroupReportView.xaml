@@ -228,7 +228,7 @@
                                 <DataGridTextColumn Header="عدد الأفراد" Binding="{Binding PersonCount}" Width="*"/>
                             </DataGrid.Columns>
                         </DataGrid>
-                        <TextBlock Text="هذا التقرير للقراءة فقط من SQLCipher. اختيار المجموعة مقصور على الصفحة الحالية؛ اختيار المجموعة عبر صفحات متعددة ضمن مراحل لاحقة."
+                        <TextBlock Text="هذا التقرير للقراءة فقط من SQLCipher. عند إتاحة التنقل بين الصفحات، أضف المحددين صراحة من كل صفحة؛ الحد الأقصى 100 فرد."
                                    Foreground="{DynamicResource NativeSecondary}" Margin="0,12,0,0" TextWrapping="Wrap"/>
                     </StackPanel>
                 </ScrollViewer>

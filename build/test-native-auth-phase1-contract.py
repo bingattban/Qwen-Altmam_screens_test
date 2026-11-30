@@ -17,6 +17,7 @@ SOURCES = {
     "login": "src/AlTamam.NativeDesktop/Views/NativeLoginView.xaml",
     "login_csharp": "src/AlTamam.NativeDesktop/Views/NativeLoginView.xaml.cs",
     "attendance_review": "src/AlTamam.NativeDesktop/Views/NativeAttendanceReviewView.xaml",
+    "group_view": "src/AlTamam.NativeDesktop/Views/NativePersonnelGroupReportView.xaml",
     "windows_probe": "tests/AlTamam.NativeWindowsProbe/Program.cs",
     "native_app": "src/AlTamam.NativeDesktop/App.xaml.cs",
     "backend": "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs",
@@ -483,6 +484,13 @@ def check(files: dict[str, str]) -> list[str]:
         "group approval contains exactly selected stable identities",
         "canonical group report includes prepared and unprepared identities without outside totals",
         "group preview verifies approved identities and totals",
+        "group selected identity has an enabled bound removal button",
+        "group membership removal invalidates old report and Excel approval without publication",
+        "group reselecting removed identity requires explicit approval",
+        "group reapproval restores exact identities but not stale report",
+        "group repeated approval cannot duplicate identity",
+        "group fresh report after membership change",
+        "group fresh export review after membership change creates no files",
         "changed group period invalidates report and Excel approval",
         "invalidated group preview writes no files",
         "group date-filtered report retains reviewed identities and exact period",
@@ -496,6 +504,7 @@ def check(files: dict[str, str]) -> list[str]:
         "closing group report scrubs selected identities and export evidence",
     ):
         require("windows_probe", token, "Group Excel evidence removed: "+token)
+    require("group_view", "عند إتاحة التنقل بين الصفحات، أضف المحددين صراحة من كل صفحة؛ الحد الأقصى 100 فرد.", "Group picker instructions must describe explicit cross-page approval")
     group_export=probe.find("await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);")
     if not individual<group_export<probe.find("await bulkVm.LogoutAsync();"):
         problems.append("Group export must follow individual export and precede durable logout")
@@ -534,6 +543,14 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);"),
         ("windows_probe", "await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);"),
         ("windows_probe", "visible group selection alone is not approval"),
+        ("group_view", "عند إتاحة التنقل بين الصفحات، أضف المحددين صراحة من كل صفحة؛ الحد الأقصى 100 فرد."),
+        ("windows_probe", "group selected identity has an enabled bound removal button"),
+        ("windows_probe", "group membership removal invalidates old report and Excel approval without publication"),
+        ("windows_probe", "group reselecting removed identity requires explicit approval"),
+        ("windows_probe", "group reapproval restores exact identities but not stale report"),
+        ("windows_probe", "group repeated approval cannot duplicate identity"),
+        ("windows_probe", "group fresh report after membership change"),
+        ("windows_probe", "group fresh export review after membership change creates no files"),
         ("windows_probe", "changed group period invalidates report and Excel approval"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),

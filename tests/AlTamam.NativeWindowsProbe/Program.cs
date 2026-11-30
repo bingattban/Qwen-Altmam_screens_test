@@ -1437,6 +1437,46 @@ internal static class Program
         Require(excel.Preview is { PersonCount: 2, AttendanceTotal: 1 } &&
             ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm,
             "group preview verifies approved identities and totals: " + excel.Error);
+        // Changing approved membership must revoke the already-open export review.
+        var removed = chosen.Single(row => row.ServiceNumberA == "923453");
+        await WaitForAsync(() => FindVisible<Button>(presenter, button =>
+            ReferenceEquals(button.Command, group.RemoveSelectedPersonCommand) &&
+            ReferenceEquals(button.CommandParameter, removed)) is { IsEnabled: true });
+        var removeButton = FindVisible<Button>(presenter, button =>
+            ReferenceEquals(button.Command, group.RemoveSelectedPersonCommand) &&
+            ReferenceEquals(button.CommandParameter, removed))!;
+        Require(group.RemoveSelectedPersonCommand.CanExecute(removeButton.CommandParameter),
+            "group selected identity has an enabled bound removal button");
+        group.RemoveSelectedPersonCommand.Execute(removeButton.CommandParameter);
+        Require(group.SelectedCount == 1 && group.SelectedPeople.Single().ServiceNumberA == "923451" &&
+            group.Report is null && !excel.IsOpen && excel.Preview is null &&
+            !excel.ConfirmCommand.CanExecute(null) && !excel.OpenPreviewCommand.CanExecute(null) &&
+            Directory.GetFiles(folder).Length == prior.Count,
+            "group membership removal invalidates old report and Excel approval without publication");
+        picker.SelectedItems.Clear();
+        picker.SelectedItems.Add(removed);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(group.SelectedCount == 1 && group.Report is null,
+            "group reselecting removed identity requires explicit approval");
+        ExecuteBoundButton(presenter, group.AddPageSelectionCommand);
+        Require(group.SelectedCount == 2 && ids.SetEquals(group.SelectedPeople.Select(row => row.PersonId)) &&
+            group.Report is null && !excel.OpenPreviewCommand.CanExecute(null),
+            "group reapproval restores exact identities but not stale report");
+        if (group.AddPageSelectionCommand.CanExecute(null))
+            ExecuteBoundButton(presenter, group.AddPageSelectionCommand);
+        Require(group.SelectedCount == 2 && ids.SetEquals(group.SelectedPeople.Select(row => row.PersonId)),
+            "group repeated approval cannot duplicate identity");
+        await RecordProbeOperatorActionAsync(vm, "group report after membership reapproval");
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 2, AttendanceTotal: 1 } &&
+            ids.SetEquals(group.Report.PersonIds), "group fresh report after membership change");
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Preview is { PersonCount: 2, AttendanceTotal: 1 } &&
+            ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm &&
+            Directory.GetFiles(folder).Length == prior.Count,
+            "group fresh export review after membership change creates no files");
         EnterText(presenter, "تاريخ بداية التقرير الجماعي YYYY-MM-DD", date);
         EnterText(presenter, "تاريخ نهاية التقرير الجماعي YYYY-MM-DD", date);
         Require(!excel.IsOpen && excel.Preview is null && !excel.ConfirmCommand.CanExecute(null) &&
