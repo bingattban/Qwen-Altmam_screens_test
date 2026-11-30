@@ -405,8 +405,8 @@ def check(files: dict[str, str]) -> list[str]:
         require("windows_probe", token, "Bulk acceptance evidence removed: "+token)
     for token in (
         "-ArgumentList '--bulk'",
-        "$process.WaitForExit(360000)",
-        "throw 'Native bulk probe timed out after 360 seconds'",
+        "$process.WaitForExit(540000)",
+        "throw 'Native bulk probe timed out after 540 seconds'",
         'throw "Native bulk attendance probe failed: $errors"',
     ):
         require("release", token, "Independent bulk gate removed: "+token)
@@ -453,6 +453,29 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified"
     require("windows_probe", marker, "Missing monthly Excel runtime marker")
     require("release", marker, "Release must require monthly Excel runtime marker")
+    for token in (
+        "await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);",
+        "isolated individual output destination",
+        "individual report resolves exact stable identity and attendance history",
+        "individual Excel requires approval",
+        "individual Excel preview matches stable identity and directory",
+        "individual preview writes no workbook or export audit",
+        "individual Excel verified nine-sheet receipt and single-use approval",
+        "individual export publishes one complete file and preserves unrelated files",
+        "independent individual workbook has nine declared sheets",
+        "independent individual workbook has nine worksheet parts",
+        "individual XLSX content matches selected identity and excludes other personnel",
+        "individual export has exactly one audit and preserves attendance history",
+        "individual export review clears approval and receipt",
+        "individual report closes and scrubs history",
+    ):
+        require("windows_probe", token, "Individual Excel evidence removed: "+token)
+    individual=probe.find("await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);")
+    if not export<individual<probe.find("await bulkVm.LogoutAsync();"):
+        problems.append("Individual export must follow monthly export and precede durable logout")
+    marker="NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified"
+    require("windows_probe", marker, "Missing individual Excel runtime marker")
+    require("release", marker, "Release must require individual Excel runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -482,6 +505,13 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeScheduledRangesAsync(db);"),
         ("windows_probe", "await RunBulkAsync(app);"),
         ("windows_probe", "await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);"),
+        ("windows_probe", "await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);"),
+        ("windows_probe", "individual preview writes no workbook or export audit"),
+        ("windows_probe", "individual Excel verified nine-sheet receipt and single-use approval"),
+        ("windows_probe", "independent individual workbook has nine worksheet parts"),
+        ("windows_probe", "individual XLSX content matches selected identity and excludes other personnel"),
+        ("windows_probe", "individual export has exactly one audit and preserves attendance history"),
+        ("release", "NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified"),
         ("windows_probe", "Excel rejects path traversal filename"),
         ("windows_probe", "Excel preview creates no workbooks or attendance mutations"),
         ("windows_probe", "ZipFile.OpenRead(file.FilePath)"),
@@ -494,7 +524,7 @@ if __name__ == "__main__":
         ("windows_probe", "group revision exactly two durable histories and excluded third person"),
         ("windows_probe", "bulk logout scrubs selection and revokes durable session"),
         ("release", "-ArgumentList '--bulk'"),
-        ("release", "$process.WaitForExit(360000)"),
+        ("release", "$process.WaitForExit(540000)"),
         ("release", "NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout"),
         ("release", "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified"),
         ("windows_probe", "bridge.ErrorCode"),
