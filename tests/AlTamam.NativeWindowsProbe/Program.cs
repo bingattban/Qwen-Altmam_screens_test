@@ -1536,6 +1536,45 @@ internal static class Program
             ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm &&
             Directory.GetFiles(folder).Length == prior.Count,
             "group filtered Excel review binds exact historical filters and writes nothing");
+        // Historical site comes from saved attendance, not a mutable display name.
+        var siteFilter = FindVisible<ComboBox>(presenter, c =>
+            System.Windows.Automation.AutomationProperties.GetName(c) == "مرشح الموقع التاريخي للمجموعة");
+        const string historicalSiteId = "SITE-UNSPECIFIED";
+        Require(siteFilter is { IsEnabled: true } &&
+            group.SiteFilterOptions.Any(option => option.Id == historicalSiteId),
+            "group site filter exposes saved historical site identity");
+        siteFilter!.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, historicalSiteId);
+        siteFilter.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+        Require(group.SiteIdDraft == historicalSiteId && group.StatusIdDraft == "STS-ABSENT" &&
+            group.MovementTypeDraft == 1 && group.Report is null && !excel.IsOpen &&
+            excel.Preview is null && !excel.ConfirmCommand.CanExecute(null) &&
+            !excel.OpenPreviewCommand.CanExecute(null) && Directory.GetFiles(folder).Length == prior.Count &&
+            ids.SetEquals(group.SelectedPeople.Select(row => row.PersonId)),
+            "group site change invalidates previous review without changing approved identities");
+        await RecordProbeOperatorActionAsync(vm, "group historical site filter");
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 2, AttendanceTotal: 1, MovementTotal: 0,
+                StatusId: "STS-ABSENT", MovementType: 1 } &&
+            group.Report.SiteId == historicalSiteId &&
+            group.Report.DateFrom == date && group.Report.DateTo == date &&
+            ids.SetEquals(group.Report.PersonIds) &&
+            group.Report.StatusTotals.Count == 1 && group.Report.StatusTotals[0].StatusId == "STS-ABSENT" &&
+            group.Report.StatusTotals[0].Count == 1 && group.Report.DailyStatuses.Count == 1 &&
+            group.Report.DailyStatuses[0].Count == 1 &&
+            group.Report.DailyStatuses[0].PersonCount == 1 &&
+            group.Report.Persons.Single(row => row.ServiceNumberA == "923451").AttendanceTotal == 1 &&
+            group.Report.Persons.Single(row => row.ServiceNumberA == "923453").AttendanceTotal == 0,
+            "group site scoped report reconciles saved attendance and selected persons: " + group.ErrorMessage);
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Preview is { PersonCount: 2, AttendanceTotal: 1, MovementTotal: 0,
+                StatusId: "STS-ABSENT", MovementType: 1 } &&
+            excel.Preview.SiteId == historicalSiteId &&
+            excel.Preview.DateFrom == date && excel.Preview.DateTo == date &&
+            ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm &&
+            Directory.GetFiles(folder).Length == prior.Count,
+            "group site scoped Excel preview exactly matches reviewed filters without publication");
         await RecordProbeOperatorActionAsync(vm, "confirm group Excel");
         // Operator activity refreshes the existing session; take the baseline
         // after that action so only the report operation is measured.
@@ -1588,6 +1627,7 @@ internal static class Program
         Require(!group.IsOpen && group.Report is null && group.SelectedCount == 0 &&
             !excel.IsOpen && excel.Preview is null && excel.Receipt is null,
             "closing group report scrubs selected identities and export evidence");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical site filter verified");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical status and movement filters verified");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified");
     }
