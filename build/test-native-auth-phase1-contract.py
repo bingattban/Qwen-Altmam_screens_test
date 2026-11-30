@@ -290,9 +290,9 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "TimeSpan.FromSeconds(60)", "Keep independent condition timeout")
     require("windows_probe", "Console.Out.Flush();", "Preserve last runtime stage on failure")
     require("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit", "Reject unverified write completion")
-    require("release", "$process.WaitForExit(360000)", "Keep bounded full native probe")
+    require("release", "$process.WaitForExit(540000)", "Keep bounded full native probe")
     require("release", "foreach ($log in @($stdout, $stderr))", "Preserve both streams on native timeout")
-    require("release", "throw 'Real native WPF probe timed out after 360 seconds; see last stage above'", "Timeout must fail Release")
+    require("release", "throw 'Real native WPF probe timed out after 540 seconds; see last stage above'", "Timeout must fail Release")
     for token in (
         "await OpenDailyReviewAsync(presenter, vm, initial: true);",
         "initial attendance preview writes no record or audit",
@@ -312,6 +312,40 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified"
     require("windows_probe", marker, "Missing attendance write runtime marker")
     require("release", marker, "Release must require attendance write runtime marker")
+    for token in (
+        "missing range dates rejected",
+        "reversed range dates rejected",
+        "native date picker bindings verified",
+        "editing range invalidates previous approval",
+        "leave previews do not write attendance, ranges or audit",
+        "one durable leave range and today-only attendance",
+        "permission never inherits prior leave dates",
+        "permission preview does not terminate active leave",
+        "permission replaces active range while preserving leave history and audits",
+        "monthly permission cell matches durable record",
+    ):
+        require("windows_probe", token, "Bounded attendance acceptance removed: "+token)
+    bounded=probe.find("await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);")
+    if not attendance<bounded<end:
+        problems.append("Bounded attendance acceptance must follow daily write and precede logout")
+    marker="NATIVE PROBE CHECKPOINT: bounded leave and permission, invalidation and durable range history verified"
+    require("windows_probe", marker, "Missing bounded range runtime marker")
+    require("release", marker, "Release must require bounded range runtime marker")
+    for token in (
+        "await vm.RecordGenuineUserActivityAsync();",
+        "operator session expired or invalid before ",
+        'await RecordProbeOperatorActionAsync(vm, "open daily attendance write");',
+        'await RecordProbeOperatorActionAsync(vm, "open after-cutoff review");',
+        'await RecordProbeOperatorActionAsync(vm, "open monthly readback after cutoff");',
+        'await RecordProbeOperatorActionAsync(vm, "open bounded attendance");',
+        'await RecordProbeOperatorActionAsync(vm, "open permission review");',
+        'await RecordProbeOperatorActionAsync(vm, "open monthly readback after permission");',
+        "monthly canonical read failed: ",
+    ):
+        require("windows_probe", token, "Native explicit operator activity or fail-fast evidence removed: "+token)
+    if probe.count("await vm.RecordGenuineUserActivityAsync();") != 1:
+        problems.append("Native probe must use one explicit operator activity helper")
+    require("vm", "TimeSpan.FromSeconds(10)", "Production input refresh throttle must remain")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -337,6 +371,20 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeReportsAndSettingsAsync(window, vm);"),
         ("windows_probe", "await ProbePersonnelWritesAsync(window, vm, db);"),
         ("windows_probe", "await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);"),
+        ("windows_probe", "await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);"),
+        ("windows_probe", "await vm.RecordGenuineUserActivityAsync();"),
+        ("windows_probe", "operator session expired or invalid before "),
+        ("windows_probe", 'await RecordProbeOperatorActionAsync(vm, "open monthly readback after cutoff");'),
+        ("windows_probe", 'await RecordProbeOperatorActionAsync(vm, "open permission review");'),
+        ("windows_probe", "monthly canonical read failed: "),
+        ("windows_probe", "missing range dates rejected"),
+        ("windows_probe", "reversed range dates rejected"),
+        ("windows_probe", "editing range invalidates previous approval"),
+        ("windows_probe", "leave previews do not write attendance, ranges or audit"),
+        ("windows_probe", "permission preview does not terminate active leave"),
+        ("windows_probe", "permission replaces active range while preserving leave history and audits"),
+        ("windows_probe", "monthly permission cell matches durable record"),
+        ("release", "NATIVE PROBE CHECKPOINT: bounded leave and permission, invalidation and durable range history verified"),
         ("windows_probe", "initial attendance preview writes no record or audit"),
         ("windows_probe", "one durable attendance revision and immutable prior status"),
         ("windows_probe", "canonical cutoff blocks new approval"),
@@ -346,9 +394,9 @@ if __name__ == "__main__":
         ("windows_probe", "TimeSpan.FromSeconds(60)"),
         ("windows_probe", "Console.Out.Flush();"),
         ("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit"),
-        ("release", "$process.WaitForExit(360000)"),
+        ("release", "$process.WaitForExit(540000)"),
         ("release", "foreach ($log in @($stdout, $stderr))"),
-        ("release", "throw 'Real native WPF probe timed out after 360 seconds; see last stage above'"),
+        ("release", "throw 'Real native WPF probe timed out after 540 seconds; see last stage above'"),
         ("windows_probe", "create preview is non-mutating"),
         ("windows_probe", "edit preview is non-mutating"),
         ("windows_probe", "durable identity history and exactly one correction audit"),

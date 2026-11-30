@@ -69,6 +69,17 @@ internal static class Program
         Console.Out.Flush();
     }
 
+    // The probe invokes WPF commands directly, not MainWindow's physical
+    // mouse/keyboard handlers. Model explicit operator actions here, never
+    // renew on a timer, during a background wait, or after logout.
+    private static async Task RecordProbeOperatorActionAsync(NativeShellViewModel vm, string stage)
+    {
+        Require(vm.IsAuthenticated, "no authenticated operator before " + stage);
+        await vm.RecordGenuineUserActivityAsync();
+        Require(vm.IsAuthenticated && vm.IsReady, "operator session expired or invalid before " + stage);
+        TraceStage("operator activity verified: " + stage);
+    }
+
     private static T? FindVisual<T>(DependencyObject root) where T : DependencyObject
     {
         if (root is T match) return match;
@@ -347,6 +358,7 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_CREATE';") == 1,
             "exactly one durable person and creation audit");
         TraceStage("create durable readback verified; opening edit");
+        await RecordProbeOperatorActionAsync(vm, "open identity correction");
 
         // The edit command is also bound by the real directory template.
         Require(vm.Administration.OpenEditCommand.CanExecute(row), "current row may be edited");
@@ -506,6 +518,7 @@ internal static class Program
         await WaitForAsync(() => !review.IsOpen && daily.IsDataConnected && !daily.IsLoading &&
             daily.Rows.Count == 1 && daily.Rows[0].StatusName == revisedLabel);
 
+        await RecordProbeOperatorActionAsync(vm, "open after-cutoff review");
         // Keep the real configured 20:00 lock. Only the fixture clock moves.
         clock.Hour = 21;
         await OpenDailyReviewAsync(presenter, vm, initial: false);
@@ -522,8 +535,11 @@ internal static class Program
         ExecuteBoundButton(presenter, review.CancelCommand);
         clock.Hour = 10;
 
+        await RecordProbeOperatorActionAsync(vm, "open monthly readback after cutoff");
         Require(vm.NavigateCommand.CanExecute(NativeScreen.MonthlyAttendance), "monthly readback navigation available");
         vm.NavigateCommand.Execute(NativeScreen.MonthlyAttendance);
+        await WaitForAsync(() => !vm.MonthlyAttendance.IsLoading);
+        Require(vm.MonthlyAttendance.IsDataConnected, "monthly canonical read failed: " + vm.MonthlyAttendance.LoadError);
         await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.MonthlyAttendance) &&
             vm.MonthlyAttendance.IsDataConnected && !vm.MonthlyAttendance.IsLoading &&
             FindVisual<NativeMonthlyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
@@ -535,6 +551,145 @@ internal static class Program
         Require(monthly.PersonId == personId && monthly.Days[DateTime.Today.Day - 1].Symbol == symbol &&
             !string.IsNullOrWhiteSpace(symbol), "monthly cell matches durable revised attendance");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified");
+    }
+
+    private static void EnterRangeDate(ContentControl presenter, string automationName, DateTime value)
+    {
+        var picker = FindVisible<DatePicker>(presenter, p =>
+            System.Windows.Automation.AutomationProperties.GetName(p) == automationName);
+        Require(picker is { IsEnabled: true }, "expected enabled range date field");
+        picker!.SetCurrentValue(DatePicker.SelectedDateProperty, value);
+        picker.GetBindingExpression(DatePicker.SelectedDateProperty)!.UpdateSource();
+    }
+
+    private static async Task ProbeBoundedAttendanceAsync(Window window, NativeShellViewModel vm,
+        AlTamamDbContext db, FixtureAttendanceClock clock)
+    {
+        var presenter = (ContentControl)window.Content;
+        var today = DateTime.Today;
+        string start = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string leaveEnd = today.AddDays(4).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string permissionEnd = today.AddDays(2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Require(clock.Hour == 10, "bounded attendance starts before cutoff");
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.DailyAttendance), "bounded attendance navigation available");
+        vm.NavigateCommand.Execute(NativeScreen.DailyAttendance);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.DailyAttendance) &&
+            vm.DailyAttendance.IsDataConnected && !vm.DailyAttendance.IsLoading &&
+            FindVisual<NativeDailyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
+        var daily = vm.DailyAttendance;
+        var review = daily.Review;
+        string personId = daily.Rows.Single().PersonId;
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 1,
+            "bounded range starts with prior durable absence");
+
+        TraceStage("leave range validation");
+        await OpenDailyReviewAsync(presenter, vm, initial: false);
+        ChooseAttendanceStatus(presenter, review, "STS-LEAVE");
+        Require(review.RequiresDateRange && review.RangeStartDate is null && review.RangeEndDate is null,
+            "leave requires explicit dates");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(!review.HasPreview && !review.ConfirmCommand.CanExecute(null) &&
+            !string.IsNullOrWhiteSpace(review.ErrorMessage), "missing range dates rejected");
+        EnterRangeDate(presenter, "تاريخ بداية الإجازة أو الإذن", today);
+        EnterRangeDate(presenter, "تاريخ نهاية الإجازة أو الإذن", today.AddDays(-1));
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(!review.HasPreview && !review.ConfirmCommand.CanExecute(null) &&
+            !string.IsNullOrWhiteSpace(review.ErrorMessage), "reversed range dates rejected");
+        EnterRangeDate(presenter, "تاريخ نهاية الإجازة أو الإذن", today.AddDays(3));
+        Require(review.RangeStartDate == today && review.RangeEndDate == today.AddDays(3),
+            "native date picker bindings verified");
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(review.HasPreview && review.ConfirmCommand.CanExecute(null), "valid preliminary leave preview");
+        EnterRangeDate(presenter, "تاريخ نهاية الإجازة أو الإذن", today.AddDays(4));
+        Require(!review.HasPreview && !review.ConfirmCommand.CanExecute(null),
+            "editing range invalidates previous approval");
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(review.HasPreview && review.PreviewPersons.Count == 1 &&
+            review.PreviewPersons[0].PersonId == personId && review.PreviewPersons[0].PreviousStatusId == "STS-ABSENT" &&
+            review.PreviewMessage.Contains(start, StringComparison.Ordinal) &&
+            review.PreviewMessage.Contains(leaveEnd, StringComparison.Ordinal),
+            "leave preview matches exact inclusive dates and prior status");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 1,
+            "leave previews do not write attendance, ranges or audit");
+        string leaveLabel = review.TargetStatusName;
+        TraceStage("confirming bounded leave");
+        ExecuteBoundButton(presenter, review.ConfirmCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(review.IsCompleted && !review.HasUnverifiedCommit && review.CommittedCount == 1 &&
+            !review.ConfirmCommand.CanExecute(null), "leave verified receipt");
+        Require(await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-LEAVE' AND StartLocalDate='{start}' AND EndLocalDate='{leaveEnd}' AND EndedAtUtc IS NULL;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-LEAVE' AND RevisionNumber=3;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions WHERE BeforeStatusId='STS-ABSENT' AND AfterStatusId='STS-LEAVE';") == 1,
+            "one durable leave range and today-only attendance");
+        ExecuteBoundButton(presenter, review.CancelCommand);
+        await WaitForAsync(() => !review.IsOpen && daily.IsDataConnected && !daily.IsLoading &&
+            daily.Rows.Count == 1 && daily.Rows[0].StatusName == leaveLabel);
+
+        await RecordProbeOperatorActionAsync(vm, "open permission review");
+        TraceStage("permission range preview");
+        await OpenDailyReviewAsync(presenter, vm, initial: false);
+        ChooseAttendanceStatus(presenter, review, "STS-PERMISSION");
+        Require(review.RequiresDateRange && review.RangeStartDate is null && review.RangeEndDate is null,
+            "permission never inherits prior leave dates");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        EnterRangeDate(presenter, "تاريخ بداية الإجازة أو الإذن", today);
+        EnterRangeDate(presenter, "تاريخ نهاية الإجازة أو الإذن", today.AddDays(2));
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(review.HasPreview && review.PreviewPersons.Count == 1 &&
+            review.PreviewPersons[0].PersonId == personId && review.PreviewPersons[0].PreviousStatusId == "STS-LEAVE" &&
+            review.PreviewMessage.Contains(permissionEnd, StringComparison.Ordinal), "permission preview preserves previous leave");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-LEAVE' AND EndedAtUtc IS NULL;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == 2,
+            "permission preview does not terminate active leave");
+        string permissionLabel = review.TargetStatusName;
+        TraceStage("confirming bounded permission");
+        ExecuteBoundButton(presenter, review.ConfirmCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(review.IsCompleted && !review.HasUnverifiedCommit && review.CommittedCount == 1 &&
+            !review.ConfirmCommand.CanExecute(null), "permission verified receipt");
+        Require(await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-LEAVE' AND StartLocalDate='{start}' AND EndLocalDate='{leaveEnd}' AND EndedAtUtc IS NOT NULL;") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-PERMISSION' AND StartLocalDate='{start}' AND EndLocalDate='{permissionEnd}' AND EndedAtUtc IS NULL;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NULL;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-PERMISSION' AND RevisionNumber=4;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions WHERE BeforeStatusId='STS-LEAVE' AND AfterStatusId='STS-PERMISSION';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_COMMIT';") == 1,
+            "permission replaces active range while preserving leave history and audits");
+        ExecuteBoundButton(presenter, review.CancelCommand);
+        await WaitForAsync(() => !review.IsOpen && daily.IsDataConnected && !daily.IsLoading &&
+            daily.Rows.Count == 1 && daily.Rows[0].StatusName == permissionLabel);
+        await RecordProbeOperatorActionAsync(vm, "open monthly readback after permission");
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.MonthlyAttendance), "bounded range monthly readback available");
+        vm.NavigateCommand.Execute(NativeScreen.MonthlyAttendance);
+        await WaitForAsync(() => !vm.MonthlyAttendance.IsLoading);
+        Require(vm.MonthlyAttendance.IsDataConnected, "monthly canonical read failed: " + vm.MonthlyAttendance.LoadError);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.MonthlyAttendance) &&
+            vm.MonthlyAttendance.IsDataConnected && !vm.MonthlyAttendance.IsLoading &&
+            FindVisual<NativeMonthlyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
+        using var connection = db.CreateOpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT StatusSymbolSnapshot FROM AttendanceRecords;";
+        string symbol = (string)(await command.ExecuteScalarAsync())!;
+        var monthly = vm.MonthlyAttendance.Rows.Single();
+        Require(monthly.PersonId == personId && monthly.Days[today.Day - 1].Symbol == symbol &&
+            !string.IsNullOrWhiteSpace(symbol), "monthly permission cell matches durable record");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: bounded leave and permission, invalidation and durable range history verified");
     }
 
     private static async Task RunAsync(System.Windows.Application app)
@@ -598,13 +753,20 @@ internal static class Program
                 Require(dashboard.IsLoaded && dashboard.IsVisible && dashboard.ActualWidth > 0, "native dashboard visual tree");
                 Require(dashboard.FindName("PersonnelGrid") is DataGrid, "native dashboard grid");
                 Console.WriteLine("NATIVE PROBE CHECKPOINT: dashboard visual tree loaded");
+                await RecordProbeOperatorActionAsync(vm, "open daily and monthly rosters");
                 await ProbeAttendanceAsync(window, vm);
+                await RecordProbeOperatorActionAsync(vm, "open administration and accounts");
                 await ProbeAdministrationAsync(window, vm);
+                await RecordProbeOperatorActionAsync(vm, "open reports and settings");
                 await ProbeReportsAndSettingsAsync(window, vm);
                 TraceStage("starting personnel write acceptance");
+                await RecordProbeOperatorActionAsync(vm, "open personnel create");
                 await ProbePersonnelWritesAsync(window, vm, db);
+                await RecordProbeOperatorActionAsync(vm, "open daily attendance write");
                 await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);
-                TraceStage("personnel and attendance acceptance complete; logging out");
+                await RecordProbeOperatorActionAsync(vm, "open bounded attendance");
+                await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);
+                TraceStage("personnel, attendance and bounded range acceptance complete; logging out");
 
                 await vm.LogoutAsync();
                 Require(vm.IsReady && !vm.IsAuthenticated && !vm.Dashboard.IsDataConnected, "logout scrubs shell");
