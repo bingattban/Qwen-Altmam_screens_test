@@ -494,6 +494,11 @@ def check(files: dict[str, str]) -> list[str]:
         "changed group period invalidates report and Excel approval",
         "invalidated group preview writes no files",
         "group date-filtered report retains reviewed identities and exact period",
+        "group historical filter controls expose canonical choices",
+        "group historical status filter revokes old Excel approval",
+        "group movement filter preserves approved identities without stale report",
+        "group historical filters retain exact dates identities and canonical totals",
+        "group filtered Excel review binds exact historical filters and writes nothing",
         "fresh filtered group preview creates no files",
         "group Excel verified four-sheet receipt and single-use review",
         "group Excel preserves every prior file and publishes no partial",
@@ -511,6 +516,9 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified"
     require("windows_probe", marker, "Missing group Excel runtime marker")
     require("release", marker, "Release must require group Excel runtime marker")
+    marker="NATIVE PROBE CHECKPOINT: group historical status and movement filters verified"
+    require("windows_probe", marker, "Missing historical group filter runtime marker")
+    require("release", marker, "Release must require historical group filter runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -552,6 +560,13 @@ if __name__ == "__main__":
         ("windows_probe", "group fresh report after membership change"),
         ("windows_probe", "group fresh export review after membership change creates no files"),
         ("windows_probe", "changed group period invalidates report and Excel approval"),
+        ("windows_probe", "group historical filter controls expose canonical choices"),
+        ("windows_probe", "group historical status filter revokes old Excel approval"),
+        ("windows_probe", "group movement filter preserves approved identities without stale report"),
+        ("windows_probe", "group historical filters retain exact dates identities and canonical totals"),
+        ("windows_probe", "group filtered Excel review binds exact historical filters and writes nothing"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: group historical status and movement filters verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: group historical status and movement filters verified"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),
         ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),
