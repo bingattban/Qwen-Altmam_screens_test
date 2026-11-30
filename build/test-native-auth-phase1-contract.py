@@ -246,6 +246,28 @@ def check(files: dict[str, str]) -> list[str]:
     ):
         require("windows_probe", marker, "Missing administrative runtime marker")
         require("release", marker, "Release must require administrative runtime marker")
+    for token in (
+        "vm.NavigateCommand.Execute(NativeScreen.Reports);",
+        "personnel.Command.Execute(personnel.CommandParameter);",
+        "monthly.Command.Execute(monthly.CommandParameter);",
+        "report entry never starts export",
+        "vm.NavigateCommand.Execute(NativeScreen.Settings);",
+        "vm.Settings.Overview.HasSnapshot && !vm.Settings.Overview.IsLoading",
+        "refresh!.Command.Execute(refresh.CommandParameter);",
+        "integrity!.Command.Execute(integrity.CommandParameter);",
+        "vm.Settings.Diagnostics.Integrity == NativeIntegrityStatus.Passed",
+        "logout scrubs settings and denies reports",
+    ):
+        require("windows_probe", token, "Native reports/settings acceptance removed: "+token)
+    settings=probe.find("await ProbeReportsAndSettingsAsync(window, vm);")
+    if not admin<settings<end:
+        problems.append("Reports/settings runtime acceptance must follow administration and precede logout")
+    for marker in (
+        "NATIVE PROBE CHECKPOINT: reports template and both authorized destinations verified",
+        "NATIVE PROBE CHECKPOINT: settings template, canonical overview and encrypted integrity verified",
+    ):
+        require("windows_probe", marker, "Missing reports/settings runtime marker")
+        require("release", marker, "Release must require reports/settings runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -268,6 +290,14 @@ if __name__ == "__main__":
         ("attendance_review", "AuditEventId, Mode=OneWay"),
         ("windows_probe", "await ProbeAttendanceAsync(window, vm);"),
         ("windows_probe", "await ProbeAdministrationAsync(window, vm);"),
+        ("windows_probe", "await ProbeReportsAndSettingsAsync(window, vm);"),
+        ("windows_probe", "personnel.Command.Execute(personnel.CommandParameter);"),
+        ("windows_probe", "monthly.Command.Execute(monthly.CommandParameter);"),
+        ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.Settings);"),
+        ("windows_probe", "vm.Settings.Diagnostics.Integrity == NativeIntegrityStatus.Passed"),
+        ("windows_probe", "logout scrubs settings and denies reports"),
+        ("release", "NATIVE PROBE CHECKPOINT: reports template and both authorized destinations verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: settings template, canonical overview and encrypted integrity verified"),
         ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.Administration);"),
         ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.Accounts);"),
         ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.AuditLog);"),
