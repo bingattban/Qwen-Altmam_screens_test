@@ -15,7 +15,7 @@ namespace AlTamam.NativeDesktop.Dashboard;
 /// audit writer. Those belong to AttendanceCommitService exclusively.
 /// </summary>
 internal sealed class NativeSqlCipherAttendanceReviewBackend(
-    BridgeSharedServices services, AlTamamDbContext database) : INativeAttendanceReviewBackend, INativeClosedDayCorrectionBackend, INativeHistoricalRangeBackend, INativeAdministrativeCatchUpBackend, INativeClosedDayPolicyBackend
+    BridgeSharedServices services, AlTamamDbContext database, TimeProvider? attendanceClock = null) : INativeAttendanceReviewBackend, INativeClosedDayCorrectionBackend, INativeHistoricalRangeBackend, INativeAdministrativeCatchUpBackend, INativeClosedDayPolicyBackend
 {
     public async Task<IReadOnlyList<NativeAttendanceStatusChoice>> ReadChoicesAsync(
         NativeIdentity identity, CancellationToken ct = default)
@@ -84,7 +84,7 @@ internal sealed class NativeSqlCipherAttendanceReviewBackend(
         if (!AttendanceDateRangePolicy.TryParse(payload, statusId, today,
                 out _, out _, out _))
             throw new InvalidDataException("The date range was rejected by canonical attendance policy.");
-        BridgeResponse response = await new AttendanceCommitService(database)
+        BridgeResponse response = await new AttendanceCommitService(database, attendanceClock)
             .PreviewAsync(payload, principal, combined.Token);
         await ResolveAuthorizedAsync(identity, "PreviewAttendanceChange", combined.Token);
         if (!response.Success || response.Data is not JsonObject data)
@@ -149,7 +149,7 @@ internal sealed class NativeSqlCipherAttendanceReviewBackend(
         using var combined = CancellationTokenSource.CreateLinkedTokenSource(ct, principal.SessionRevocation);
         // One confirmed intent => the SAME previewToken + operationId even
         // after a lost response; do not mint another id or auto-resubmit.
-        BridgeResponse response = await new AttendanceCommitService(database)
+        BridgeResponse response = await new AttendanceCommitService(database, attendanceClock)
             .CommitAsync(new JsonObject
             {
                 ["previewToken"] = previewToken,
