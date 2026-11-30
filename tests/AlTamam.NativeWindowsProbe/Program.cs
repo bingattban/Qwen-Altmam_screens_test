@@ -19,7 +19,7 @@ internal static class Program
     [STAThread]
     public static int Main()
     {
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Startup += async (_, _) =>
         {
             int exitCode = 1;
@@ -52,7 +52,7 @@ internal static class Program
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
     }
 
-    private static async Task RunAsync(Application app)
+    private static async Task RunAsync(System.Windows.Application app)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
