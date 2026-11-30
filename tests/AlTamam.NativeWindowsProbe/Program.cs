@@ -1637,31 +1637,41 @@ internal static class Program
         AlTamamDbContext db, string outputFolder)
     {
         TraceStage("cross-site group fixture and acceptance");
-        const string secondSite = "SITE-PROBE-SECOND";
-        // Seed only the second site's reference data in the disposable DB.
-        // Person and attendance mutations below use actual bound UI and canonical writers.
-        using (var connection = db.CreateOpenConnection())
-        using (var transaction = connection.BeginTransaction())
-        using (var command = connection.CreateCommand())
-        {
-            command.Transaction = transaction;
-            command.CommandText = """
-                INSERT INTO Sites(SiteId,VisibleName,NormalizedName,CreatedAtUtc)
-                VALUES ('SITE-PROBE-SECOND','موقع الاختبار الثاني','موقع الاختبار الثاني',STRFTIME('%Y-%m-%dT%H:%M:%fZ','now'));
-                INSERT INTO SiteNameHistory(SiteId,VisibleNameSnapshot,ValidFromLocalDate,ChangedByUserId,RecordedAtUtc)
-                VALUES ('SITE-PROBE-SECOND','موقع الاختبار الثاني','2020-01-01','USR-SYSTEM',STRFTIME('%Y-%m-%dT%H:%M:%fZ','now'));
-                """;
-            await command.ExecuteNonQueryAsync();
-            transaction.Commit();
-        }
-        await RecordProbeOperatorActionAsync(vm, "cross-site reload administration");
-        vm.NavigateCommand.Execute(NativeScreen.DailyAttendance);
-        await WaitForAsync(() => vm.DailyAttendance.IsDataConnected && !vm.DailyAttendance.IsLoading);
-        vm.NavigateCommand.Execute(NativeScreen.Administration);
+        const string secondSiteName = "موقع الاختبار الثاني";
+        await RecordProbeOperatorActionAsync(vm, "cross-site create site through canonical catalogue");
         var admin = vm.Administration;
-        await WaitForAsync(() => ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected &&
+        Require(ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected &&
             !admin.IsLoading && admin.Rows.Count == 3 &&
+            !admin.SiteOptions.Any(option => option.Name == secondSiteName),
+            "cross-site begins with previously loaded original catalogue");
+        ExecuteBoundButton(presenter, admin.OpenSiteCatalogCommand);
+        var catalog = admin.SiteCatalog;
+        await WaitForAsync(() => catalog.IsOpen && !catalog.IsBusy && catalog.CanRead);
+        ExecuteBoundButton(presenter, catalog.CreateCommand);
+        await WaitForAsync(() => catalog.IsCreating &&
+            FindVisible<TextBox>(presenter, field => System.Windows.Automation.AutomationProperties.GetName(field) ==
+                "اسم الموقع الجديد") is not null);
+        EnterText(presenter, "اسم الموقع الجديد", secondSiteName);
+        ExecuteBoundButton(presenter, catalog.ReviewCommand);
+        Require(catalog.IsReviewing && catalog.CanConfirm &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Sites WHERE VisibleName='موقع الاختبار الثاني';") == 0,
+            "cross-site catalogue review creates no site before confirmation");
+        ExecuteBoundButton(presenter, catalog.ConfirmCommand);
+        await WaitForAsync(() => !catalog.IsBusy);
+        Require(catalog.Receipt is { Revision: 1 } && catalog.Receipt.Name == secondSiteName &&
+            !catalog.HasUnverifiedCommit,
+            "cross-site canonical site creation receipt verified: " + catalog.Error);
+        string secondSite = catalog.Receipt!.SiteId;
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Sites WHERE VisibleName='موقع الاختبار الثاني' AND ActiveFlag=1;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM SiteNameHistory h JOIN Sites s ON h.SiteId=s.SiteId WHERE s.VisibleName='موقع الاختبار الثاني' AND h.VisibleNameSnapshot=s.VisibleName AND h.ValidToLocalDate IS NULL;") == 1,
+            "cross-site site and historical name independently verified");
+        ExecuteBoundButton(presenter, catalog.CloseCommand);
+        await WaitForAsync(() => !catalog.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
+            admin.Rows.Count == 3 && admin.SiteOptions.Any(option => option.SiteId == secondSite && option.Name == secondSiteName) &&
             FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, admin.OpenCreateCommand)) is not null);
+        Require(admin.SiteOptions.Count(option => option.SiteId == secondSite) == 1,
+            "cross-site committed catalogue refresh exposes new exact site identity in same session");
+        await RecordProbeOperatorActionAsync(vm, "cross-site create fourth person");
         ExecuteBoundButton(presenter, admin.OpenCreateCommand);
         var mutation = admin.Mutation;
         await WaitForAsync(() => mutation.IsOpen && mutation.IsCreate &&
@@ -1670,7 +1680,8 @@ internal static class Program
         var site = FindVisible<ComboBox>(presenter, c =>
             System.Windows.Automation.AutomationProperties.GetName(c) == "الموقع المصرح به لإضافة الفرد")!;
         Require(mutation.SiteOptions.Any(option => option.SiteId == secondSite) && site.IsEnabled,
-            "cross-site fixture uses authorized second site");
+            "cross-site fixture uses authorized second site: catalogue option=" +
+            mutation.SiteOptions.Any(option => option.SiteId == secondSite) + ", control enabled=" + site.IsEnabled);
         EnterText(presenter, "اسم الفرد الكامل", "فرد جماعي اختباري رابع");
         EnterText(presenter, "الرقم العسكري الثابت", "923454");
         site.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, secondSite);
@@ -1684,7 +1695,7 @@ internal static class Program
         Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit, "cross-site canonical person receipt");
         ExecuteBoundButton(presenter, mutation.CloseCommand);
         await WaitForAsync(() => !mutation.IsOpen && admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 4);
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923454' AND a.SiteId='SITE-PROBE-SECOND' AND a.ValidToLocalDate IS NULL;") == 1,
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923454' AND a.SiteId=(SELECT SiteId FROM Sites WHERE VisibleName='موقع الاختبار الثاني' AND ActiveFlag=1) AND a.ValidToLocalDate IS NULL;") == 1,
             "cross-site fixture verifies durable second-site assignment");
         await RecordProbeOperatorActionAsync(vm, "cross-site prepare fourth person");
         vm.NavigateCommand.Execute(NativeScreen.DailyAttendance);
@@ -1712,7 +1723,7 @@ internal static class Program
             "cross-site second-site attendance committed canonically");
         ExecuteBoundButton(presenter, review.CancelCommand);
         await WaitForAsync(() => !review.IsOpen && daily.IsDataConnected && !daily.IsLoading && daily.Rows.Count == 4);
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE SiteIdAtEffectiveDate='SITE-PROBE-SECOND' AND StatusId='STS-ABSENT' AND RevisionNumber=1;") == 1 &&
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE SiteIdAtEffectiveDate=(SELECT SiteId FROM Sites WHERE VisibleName='موقع الاختبار الثاني' AND ActiveFlag=1) AND StatusId='STS-ABSENT' AND RevisionNumber=1;") == 1 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE SiteIdAtEffectiveDate='SITE-UNSPECIFIED' AND StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2,
