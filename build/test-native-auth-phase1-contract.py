@@ -331,6 +331,21 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: bounded leave and permission, invalidation and durable range history verified"
     require("windows_probe", marker, "Missing bounded range runtime marker")
     require("release", marker, "Release must require bounded range runtime marker")
+    for token in (
+        "await vm.RecordGenuineUserActivityAsync();",
+        "operator session expired or invalid before ",
+        'await RecordProbeOperatorActionAsync(vm, "open daily attendance write");',
+        'await RecordProbeOperatorActionAsync(vm, "open after-cutoff review");',
+        'await RecordProbeOperatorActionAsync(vm, "open monthly readback after cutoff");',
+        'await RecordProbeOperatorActionAsync(vm, "open bounded attendance");',
+        'await RecordProbeOperatorActionAsync(vm, "open permission review");',
+        'await RecordProbeOperatorActionAsync(vm, "open monthly readback after permission");',
+        "monthly canonical read failed: ",
+    ):
+        require("windows_probe", token, "Native explicit operator activity or fail-fast evidence removed: "+token)
+    if probe.count("await vm.RecordGenuineUserActivityAsync();") != 1:
+        problems.append("Native probe must use one explicit operator activity helper")
+    require("vm", "TimeSpan.FromSeconds(10)", "Production input refresh throttle must remain")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -357,6 +372,11 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbePersonnelWritesAsync(window, vm, db);"),
         ("windows_probe", "await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);"),
         ("windows_probe", "await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);"),
+        ("windows_probe", "await vm.RecordGenuineUserActivityAsync();"),
+        ("windows_probe", "operator session expired or invalid before "),
+        ("windows_probe", 'await RecordProbeOperatorActionAsync(vm, "open monthly readback after cutoff");'),
+        ("windows_probe", 'await RecordProbeOperatorActionAsync(vm, "open permission review");'),
+        ("windows_probe", "monthly canonical read failed: "),
         ("windows_probe", "missing range dates rejected"),
         ("windows_probe", "reversed range dates rejected"),
         ("windows_probe", "editing range invalidates previous approval"),
