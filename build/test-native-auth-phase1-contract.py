@@ -528,6 +528,17 @@ def check(files: dict[str, str]) -> list[str]:
         "movement populated internal and absent external filters reconcile exact selected identities",
         "movement Excel preview matches positive and zero filtered movement totals without publication",
         "movement report and previews preserve durable movement attendance audit and prior files",
+        "await ProbeGroupExternalMovementAsync(presenter, bulkVm, db, outputFolder);",
+        "external movement fixture retains prior internal movement and explicit source",
+        "external movement preview verifies exact identity and destination without writing",
+        "external movement receipt verifies one canonical transfer",
+        "external movement durable readback proves inactive identity and preserved historical attendance",
+        "external movement group explicitly selects inactive and internal transfer identities",
+        "external movement unfiltered report reconciles both real movements and historical attendance",
+        "external movement filter switch invalidates stale review",
+        "external movement type filters distinguish two populated movement types",
+        "external movement Excel previews reconcile both populated types without publication",
+        "external movement reports preserve durable history audits and prior files",
         "fresh filtered group preview creates no files",
         "group Excel verified four-sheet receipt and single-use review",
         "group Excel preserves every prior file and publishes no partial",
@@ -571,6 +582,12 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified"
     require("windows_probe", marker, "Missing populated movement runtime marker")
     require("release", marker, "Release must require populated movement runtime marker")
+    external_probe=probe.find("await ProbeGroupExternalMovementAsync(presenter, bulkVm, db, outputFolder);")
+    if not movement_probe<external_probe<probe.find("await bulkVm.LogoutAsync();"):
+        problems.append("External movement must follow internal movement acceptance and precede logout")
+    marker="NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified"
+    require("windows_probe", marker, "Missing populated external movement runtime marker")
+    require("release", marker, "Release must require populated external movement runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -655,6 +672,19 @@ if __name__ == "__main__":
         ("windows_probe", "movement report and previews preserve durable movement attendance audit and prior files"),
         ("windows_probe", "NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified"),
         ("release", "NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified"),
+        ("windows_probe", "await ProbeGroupExternalMovementAsync(presenter, bulkVm, db, outputFolder);"),
+        ("windows_probe", "external movement fixture retains prior internal movement and explicit source"),
+        ("windows_probe", "external movement preview verifies exact identity and destination without writing"),
+        ("windows_probe", "external movement receipt verifies one canonical transfer"),
+        ("windows_probe", "external movement durable readback proves inactive identity and preserved historical attendance"),
+        ("windows_probe", "external movement group explicitly selects inactive and internal transfer identities"),
+        ("windows_probe", "external movement unfiltered report reconciles both real movements and historical attendance"),
+        ("windows_probe", "external movement filter switch invalidates stale review"),
+        ("windows_probe", "external movement type filters distinguish two populated movement types"),
+        ("windows_probe", "external movement Excel previews reconcile both populated types without publication"),
+        ("windows_probe", "external movement reports preserve durable history audits and prior files"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),
         ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),
