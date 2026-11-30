@@ -590,6 +590,7 @@ jobs:
                 -not $output.Contains('NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified') -or
                 -not $output.Contains('NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified') -or
                 -not $output.Contains('NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified') -or
+                -not $output.Contains('NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified') -or
                 -not $output.Contains('NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified') -or
                 -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical site filter verified') -or
                 -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical status and movement filters verified') -or

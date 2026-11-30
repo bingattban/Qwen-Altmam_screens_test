@@ -518,6 +518,16 @@ def check(files: dict[str, str]) -> list[str]:
         "cross-site each filter excludes the other populated site without removing group members",
         "cross-site Excel preview binds each selected site without writing",
         "cross-site reads and previews preserve durable records audits and prior files",
+        "await ProbeGroupMovementAsync(presenter, bulkVm, db, outputFolder);",
+        "movement fixture starts from explicit authorized source and no prior movements",
+        "movement canonical preview verifies exact person and sites without writing",
+        "movement canonical internal transfer receipt is single-use",
+        "movement independent SQLCipher readback preserves attendance and confirms new assignment",
+        "movement unfiltered report reconciles actual transfer and distinct attendance",
+        "movement populated type change revokes stale report and Excel review",
+        "movement populated internal and absent external filters reconcile exact selected identities",
+        "movement Excel preview matches positive and zero filtered movement totals without publication",
+        "movement report and previews preserve durable movement attendance audit and prior files",
         "fresh filtered group preview creates no files",
         "group Excel verified four-sheet receipt and single-use review",
         "group Excel preserves every prior file and publishes no partial",
@@ -555,6 +565,12 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified"
     require("windows_probe", marker, "Missing populated cross-site runtime marker")
     require("release", marker, "Release must require populated cross-site runtime marker")
+    movement_probe=probe.find("await ProbeGroupMovementAsync(presenter, bulkVm, db, outputFolder);")
+    if not cross_site<movement_probe<probe.find("await bulkVm.LogoutAsync();"):
+        problems.append("Populated movement must follow cross-site acceptance and precede logout")
+    marker="NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified"
+    require("windows_probe", marker, "Missing populated movement runtime marker")
+    require("release", marker, "Release must require populated movement runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -627,6 +643,18 @@ if __name__ == "__main__":
         ("windows_probe", "cross-site reads and previews preserve durable records audits and prior files"),
         ("windows_probe", "NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified"),
         ("release", "NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified"),
+        ("windows_probe", "await ProbeGroupMovementAsync(presenter, bulkVm, db, outputFolder);"),
+        ("windows_probe", "movement fixture starts from explicit authorized source and no prior movements"),
+        ("windows_probe", "movement canonical preview verifies exact person and sites without writing"),
+        ("windows_probe", "movement canonical internal transfer receipt is single-use"),
+        ("windows_probe", "movement independent SQLCipher readback preserves attendance and confirms new assignment"),
+        ("windows_probe", "movement unfiltered report reconciles actual transfer and distinct attendance"),
+        ("windows_probe", "movement populated type change revokes stale report and Excel review"),
+        ("windows_probe", "movement populated internal and absent external filters reconcile exact selected identities"),
+        ("windows_probe", "movement Excel preview matches positive and zero filtered movement totals without publication"),
+        ("windows_probe", "movement report and previews preserve durable movement attendance audit and prior files"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),
         ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),

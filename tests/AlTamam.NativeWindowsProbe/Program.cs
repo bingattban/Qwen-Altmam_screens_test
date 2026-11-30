@@ -1142,6 +1142,7 @@ internal static class Program
                 await RecordProbeOperatorActionAsync(bulkVm, "group historical report");
                 await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);
                 await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);
+                await ProbeGroupMovementAsync(presenter, bulkVm, db, outputFolder);
                 await bulkVm.LogoutAsync();
                 Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                     daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
@@ -1796,6 +1797,134 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
             "cross-site reads and previews preserve durable records audits and prior files");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified");
+    }
+
+    private static async Task ProbeGroupMovementAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, string outputFolder)
+    {
+        TraceStage("populated group movement acceptance");
+        var admin = vm.Administration;
+        string secondSite = admin.SiteOptions.Single(option => option.Name == "موقع الاختبار الثاني").SiteId;
+        const string originalSite = "SITE-UNSPECIFIED";
+        await RecordProbeOperatorActionAsync(vm, "select explicit movement source site");
+        // The directory command only permits a transfer from an explicit site scope.
+        await admin.SelectSiteAsync(originalSite);
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading &&
+            admin.SelectedSiteId == originalSite && admin.Rows.Count == 3 &&
+            FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+        var row = admin.Rows.Single(person => person.ServiceNumberA == "923453");
+        var grid = (DataGrid)FindVisual<NativePersonnelDirectoryView>(presenter)!.FindName("PersonnelGrid");
+        grid.SelectedItem = row;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(admin.OpenInternalTransferCommand.CanExecute(row) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 0,
+            "movement fixture starts from explicit authorized source and no prior movements");
+        ExecuteBoundButton(presenter, admin.OpenInternalTransferCommand);
+        var movement = admin.Movement;
+        await WaitForAsync(() => movement.IsOpen && movement.IsInternal &&
+            FindVisible<ComboBox>(presenter, c => System.Windows.Automation.AutomationProperties.GetName(c) ==
+                "اختيار الموقع الداخلي المستهدف") is not null);
+        var target = FindVisible<ComboBox>(presenter, c =>
+            System.Windows.Automation.AutomationProperties.GetName(c) == "اختيار الموقع الداخلي المستهدف")!;
+        Require(target.IsEnabled && movement.SiteOptions.Any(option => option.SiteId == secondSite),
+            "movement destination is a distinct canonical site");
+        target.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, secondSite);
+        target.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+        Require(movement.FormDestinationSiteId == secondSite && !movement.ConfirmCommand.CanExecute(null),
+            "movement bound destination requires explicit preview");
+        ExecuteBoundButton(presenter, movement.PreviewCommand);
+        await WaitForAsync(() => !movement.IsBusy);
+        Require(movement.Preview is { } preview && movement.CanConfirm &&
+            preview.Draft.PersonId == row.PersonId && preview.Draft.SourceSiteId == originalSite &&
+            preview.Draft.DestinationSiteId == secondSite && !preview.Draft.IsExternal &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3,
+            "movement canonical preview verifies exact person and sites without writing: " + movement.Error);
+        ExecuteBoundButton(presenter, movement.ConfirmCommand);
+        await WaitForAsync(() => !movement.IsBusy);
+        Require(movement.Receipt is { Count: 1, IsExternal: false } &&
+            !movement.HasUnverifiedCommit && !movement.ConfirmCommand.CanExecute(null),
+            "movement canonical internal transfer receipt is single-use: " + movement.Error);
+        string movementDate = movement.Receipt!.BusinessDate;
+        ExecuteBoundButton(presenter, movement.CloseCommand);
+        await WaitForAsync(() => !movement.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
+            admin.Rows.Count == 2 && admin.Rows.All(person => person.PersonId != row.PersonId));
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements m JOIN Persons p ON p.PersonId=m.PersonId WHERE p.CurrentServiceNumberA='923453' AND m.MovementType=1 AND m.SourceSiteId='SITE-UNSPECIFIED' AND m.DestinationSiteId=(SELECT SiteId FROM Sites WHERE VisibleName='موقع الاختبار الثاني' AND ActiveFlag=1);") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.ValidToLocalDate IS NULL AND a.SiteId=(SELECT SiteId FROM Sites WHERE VisibleName='موقع الاختبار الثاني' AND ActiveFlag=1);") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE SiteIdAtEffectiveDate='SITE-UNSPECIFIED' AND StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2,
+            "movement independent SQLCipher readback preserves attendance and confirms new assignment");
+        await RecordProbeOperatorActionAsync(vm, "group report after canonical internal transfer");
+        await admin.SelectSiteAsync("");
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 4);
+        ExecuteBoundButton(presenter, admin.OpenGroupReportCommand);
+        var group = admin.GroupReport;
+        var excel = group.Excel;
+        await WaitForAsync(() => group.IsOpen && !group.IsLoading &&
+            FindVisible<NativePersonnelGroupReportView>(presenter, _ => true) is not null);
+        var picker = (ListBox)FindVisible<NativePersonnelGroupReportView>(presenter, _ => true)!.FindName("GroupPeopleSelector");
+        var chosen = group.CandidateRows.Where(person => person.ServiceNumberA == "923451" || person.ServiceNumberA == "923453").ToArray();
+        Require(chosen.Length == 2, "movement report selects moved person and unrelated prepared person");
+        foreach (var person in chosen) picker.SelectedItems.Add(person);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(presenter, group.AddPageSelectionCommand);
+        var ids = chosen.Select(person => person.PersonId).ToHashSet(StringComparer.Ordinal);
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 2, AttendanceTotal: 1, MovementTotal: 1, MovementType: 0 } &&
+            ids.SetEquals(group.Report.PersonIds) &&
+            group.Report.Persons.Single(person => person.PersonId == row.PersonId).MovementTotal == 1 &&
+            group.Report.Persons.Single(person => person.ServiceNumberA == "923451").MovementTotal == 0,
+            "movement unfiltered report reconciles actual transfer and distinct attendance: " + group.ErrorMessage);
+        string folder = Path.Combine(outputFolder, "individual");
+        var prior = Directory.GetFiles(folder).ToDictionary(path => path,
+            path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.OrdinalIgnoreCase);
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        var filter = FindVisible<ComboBox>(presenter, c =>
+            System.Windows.Automation.AutomationProperties.GetName(c) == "تصفية حركات التقرير الجماعي")!;
+        foreach (int movementType in new[] { 1, 2, 0 })
+        {
+            filter.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, movementType);
+            filter.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+            Require(group.MovementTypeDraft == movementType && group.Report is null &&
+                excel.Preview is null && !excel.ConfirmCommand.CanExecute(null) &&
+                !excel.OpenPreviewCommand.CanExecute(null),
+                "movement populated type change revokes stale report and Excel review");
+            ExecuteBoundButton(presenter, group.RunCommand);
+            await WaitForAsync(() => !group.IsLoading);
+            long expected = movementType == 2 ? 0 : 1;
+            Require(group.Report is { PersonCount: 2, AttendanceTotal: 1 } &&
+                group.Report.MovementType == movementType && group.Report.MovementTotal == expected &&
+                ids.SetEquals(group.Report.PersonIds) &&
+                group.Report.Persons.Single(person => person.PersonId == row.PersonId).MovementTotal == expected &&
+                group.Report.Persons.Single(person => person.ServiceNumberA == "923451").MovementTotal == 0,
+                "movement populated internal and absent external filters reconcile exact selected identities: " + group.ErrorMessage);
+            ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+            await WaitForAsync(() => !excel.IsBusy);
+            Require(excel.Preview is { PersonCount: 2, AttendanceTotal: 1 } &&
+                excel.Preview.MovementType == movementType && excel.Preview.MovementTotal == expected &&
+                ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm &&
+                Directory.GetFiles(folder).Length == prior.Count,
+                "movement Excel preview matches positive and zero filtered movement totals without publication");
+        }
+        // Keep the actual movement date as an independent durable receipt check.
+        Require(DateOnly.TryParseExact(movementDate, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out _), "movement receipt has canonical business date");
+        ExecuteBoundButton(presenter, excel.CloseCommand);
+        ExecuteBoundButton(presenter, group.CloseCommand);
+        Require(!group.IsOpen && group.SelectedCount == 0 && group.Report is null &&
+            !excel.IsOpen && excel.Preview is null && excel.Receipt is null &&
+            Directory.GetFiles(folder).Length == prior.Count &&
+            prior.All(pair => File.Exists(pair.Key) &&
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(pair.Key))) == pair.Value) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "movement report and previews preserve durable movement attendance audit and prior files");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified");
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes
