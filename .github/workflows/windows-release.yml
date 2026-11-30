@@ -525,6 +525,33 @@ jobs:
           finally {
             if (Test-Path -LiteralPath $native) { Remove-Item -LiteralPath $native -Recurse -Force }
           }
+      - name: Real native Windows WPF login and encrypted dashboard acceptance probe
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:RUNNER_TEMP ("altamam-native-probe-" + [Guid]::NewGuid().ToString("N"))
+          $process = $null
+          try {
+            dotnet publish tests/AlTamam.NativeWindowsProbe/AlTamam.NativeWindowsProbe.csproj -c $env:CONFIGURATION -r $env:RUNTIME --self-contained true -p:PublishSingleFile=false -o $probe
+            if ($LASTEXITCODE -ne 0) { throw 'Native WPF probe publish failed' }
+            $stdout = Join-Path $probe 'probe.stdout.txt'
+            $stderr = Join-Path $probe 'probe.stderr.txt'
+            $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            if (-not $process.WaitForExit(180000)) {
+              $process.Kill($true)
+              $process.WaitForExit()
+              throw 'Real native WPF probe timed out'
+            }
+            $output = Get-Content -LiteralPath $stdout -Raw
+            $errors = Get-Content -LiteralPath $stderr -Raw
+            Write-Host $output
+            if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('NATIVE WINDOWS PROBE PASS: real WPF login, canonical SQLCipher dashboard and durable logout')) {
+              throw "Real native WPF probe failed: $errors"
+            }
+          }
+          finally {
+            if ($null -ne $process -and -not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
+            if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -Recurse -Force }
+          }
       - name: Stage and verify offline Cairo and Tajawal fonts
         shell: pwsh
         run: |

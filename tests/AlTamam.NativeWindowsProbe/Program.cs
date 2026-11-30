@@ -1,0 +1,174 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using AlTamam.Application.Bridge;
+using AlTamam.Domain.Enums;
+using AlTamam.Infrastructure.Persistence;
+using AlTamam.NativeDesktop.Dashboard;
+using AlTamam.NativeDesktop.Views;
+using AlTamam.NativePresentation;
+
+namespace AlTamam.NativeWindowsProbe;
+
+// Test executable only; no production startup, key store, scheduler, data root
+// or command-line authentication bypass. Every run owns a fresh encrypted DB.
+internal static class Program
+{
+    [STAThread]
+    public static int Main()
+    {
+        var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Startup += async (_, _) =>
+        {
+            int exitCode = 1;
+            try
+            {
+                await RunAsync(app);
+                Console.WriteLine("NATIVE WINDOWS PROBE PASS: real WPF login, canonical SQLCipher dashboard and durable logout");
+                exitCode = 0;
+            }
+            catch (Exception ex)
+            {
+                // Synthetic fixture only; still avoid logging credentials or nonce.
+                Console.Error.WriteLine("NATIVE WINDOWS PROBE FAIL: " + ex.GetType().Name + " " + ex.Message);
+            }
+            finally { app.Shutdown(exitCode); }
+        };
+        return app.Run();
+    }
+
+    private static void Require(bool condition, string stage)
+    {
+        if (!condition) throw new InvalidOperationException(stage);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        while (!condition())
+            await Task.Delay(25, timeout.Token);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+    }
+
+    private static async Task RunAsync(System.Windows.Application app)
+    {
+        foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("/AlTamam.NativeDesktop.Pilot;component/" + dictionary, UriKind.Relative)
+            });
+
+        string folder = Path.Combine(Path.GetTempPath(), "altamam-native-probe-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string path = Path.Combine(folder, "fixture.db");
+            using var db = new AlTamamDbContext(path, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), useConnectionPooling: false);
+            await db.InitializeAsync();
+            var services = new BridgeSharedServices(db);
+            var backend = new FixtureBackend(services);
+            var operations = new NativeOperationDrainGate();
+            var vm = new NativeShellViewModel();
+            await vm.InitializeAuthenticationAsync(backend);
+            vm.AttachDashboardReader(new NativeSqlCipherDashboardReader(services, db, operations));
+
+            var login = new NativeLoginView { DataContext = vm };
+            var window = new Window { Width = 1200, Height = 760, Content = login, FlowDirection = FlowDirection.RightToLeft };
+            try
+            {
+                window.Show();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Require(window.IsLoaded && login.IsLoaded && login.IsVisible, "native login view did not load");
+                Require(login.FlowDirection == FlowDirection.RightToLeft, "RTL login");
+                Require(vm.IsReady && vm.IsFirstRun && !vm.IsAuthenticated, "fresh database login gate");
+                Console.WriteLine("NATIVE PROBE CHECKPOINT: RTL login loaded");
+                Require(!vm.NavigateCommand.CanExecute(NativeScreen.Dashboard), "pre-auth dashboard denied");
+                var username = (TextBox)login.FindName("UsernameInput");
+                var password = (PasswordBox)login.FindName("PasswordInput");
+                var confirmation = (PasswordBox)login.FindName("ConfirmPasswordInput");
+                var submit = (Button)login.FindName("SubmitButton");
+                Require(submit.IsEnabled, "login button enabled");
+                string secret = "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+                username.Text = "probe-founder";
+                password.Password = secret;
+                confirmation.Password = "Mismatch123";
+                submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+                await WaitForAsync(() => !vm.IsBusy && password.Password.Length == 0 && confirmation.Password.Length == 0);
+                Require(!vm.IsAuthenticated && !await services.IsProvisionedAsync(), "mismatched first-run confirmation must not create account");
+                password.Password = secret;
+                confirmation.Password = secret;
+                submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+                await WaitForAsync(() => !vm.IsBusy && password.Password.Length == 0 && confirmation.Password.Length == 0);
+                Require(vm.IsAuthenticated && vm.ActiveRole == UserRole.GeneralAdministration && !vm.IsFirstRun, "real founder login");
+                Require(vm.Dashboard.IsDataConnected && vm.Dashboard.TotalForce == 0, "canonical empty fixture dashboard");
+                Require(vm.NavigateCommand.CanExecute(NativeScreen.Dashboard), "authenticated dashboard access");
+                Console.WriteLine("NATIVE PROBE CHECKPOINT: SQLCipher founder and dashboard read verified");
+
+                var dashboard = new NativeDashboardView { DataContext = vm.Dashboard };
+                window.Content = dashboard;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Require(dashboard.IsLoaded && dashboard.IsVisible && dashboard.ActualWidth > 0, "native dashboard visual tree");
+                Require(dashboard.FindName("PersonnelGrid") is DataGrid, "native dashboard grid");
+                Console.WriteLine("NATIVE PROBE CHECKPOINT: dashboard visual tree loaded");
+
+                await vm.LogoutAsync();
+                Require(vm.IsReady && !vm.IsAuthenticated && !vm.Dashboard.IsDataConnected, "logout scrubs shell");
+                Require(!vm.NavigateCommand.CanExecute(NativeScreen.Dashboard), "post-logout navigation denied");
+                Require(backend.LastIssued is { } issued &&
+                    await new BridgeSharedServices(db).ResolveSessionAsync(issued.SessionNonce) is null,
+                    "independent durable revocation");
+                using (var connection = db.CreateOpenConnection())
+                using (var cmd = connection.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;";
+                    Require(Convert.ToInt64(await cmd.ExecuteScalarAsync()) == 0, "no active durable sessions");
+                    cmd.CommandText = "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGIN_SUCCESS';";
+                    Require(Convert.ToInt64(await cmd.ExecuteScalarAsync()) == 1, "one canonical login audit");
+                    cmd.CommandText = "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';";
+                    Require(Convert.ToInt64(await cmd.ExecuteScalarAsync()) == 1, "one canonical logout audit");
+                }
+                using var file = File.OpenRead(path);
+                byte[] header = new byte[16];
+                file.ReadExactly(header);
+                Require(!header.AsSpan().SequenceEqual("SQLite format 3\0"u8), "encrypted database header");
+            }
+            finally
+            {
+                window.Close();
+                await operations.StopAndDrainAsync();
+            }
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    // Fixture plumbing only: every authentication, resolution and logout goes
+    // to the real canonical services; this class never manufactures an identity.
+    private sealed class FixtureBackend(BridgeSharedServices services) : INativeAuthenticationBackend
+    {
+        public NativeIdentity? LastIssued { get; private set; }
+        public Task<bool> IsProvisionedAsync(CancellationToken ct = default) => services.IsProvisionedAsync(ct);
+        public async Task<NativeLoginResult> SignInAsync(string username, string password, bool firstRun,
+            string confirmation, string fullName, CancellationToken ct = default)
+        {
+            if (firstRun)
+            {
+                if (!string.Equals(password, confirmation, StringComparison.Ordinal))
+                    return new NativeLoginResult(null, "Confirmation mismatch");
+                var result = await services.ProvisionFirstAdministratorAsync(username, password, ct, fullName);
+                if (!result.Success) return new NativeLoginResult(null, result.MessageAr);
+            }
+            var (principal, failure) = await services.AuthenticateAsync(username, password, ct);
+            LastIssued = principal is null ? null : new NativeIdentity(principal.UserId, principal.Username, principal.Role, principal.SessionNonce);
+            return new NativeLoginResult(LastIssued, failure?.MessageAr);
+        }
+        public async Task<NativeIdentity?> ResolveSessionAsync(string nonce, CancellationToken ct = default)
+        {
+            var principal = await services.ResolveSessionAsync(nonce, ct);
+            return principal is null ? null : new NativeIdentity(principal.UserId, principal.Username, principal.Role, principal.SessionNonce);
+        }
+        public Task RefreshIdleDeadlineAsync(string nonce, CancellationToken ct = default) => services.RefreshSessionIdleDeadlineAsync(nonce, ct);
+        public Task RevokeSessionAsync(string nonce, CancellationToken ct = default) => services.RevokeSessionAsync(nonce, ct);
+    }
+}
