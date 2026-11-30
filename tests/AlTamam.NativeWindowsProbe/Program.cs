@@ -25,13 +25,22 @@ internal static class Program
     public static int Main()
     {
         var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        app.Startup += async (_, _) =>
+        app.Startup += async (_, startup) =>
         {
             int exitCode = 1;
             try
             {
-                await RunAsync(app);
-                Console.WriteLine("NATIVE WINDOWS PROBE PASS: real WPF login, canonical SQLCipher dashboard and durable logout");
+                if (startup.Args.SequenceEqual(new[] { "--bulk" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app);
+                    Console.WriteLine("NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout");
+                }
+                else if (startup.Args.Length == 0)
+                {
+                    await RunAsync(app);
+                    Console.WriteLine("NATIVE WINDOWS PROBE PASS: real WPF login, canonical SQLCipher dashboard and durable logout");
+                }
+                else throw new ArgumentException("Unknown native probe scenario.");
                 exitCode = 0;
             }
             catch (Exception ex)
@@ -969,6 +978,170 @@ internal static class Program
                 window.Close();
                 await operations.StopAndDrainAsync();
                 TraceStage("operation drain complete");
+            }
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static async Task RunBulkAsync(System.Windows.Application app)
+    {
+        foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("/AlTamam.NativeDesktop.Pilot;component/" + dictionary, UriKind.Relative)
+            });
+        string folder = Path.Combine(Path.GetTempPath(), "altamam-native-bulk-probe-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            using var db = new AlTamamDbContext(Path.Combine(folder, "fixture.db"),
+                Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), useConnectionPooling: false);
+            await db.InitializeAsync();
+            var services = new BridgeSharedServices(db);
+            var backend = new FixtureBackend(services);
+            var operations = new NativeOperationDrainGate();
+            var bulkVm = new NativeShellViewModel();
+            await bulkVm.InitializeAuthenticationAsync(backend);
+            var clock = new FixtureAttendanceClock();
+            bulkVm.AttachDashboardReader(new NativeSqlCipherDashboardReader(services, db, operations, clock));
+            var presenter = new ContentControl { DataContext = bulkVm };
+            presenter.SetBinding(ContentControl.ContentProperty, new Binding(nameof(NativeShellViewModel.CurrentPage))
+            { Mode = BindingMode.OneWay });
+            var window = new Window { Width = 1200, Height = 760, Content = presenter,
+                FlowDirection = FlowDirection.RightToLeft, DataContext = bulkVm };
+            try
+            {
+                string secret = "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+                Require(await bulkVm.LoginAsync("bulk-founder", secret, secret) &&
+                    bulkVm.IsAuthenticated && bulkVm.ActiveRole == UserRole.GeneralAdministration,
+                    "bulk fixture canonical founder login");
+                window.Show();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                await RecordProbeOperatorActionAsync(bulkVm, "bulk fixture open administration");
+                Require(bulkVm.NavigateCommand.CanExecute(NativeScreen.Administration), "bulk fixture administration authorized");
+                bulkVm.NavigateCommand.Execute(NativeScreen.Administration);
+                await WaitForAsync(() => bulkVm.Administration.IsDataConnected && !bulkVm.Administration.IsLoading &&
+                    FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+                var mutation = bulkVm.Administration.Mutation;
+                for (int i = 1; i <= 3; i++)
+                {
+                    await RecordProbeOperatorActionAsync(bulkVm, "bulk fixture create person " + i);
+                    ExecuteBoundButton(presenter, bulkVm.Administration.OpenCreateCommand);
+                    await WaitForAsync(() => mutation.IsOpen && mutation.IsCreate &&
+                        FindVisible<TextBox>(presenter, t => System.Windows.Automation.AutomationProperties.GetName(t) ==
+                            "اسم الفرد الكامل") is not null);
+                    EnterText(presenter, "اسم الفرد الكامل", "فرد جماعي اختباري " + i);
+                    EnterText(presenter, "الرقم العسكري الثابت", (923450 + i).ToString(CultureInfo.InvariantCulture));
+                    ExecuteBoundButton(presenter, mutation.PreviewCommand);
+                    await WaitForAsync(() => !mutation.IsBusy);
+                    Require(mutation.HasPreview && mutation.CanConfirm, "bulk fixture person preview");
+                    ExecuteBoundButton(presenter, mutation.ConfirmCommand);
+                    await WaitForAsync(() => !mutation.IsBusy);
+                    Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit, "bulk fixture verified person creation");
+                    ExecuteBoundButton(presenter, mutation.CloseCommand);
+                    await WaitForAsync(() => !mutation.IsOpen && bulkVm.Administration.IsDataConnected &&
+                        !bulkVm.Administration.IsLoading && bulkVm.Administration.Rows.Count == i);
+                }
+                Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 3 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_CREATE';") == 3,
+                    "three real fixture persons");
+                await RecordProbeOperatorActionAsync(bulkVm, "bulk initial selection");
+                Require(bulkVm.NavigateCommand.CanExecute(NativeScreen.DailyAttendance), "bulk daily navigation authorized");
+                bulkVm.NavigateCommand.Execute(NativeScreen.DailyAttendance);
+                var daily = bulkVm.DailyAttendance;
+                await WaitForAsync(() => daily.IsDataConnected && !daily.IsLoading &&
+                    daily.Rows.Count == 3 && FindVisual<NativeDailyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
+                var grid = (DataGrid)FindVisual<NativeDailyAttendanceView>(presenter)!.FindName("DailyGrid");
+                RequireGrid(grid, new[] { "الرقم", "الرقم (ع)", "الرتبة", "الاسم", "الموقع", "الحالة" },
+                    6 + daily.CustomColumns.Count, 3);
+                Require(grid.SelectionMode == DataGridSelectionMode.Extended && daily.Rows.All(row => row.IsUnprepared),
+                    "real extended grid and unprepared rows");
+                var selectedIds = daily.Rows.OrderBy(row => row.ServiceNumberA, StringComparer.Ordinal)
+                    .Take(2).Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal);
+                grid.UnselectAll();
+                foreach (var row in daily.Rows.Where(row => selectedIds.Contains(row.PersonId)))
+                    grid.SelectedItems.Add(row);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Require(daily.SelectedCount == 2 && grid.SelectedItems.Count == 2, "two real grid selections");
+                ExecuteBoundButton(presenter, daily.ReviewSelectedCommand);
+                var review = daily.Review;
+                await WaitForAsync(() => review.IsOpen && !review.IsBusy);
+                Require(review.IsInitial && review.SelectedCount == 2, "homogeneous initial group review");
+                ChooseAttendanceStatus(presenter, review, "STS-PRESENT");
+                ExecuteBoundButton(presenter, review.PreviewCommand);
+                await WaitForAsync(() => !review.IsBusy);
+                Require(review.HasPreview && review.PreviewPersons.Count == 2 &&
+                    selectedIds.SetEquals(review.PreviewPersons.Select(row => row.PersonId)) &&
+                    review.PreviewPersons.All(row => row.PreviousStatusId == ""),
+                    "group preview contains exactly selected identities");
+                Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_COMMIT';") == 0,
+                    "group initial preview writes no attendance or audit");
+                ExecuteBoundButton(presenter, review.ConfirmCommand);
+                await WaitForAsync(() => !review.IsBusy);
+                Require(review.IsCompleted && !review.HasUnverifiedCommit && review.CommittedCount == 2 &&
+                    !review.ConfirmCommand.CanExecute(null), "group initial receipt verifies two commits");
+                Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-PRESENT' AND RevisionNumber=1;") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_COMMIT';") == 2,
+                    "group initial exactly two records and audits");
+                ExecuteBoundButton(presenter, review.CancelCommand);
+                await WaitForAsync(() => !review.IsOpen && daily.IsDataConnected && !daily.IsLoading &&
+                    daily.Rows.Count == 3 && daily.Rows.Count(row => row.IsUnprepared) == 1);
+
+                await RecordProbeOperatorActionAsync(bulkVm, "bulk mixed and revision selection");
+                grid.UnselectAll();
+                grid.SelectAll();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Require(daily.SelectedCount == 0 && grid.SelectedItems.Count == 0 &&
+                    !daily.ReviewSelectedCommand.CanExecute(null) && !review.IsOpen,
+                    "mixed prepared and unprepared selection rejected");
+                foreach (var row in daily.Rows.Where(row => selectedIds.Contains(row.PersonId)))
+                    grid.SelectedItems.Add(row);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Require(daily.SelectedCount == 2 && daily.ReviewSelectedCommand.CanExecute(null),
+                    "homogeneous prepared selection available");
+                ExecuteBoundButton(presenter, daily.ReviewSelectedCommand);
+                await WaitForAsync(() => review.IsOpen && !review.IsBusy);
+                Require(!review.IsInitial && review.SelectedCount == 2, "homogeneous group revision review");
+                ChooseAttendanceStatus(presenter, review, "STS-ABSENT");
+                ExecuteBoundButton(presenter, review.PreviewCommand);
+                await WaitForAsync(() => !review.IsBusy);
+                Require(review.HasPreview && review.PreviewPersons.Count == 2 &&
+                    selectedIds.SetEquals(review.PreviewPersons.Select(row => row.PersonId)) &&
+                    review.PreviewPersons.All(row => row.PreviousStatusId == "STS-PRESENT"),
+                    "group revision preview retains selected previous statuses");
+                Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-PRESENT' AND RevisionNumber=1;") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 0,
+                    "group revision preview preserves original records");
+                ExecuteBoundButton(presenter, review.ConfirmCommand);
+                await WaitForAsync(() => !review.IsBusy);
+                Require(review.IsCompleted && !review.HasUnverifiedCommit && review.CommittedCount == 2 &&
+                    !review.ConfirmCommand.CanExecute(null), "group revision verified receipt");
+                Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions WHERE BeforeStatusId='STS-PRESENT' AND AfterStatusId='STS-ABSENT';") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM Persons p WHERE NOT EXISTS (SELECT 1 FROM AttendanceRecords a WHERE a.PersonId=p.PersonId) AND p.CurrentServiceNumberA='923453';") == 1,
+                    "group revision exactly two durable histories and excluded third person");
+                ExecuteBoundButton(presenter, review.CancelCommand);
+                await WaitForAsync(() => !review.IsOpen && daily.IsDataConnected && !daily.IsLoading &&
+                    daily.Rows.Count == 3 && daily.Rows.Count(row => row.IsUnprepared) == 1);
+                Require(daily.Rows.Where(row => !row.IsUnprepared).Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(selectedIds),
+                    "group roster readback retains exact selected identities");
+                await bulkVm.LogoutAsync();
+                Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
+                    daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                    "bulk logout scrubs selection and revokes durable session");
+                Console.WriteLine("NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified");
+            }
+            finally
+            {
+                window.Close();
+                await operations.StopAndDrainAsync();
             }
         }
         finally { Directory.Delete(folder, recursive: true); }
