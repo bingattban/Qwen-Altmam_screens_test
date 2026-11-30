@@ -547,6 +547,12 @@ jobs:
             if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('NATIVE WINDOWS PROBE PASS: real WPF login, canonical SQLCipher dashboard and durable logout')) {
               throw "Real native WPF probe failed: $errors"
             }
+            foreach ($checkpoint in @(
+              'NATIVE PROBE CHECKPOINT: daily attendance navigation, template and SQLCipher roster verified',
+              'NATIVE PROBE CHECKPOINT: monthly attendance navigation, template and calendar verified'
+            )) {
+              if (-not $output.Contains($checkpoint)) { throw "Missing native attendance runtime evidence: $checkpoint" }
+            }
           }
           finally {
             if ($null -ne $process -and -not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
