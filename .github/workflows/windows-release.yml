@@ -490,7 +490,7 @@ jobs:
     needs: [preflight, build-test, verify-full-test-shards, webview-e2e]
     runs-on: windows-latest
     # Packaging only; separate artifact acceptance jobs test the genuine uploads.
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -573,14 +573,14 @@ jobs:
             $stdout = Join-Path $probe 'bulk.stdout.txt'
             $stderr = Join-Path $probe 'bulk.stderr.txt'
             $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--bulk' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-            if (-not $process.WaitForExit(360000)) {
+            if (-not $process.WaitForExit(540000)) {
               try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
               finally {
                 foreach ($log in @($stdout, $stderr)) {
                   if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
                 }
               }
-              throw 'Native bulk probe timed out after 360 seconds'
+              throw 'Native bulk probe timed out after 540 seconds'
             }
             $output = Get-Content -LiteralPath $stdout -Raw
             $errors = Get-Content -LiteralPath $stderr -Raw
@@ -588,7 +588,8 @@ jobs:
             if ($process.ExitCode -ne 0 -or -not $output -or
                 -not $output.Contains('NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout') -or
                 -not $output.Contains('NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified')) {
+                -not $output.Contains('NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified') -or
+                -not $output.Contains('NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified')) {
               throw "Native bulk attendance probe failed: $errors"
             }
           }

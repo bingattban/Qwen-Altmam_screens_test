@@ -1137,6 +1137,8 @@ internal static class Program
                     "group roster readback retains exact selected identities");
                 await RecordProbeOperatorActionAsync(bulkVm, "monthly Excel export");
                 await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);
+                await RecordProbeOperatorActionAsync(bulkVm, "individual historical report");
+                await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);
                 await bulkVm.LogoutAsync();
                 Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                     daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
@@ -1261,6 +1263,120 @@ internal static class Program
         Require(!excel.IsOpen && excel.Preview is null && excel.Receipt is null && !excel.HasResultFiles,
             "closing Excel review clears result and approval state");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified");
+    }
+
+    private static async Task ProbeIndividualExcelAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, string outputFolder)
+    {
+        TraceStage("individual historical report navigation");
+        // Seed only the disposable fixture's existing output preference. This
+        // is not a test of the authenticated settings UI or automatic backup.
+        string folder = Directory.CreateDirectory(Path.Combine(outputFolder, "individual")).FullName;
+        Require(OutputDirectorySettings.IsSafeDirectory(folder, db.DatabasePath, out var safe) &&
+            string.Equals(safe, folder, StringComparison.OrdinalIgnoreCase), "isolated individual output destination");
+        using (var connection = db.CreateOpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc)
+                VALUES('PreferredBackupDirectory',$folder,$now)
+                ON CONFLICT(SettingKey) DO UPDATE SET SettingValue=excluded.SettingValue,UpdatedAtUtc=excluded.UpdatedAtUtc;
+                """;
+            command.Parameters.AddWithValue("$folder", folder);
+            command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            await command.ExecuteNonQueryAsync();
+        }
+        string sentinel = Path.Combine(folder, "prior.txt");
+        File.WriteAllText(sentinel, "keep existing report files");
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.Administration), "individual report administration authorized");
+        vm.NavigateCommand.Execute(NativeScreen.Administration);
+        var admin = vm.Administration;
+        await WaitForAsync(() => !admin.IsLoading);
+        Require(admin.IsDataConnected && admin.Rows.Count == 3, "individual report current roster");
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, admin) &&
+            FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+        var grid = (DataGrid)FindVisual<NativePersonnelDirectoryView>(presenter)!.FindName("PersonnelGrid");
+        var selected = admin.Rows.Single(row => row.ServiceNumberA == "923451");
+        grid.SelectedItem = selected;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(presenter, admin.OpenPersonnelReportCommand);
+        var history = admin.ReportHistory;
+        await WaitForAsync(() => !history.IsLoading);
+        Require(history.IsOpen && history.Report is { } &&
+            history.Report.PersonId == selected.PersonId &&
+            history.Report.ServiceNumberA == selected.ServiceNumberA &&
+            history.Report.Name == selected.Name &&
+            history.Report.AttendanceTotal == 1 && history.Report.RevisionTotal == 1 &&
+            history.Report.Attendance.Count == 1,
+            "individual report resolves exact stable identity and attendance history: " + history.ErrorMessage);
+        await WaitForAsync(() => FindVisible<NativePersonnelReportView>(presenter, _ => true) is not null);
+        string absence = history.Report!.Attendance.Single().StatusName;
+        string recordedDay = history.Report.Attendance.Single().Date;
+        long auditBefore = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_EXCEL_EXPORT';");
+        var excel = history.Excel;
+        Require(!excel.ConfirmCommand.CanExecute(null), "individual Excel requires approval");
+        await RecordProbeOperatorActionAsync(vm, "individual Excel preview");
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.IsOpen && excel.Preview is { } &&
+            excel.Preview.Request.PersonId == selected.PersonId &&
+            excel.Preview.ServiceNumberA == selected.ServiceNumberA &&
+            excel.Preview.AttendanceTotal == 1 && excel.Preview.RevisionTotal == 1 &&
+            string.Equals(excel.Preview.Directory, folder, StringComparison.OrdinalIgnoreCase) &&
+            excel.CanConfirm, "individual Excel preview matches stable identity and directory: " + excel.Error);
+        Require(Directory.GetFiles(folder).Length == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_EXCEL_EXPORT';") == auditBefore,
+            "individual preview writes no workbook or export audit");
+        await RecordProbeOperatorActionAsync(vm, "confirm individual Excel");
+        TraceStage("confirming individual historical Excel");
+        ExecuteBoundButton(presenter, excel.ConfirmCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Receipt is { SheetCount: 9 } &&
+            excel.Receipt.Request.PersonId == selected.PersonId &&
+            !excel.ConfirmCommand.CanExecute(null) && excel.Preview is null,
+            "individual Excel verified nine-sheet receipt and single-use approval: " + excel.Error);
+        var receipt = excel.Receipt!;
+        Require(string.Equals(Path.GetDirectoryName(receipt.FilePath), folder, StringComparison.OrdinalIgnoreCase) &&
+            Directory.GetFiles(folder, "*.xlsx").Length == 1 && Directory.GetFiles(folder, "*.part").Length == 0 &&
+            File.ReadAllText(sentinel) == "keep existing report files",
+            "individual export publishes one complete file and preserves unrelated files");
+        using (var archive = ZipFile.OpenRead(receipt.FilePath))
+        {
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            using var workbook = archive.GetEntry("xl/workbook.xml")!.Open();
+            Require(XDocument.Load(workbook).Descendants(ns + "sheet").Count() == 9,
+                "independent individual workbook has nine declared sheets");
+            var worksheets = archive.Entries.Where(entry => entry.FullName.StartsWith("xl/worksheets/sheet", StringComparison.Ordinal) &&
+                entry.FullName.EndsWith(".xml", StringComparison.Ordinal)).ToArray();
+            Require(worksheets.Length == 9, "independent individual workbook has nine worksheet parts");
+            var values = new List<string>();
+            foreach (var entry in worksheets)
+            {
+                using var stream = entry.Open();
+                var doc = XDocument.Load(stream);
+                values.AddRange(doc.Descendants(ns + "t").Select(t => t.Value));
+                values.AddRange(doc.Descendants(ns + "v").Select(v => v.Value));
+            }
+            if (archive.GetEntry("xl/sharedStrings.xml") is { } shared)
+            {
+                using var stream = shared.Open();
+                values.AddRange(XDocument.Load(stream).Descendants(ns + "t").Select(t => t.Value));
+            }
+            Require(values.Contains(selected.ServiceNumberA) && values.Contains(selected.Name) &&
+                values.Contains(absence) && values.Any(value => value.Contains(recordedDay, StringComparison.Ordinal)) &&
+                !values.Contains("923452") && !values.Contains("923453"),
+                "individual XLSX content matches selected identity and excludes other personnel");
+        }
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_EXCEL_EXPORT';") == auditBefore + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2,
+            "individual export has exactly one audit and preserves attendance history");
+        ExecuteBoundButton(presenter, excel.CloseCommand);
+        Require(!excel.IsOpen && excel.Preview is null && excel.Receipt is null, "individual export review clears approval and receipt");
+        ExecuteBoundButton(presenter, history.CloseCommand);
+        Require(!history.IsOpen && history.Report is null, "individual report closes and scrubs history");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified");
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes
