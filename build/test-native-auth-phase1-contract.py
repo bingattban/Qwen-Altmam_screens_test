@@ -430,6 +430,29 @@ def check(files: dict[str, str]) -> list[str]:
     bulk_positions = [probe.find(token) for token in bulk_tokens]
     if min(bulk_positions)<0 or bulk_positions!=sorted(bulk_positions):
         problems.append("Bulk initial, mixed rejection, revision and logout ordering violated")
+    for token in (
+        "await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);",
+        "isolated export destination outside database folder",
+        "Excel cannot write without preview",
+        "canonical all-sites Excel preview matches roster and calendar",
+        "Excel rejects path traversal filename",
+        "Excel preview creates no workbooks or attendance mutations",
+        "verified consolidated and per-site Excel receipt",
+        "Excel publishes only complete files and preserves prior files",
+        "ZipFile.OpenRead(file.FilePath)",
+        "exported worksheet preserves RTL",
+        "complete monthly Excel day headers",
+        "independent XLSX readback matches selected attendance and excluded person",
+        "Excel export leaves attendance and revision history unchanged",
+        "closing Excel review clears result and approval state",
+    ):
+        require("windows_probe", token, "Monthly Excel runtime evidence removed: "+token)
+    export=probe.find("await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);")
+    if not probe.find("group roster readback retains exact selected identities")<export<probe.find("await bulkVm.LogoutAsync();"):
+        problems.append("Excel acceptance must follow verified bulk roster and precede logout")
+    marker="NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified"
+    require("windows_probe", marker, "Missing monthly Excel runtime marker")
+    require("release", marker, "Release must require monthly Excel runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -458,6 +481,13 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);"),
         ("windows_probe", "await ProbeScheduledRangesAsync(db);"),
         ("windows_probe", "await RunBulkAsync(app);"),
+        ("windows_probe", "await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);"),
+        ("windows_probe", "Excel rejects path traversal filename"),
+        ("windows_probe", "Excel preview creates no workbooks or attendance mutations"),
+        ("windows_probe", "ZipFile.OpenRead(file.FilePath)"),
+        ("windows_probe", "independent XLSX readback matches selected attendance and excluded person"),
+        ("windows_probe", "Excel export leaves attendance and revision history unchanged"),
+        ("release", "NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified"),
         ("windows_probe", "three real fixture persons"),
         ("windows_probe", "group initial preview writes no attendance or audit"),
         ("windows_probe", "mixed prepared and unprepared selection rejected"),
