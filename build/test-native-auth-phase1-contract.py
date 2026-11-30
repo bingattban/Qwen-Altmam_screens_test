@@ -268,6 +268,25 @@ def check(files: dict[str, str]) -> list[str]:
     ):
         require("windows_probe", marker, "Missing reports/settings runtime marker")
         require("release", marker, "Release must require reports/settings runtime marker")
+    for token in (
+        "ExecuteBoundButton(presenter, vm.Administration.OpenCreateCommand);",
+        "no creation before preview",
+        "create preview is non-mutating",
+        "exactly one durable person and creation audit",
+        "vm.Administration.OpenEditCommand.Execute(row);",
+        "no identity edit before preview",
+        "edit preview is non-mutating",
+        "identity correction preserves stable person id and advances revision once",
+        "durable identity history and exactly one correction audit",
+        "populated dashboard reflects corrected identity",
+    ):
+        require("windows_probe", token, "Native personnel write acceptance removed: "+token)
+    writes=probe.find("await ProbePersonnelWritesAsync(window, vm, db);")
+    if not settings<writes<end:
+        problems.append("Personnel write acceptance must follow read-only probes and precede logout")
+    marker="NATIVE PROBE CHECKPOINT: personnel create and identity correction durable readback verified"
+    require("windows_probe", marker, "Missing personnel write runtime marker")
+    require("release", marker, "Release must require personnel write runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -291,6 +310,12 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeAttendanceAsync(window, vm);"),
         ("windows_probe", "await ProbeAdministrationAsync(window, vm);"),
         ("windows_probe", "await ProbeReportsAndSettingsAsync(window, vm);"),
+        ("windows_probe", "await ProbePersonnelWritesAsync(window, vm, db);"),
+        ("windows_probe", "create preview is non-mutating"),
+        ("windows_probe", "edit preview is non-mutating"),
+        ("windows_probe", "durable identity history and exactly one correction audit"),
+        ("windows_probe", "populated dashboard reflects corrected identity"),
+        ("release", "NATIVE PROBE CHECKPOINT: personnel create and identity correction durable readback verified"),
         ("windows_probe", "personnel.Command.Execute(personnel.CommandParameter);"),
         ("windows_probe", "monthly.Command.Execute(monthly.CommandParameter);"),
         ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.Settings);"),
