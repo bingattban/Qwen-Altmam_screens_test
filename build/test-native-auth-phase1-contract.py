@@ -290,9 +290,9 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "TimeSpan.FromSeconds(60)", "Keep independent condition timeout")
     require("windows_probe", "Console.Out.Flush();", "Preserve last runtime stage on failure")
     require("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit", "Reject unverified write completion")
-    require("release", "$process.WaitForExit(540000)", "Keep bounded full native probe")
+    require("release", "$process.WaitForExit(720000)", "Keep bounded full native probe")
     require("release", "foreach ($log in @($stdout, $stderr))", "Preserve both streams on native timeout")
-    require("release", "throw 'Real native WPF probe timed out after 540 seconds; see last stage above'", "Timeout must fail Release")
+    require("release", "throw 'Real native WPF probe timed out after 720 seconds; see last stage above'", "Timeout must fail Release")
     for token in (
         "await OpenDailyReviewAsync(presenter, vm, initial: true);",
         "initial attendance preview writes no record or audit",
@@ -346,6 +346,27 @@ def check(files: dict[str, str]) -> list[str]:
     if probe.count("await vm.RecordGenuineUserActivityAsync();") != 1:
         problems.append("Native probe must use one explicit operator activity helper")
     require("vm", "TimeSpan.FromSeconds(10)", "Production input refresh throttle must remain")
+    for token in (
+        "new AutoAttendanceService(db, clock)",
+        "scheduler.RunPendingAsync()",
+        "no automatic preparation before due time",
+        "scheduled run preserves reviewed manual attendance",
+        "active permission propagated on inclusive range day",
+        "automatic attendance uses active permission not ended leave",
+        "scheduler restart and replay never duplicate records or ledger",
+        "expired permission not carried forward without configured fallback",
+        "scheduler preserves original human history and exact automatic audit count",
+        "configured fallback applies without reviving expired permission or user session",
+        "cross-month scheduler preserves prior month closure",
+    ):
+        require("windows_probe", token, "Automatic range acceptance removed: "+token)
+    scheduled=probe.find("await ProbeScheduledRangesAsync(db);")
+    logout_proof=probe.find("one canonical logout audit")
+    if not end<logout_proof<scheduled:
+        problems.append("Scheduled range fixture must run only after durable logout verification")
+    marker="NATIVE PROBE CHECKPOINT: scheduled permission propagation, expiry, replay and fallback verified"
+    require("windows_probe", marker, "Missing automatic range runtime marker")
+    require("release", marker, "Release must require automatic range runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -372,6 +393,15 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbePersonnelWritesAsync(window, vm, db);"),
         ("windows_probe", "await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);"),
         ("windows_probe", "await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);"),
+        ("windows_probe", "await ProbeScheduledRangesAsync(db);"),
+        ("windows_probe", "no automatic preparation before due time"),
+        ("windows_probe", "scheduled run preserves reviewed manual attendance"),
+        ("windows_probe", "active permission propagated on inclusive range day"),
+        ("windows_probe", "scheduler restart and replay never duplicate records or ledger"),
+        ("windows_probe", "expired permission not carried forward without configured fallback"),
+        ("windows_probe", "scheduler preserves original human history and exact automatic audit count"),
+        ("windows_probe", "configured fallback applies without reviving expired permission or user session"),
+        ("release", "NATIVE PROBE CHECKPOINT: scheduled permission propagation, expiry, replay and fallback verified"),
         ("windows_probe", "await vm.RecordGenuineUserActivityAsync();"),
         ("windows_probe", "operator session expired or invalid before "),
         ("windows_probe", 'await RecordProbeOperatorActionAsync(vm, "open monthly readback after cutoff");'),
@@ -394,9 +424,9 @@ if __name__ == "__main__":
         ("windows_probe", "TimeSpan.FromSeconds(60)"),
         ("windows_probe", "Console.Out.Flush();"),
         ("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit"),
-        ("release", "$process.WaitForExit(540000)"),
+        ("release", "$process.WaitForExit(720000)"),
         ("release", "foreach ($log in @($stdout, $stderr))"),
-        ("release", "throw 'Real native WPF probe timed out after 540 seconds; see last stage above'"),
+        ("release", "throw 'Real native WPF probe timed out after 720 seconds; see last stage above'"),
         ("windows_probe", "create preview is non-mutating"),
         ("windows_probe", "edit preview is non-mutating"),
         ("windows_probe", "durable identity history and exactly one correction audit"),
