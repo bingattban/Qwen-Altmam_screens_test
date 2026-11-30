@@ -287,6 +287,12 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: personnel create and identity correction durable readback verified"
     require("windows_probe", marker, "Missing personnel write runtime marker")
     require("release", marker, "Release must require personnel write runtime marker")
+    require("windows_probe", "TimeSpan.FromSeconds(60)", "Keep independent condition timeout")
+    require("windows_probe", "Console.Out.Flush();", "Preserve last runtime stage on failure")
+    require("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit", "Reject unverified write completion")
+    require("release", "$process.WaitForExit(360000)", "Keep bounded full native probe")
+    require("release", "foreach ($log in @($stdout, $stderr))", "Preserve both streams on native timeout")
+    require("release", "throw 'Real native WPF probe timed out after 360 seconds; see last stage above'", "Timeout must fail Release")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -311,6 +317,12 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeAdministrationAsync(window, vm);"),
         ("windows_probe", "await ProbeReportsAndSettingsAsync(window, vm);"),
         ("windows_probe", "await ProbePersonnelWritesAsync(window, vm, db);"),
+        ("windows_probe", "TimeSpan.FromSeconds(60)"),
+        ("windows_probe", "Console.Out.Flush();"),
+        ("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit"),
+        ("release", "$process.WaitForExit(360000)"),
+        ("release", "foreach ($log in @($stdout, $stderr))"),
+        ("release", "throw 'Real native WPF probe timed out after 360 seconds; see last stage above'"),
         ("windows_probe", "create preview is non-mutating"),
         ("windows_probe", "edit preview is non-mutating"),
         ("windows_probe", "durable identity history and exactly one correction audit"),
