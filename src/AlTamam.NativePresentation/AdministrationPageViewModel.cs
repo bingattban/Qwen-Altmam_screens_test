@@ -350,7 +350,13 @@ public sealed class AdministrationPageViewModel : NativePageViewModel, INotifyPr
         if (reader is INativeSiteCatalogBackend siteBackend)
         {
             SiteCatalog.AttachBackend(siteBackend, () => _liveActor?.Invoke());
-            SiteCatalog.CommittedAndClosed += () => _ = RefreshAsync();
+            SiteCatalog.CommittedAndClosed += () =>
+            {
+                // The same-session catalogue is cached. A verified site mutation
+                // must invalidate it before reloading the authorized directory.
+                _catalogueLoaded = false;
+                _ = RefreshAsync();
+            };
             if (reader is INativeSiteRetirementBackend retirementBackend)
                 SiteCatalog.AttachRetirementBackend(retirementBackend);
         }

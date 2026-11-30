@@ -1141,6 +1141,7 @@ internal static class Program
                 await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);
                 await RecordProbeOperatorActionAsync(bulkVm, "group historical report");
                 await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);
+                await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);
                 await bulkVm.LogoutAsync();
                 Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                     daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
@@ -1630,6 +1631,171 @@ internal static class Program
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical site filter verified");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical status and movement filters verified");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified");
+    }
+
+    private static async Task ProbeCrossSiteGroupAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, string outputFolder)
+    {
+        TraceStage("cross-site group fixture and acceptance");
+        const string secondSiteName = "موقع الاختبار الثاني";
+        await RecordProbeOperatorActionAsync(vm, "cross-site create site through canonical catalogue");
+        var admin = vm.Administration;
+        Require(ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected &&
+            !admin.IsLoading && admin.Rows.Count == 3 &&
+            !admin.SiteOptions.Any(option => option.Name == secondSiteName),
+            "cross-site begins with previously loaded original catalogue");
+        ExecuteBoundButton(presenter, admin.OpenSiteCatalogCommand);
+        var catalog = admin.SiteCatalog;
+        await WaitForAsync(() => catalog.IsOpen && !catalog.IsBusy && catalog.CanRead);
+        ExecuteBoundButton(presenter, catalog.CreateCommand);
+        await WaitForAsync(() => catalog.IsCreating &&
+            FindVisible<TextBox>(presenter, field => System.Windows.Automation.AutomationProperties.GetName(field) ==
+                "اسم الموقع الجديد") is not null);
+        EnterText(presenter, "اسم الموقع الجديد", secondSiteName);
+        ExecuteBoundButton(presenter, catalog.ReviewCommand);
+        Require(catalog.IsReviewing && catalog.CanConfirm &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Sites WHERE VisibleName='موقع الاختبار الثاني';") == 0,
+            "cross-site catalogue review creates no site before confirmation");
+        ExecuteBoundButton(presenter, catalog.ConfirmCommand);
+        await WaitForAsync(() => !catalog.IsBusy);
+        Require(catalog.Receipt is { Revision: 1 } && catalog.Receipt.Name == secondSiteName &&
+            !catalog.HasUnverifiedCommit,
+            "cross-site canonical site creation receipt verified: " + catalog.Error);
+        string secondSite = catalog.Receipt!.SiteId;
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Sites WHERE VisibleName='موقع الاختبار الثاني' AND ActiveFlag=1;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM SiteNameHistory h JOIN Sites s ON h.SiteId=s.SiteId WHERE s.VisibleName='موقع الاختبار الثاني' AND h.VisibleNameSnapshot=s.VisibleName AND h.ValidToLocalDate IS NULL;") == 1,
+            "cross-site site and historical name independently verified");
+        ExecuteBoundButton(presenter, catalog.CloseCommand);
+        await WaitForAsync(() => !catalog.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
+            admin.Rows.Count == 3 && admin.SiteOptions.Any(option => option.SiteId == secondSite && option.Name == secondSiteName) &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, admin.OpenCreateCommand)) is not null);
+        Require(admin.SiteOptions.Count(option => option.SiteId == secondSite) == 1,
+            "cross-site committed catalogue refresh exposes new exact site identity in same session");
+        await RecordProbeOperatorActionAsync(vm, "cross-site create fourth person");
+        ExecuteBoundButton(presenter, admin.OpenCreateCommand);
+        var mutation = admin.Mutation;
+        await WaitForAsync(() => mutation.IsOpen && mutation.IsCreate &&
+            FindVisible<ComboBox>(presenter, c => System.Windows.Automation.AutomationProperties.GetName(c) ==
+                "الموقع المصرح به لإضافة الفرد") is not null);
+        var site = FindVisible<ComboBox>(presenter, c =>
+            System.Windows.Automation.AutomationProperties.GetName(c) == "الموقع المصرح به لإضافة الفرد")!;
+        Require(mutation.SiteOptions.Any(option => option.SiteId == secondSite) && site.IsEnabled,
+            "cross-site fixture uses authorized second site: catalogue option=" +
+            mutation.SiteOptions.Any(option => option.SiteId == secondSite) + ", control enabled=" + site.IsEnabled);
+        EnterText(presenter, "اسم الفرد الكامل", "فرد جماعي اختباري رابع");
+        EnterText(presenter, "الرقم العسكري الثابت", "923454");
+        site.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, secondSite);
+        site.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+        Require(mutation.FormSiteId == secondSite, "cross-site creation binds exact site identity");
+        ExecuteBoundButton(presenter, mutation.PreviewCommand);
+        await WaitForAsync(() => !mutation.IsBusy);
+        Require(mutation.HasPreview && mutation.CanConfirm, "cross-site canonical person preview");
+        ExecuteBoundButton(presenter, mutation.ConfirmCommand);
+        await WaitForAsync(() => !mutation.IsBusy);
+        Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit, "cross-site canonical person receipt");
+        ExecuteBoundButton(presenter, mutation.CloseCommand);
+        await WaitForAsync(() => !mutation.IsOpen && admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 4);
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923454' AND a.SiteId=(SELECT SiteId FROM Sites WHERE VisibleName='موقع الاختبار الثاني' AND ActiveFlag=1) AND a.ValidToLocalDate IS NULL;") == 1,
+            "cross-site fixture verifies durable second-site assignment");
+        await RecordProbeOperatorActionAsync(vm, "cross-site prepare fourth person");
+        vm.NavigateCommand.Execute(NativeScreen.DailyAttendance);
+        var daily = vm.DailyAttendance;
+        await WaitForAsync(() => daily.IsDataConnected && !daily.IsLoading && daily.Rows.Count == 4 &&
+            FindVisual<NativeDailyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
+        var grid = (DataGrid)FindVisual<NativeDailyAttendanceView>(presenter)!.FindName("DailyGrid");
+        var fourth = daily.Rows.Single(row => row.ServiceNumberA == "923454");
+        Require(fourth.IsUnprepared, "cross-site fourth person starts unprepared");
+        grid.UnselectAll();
+        grid.SelectedItems.Add(fourth);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(presenter, daily.ReviewSelectedCommand);
+        var review = daily.Review;
+        await WaitForAsync(() => review.IsOpen && !review.IsBusy);
+        Require(review.IsInitial && review.SelectedCount == 1, "cross-site single-person initial review");
+        ChooseAttendanceStatus(presenter, review, "STS-ABSENT");
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(review.HasPreview && review.PreviewPersons.Count == 1 &&
+            review.PreviewPersons[0].PersonId == fourth.PersonId, "cross-site preview selects only fourth person");
+        ExecuteBoundButton(presenter, review.ConfirmCommand);
+        await WaitForAsync(() => !review.IsBusy);
+        Require(review.IsCompleted && !review.HasUnverifiedCommit && review.CommittedCount == 1,
+            "cross-site second-site attendance committed canonically");
+        ExecuteBoundButton(presenter, review.CancelCommand);
+        await WaitForAsync(() => !review.IsOpen && daily.IsDataConnected && !daily.IsLoading && daily.Rows.Count == 4);
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE SiteIdAtEffectiveDate=(SELECT SiteId FROM Sites WHERE VisibleName='موقع الاختبار الثاني' AND ActiveFlag=1) AND StatusId='STS-ABSENT' AND RevisionNumber=1;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE SiteIdAtEffectiveDate='SITE-UNSPECIFIED' AND StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2,
+            "cross-site saved records prove two populated historical sites");
+        await RecordProbeOperatorActionAsync(vm, "cross-site group report");
+        vm.NavigateCommand.Execute(NativeScreen.Administration);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected &&
+            !admin.IsLoading && admin.Rows.Count == 4 &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, admin.OpenGroupReportCommand)) is not null);
+        ExecuteBoundButton(presenter, admin.OpenGroupReportCommand);
+        var group = admin.GroupReport;
+        var excel = group.Excel;
+        await WaitForAsync(() => group.IsOpen && !group.IsLoading &&
+            FindVisible<NativePersonnelGroupReportView>(presenter, _ => true) is not null);
+        var picker = (ListBox)FindVisible<NativePersonnelGroupReportView>(presenter, _ => true)!.FindName("GroupPeopleSelector");
+        var chosen = group.CandidateRows.Where(row => row.ServiceNumberA == "923451" || row.ServiceNumberA == "923454").ToArray();
+        Require(chosen.Length == 2, "cross-site group contains one person per populated site");
+        foreach (var row in chosen) picker.SelectedItems.Add(row);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(presenter, group.AddPageSelectionCommand);
+        var ids = chosen.Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal);
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 2, AttendanceTotal: 2, MovementTotal: 0 } &&
+            ids.SetEquals(group.Report.PersonIds) &&
+            group.Report.Persons.All(row => row.AttendanceTotal == 1) &&
+            group.SiteFilterOptions.Any(option => option.Id == secondSite) &&
+            group.SiteFilterOptions.Any(option => option.Id == "SITE-UNSPECIFIED"),
+            "cross-site unfiltered report reconciles both sites and excludes other persons: " + group.ErrorMessage);
+        string folder = Path.Combine(outputFolder, "individual");
+        var prior = Directory.GetFiles(folder).ToDictionary(path => path,
+            path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.OrdinalIgnoreCase);
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        var filter = FindVisible<ComboBox>(presenter, c =>
+            System.Windows.Automation.AutomationProperties.GetName(c) == "مرشح الموقع التاريخي للمجموعة")!;
+        foreach (string siteId in new[] { "SITE-UNSPECIFIED", secondSite })
+        {
+            filter.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, siteId);
+            filter.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+            Require(group.SiteIdDraft == siteId && group.Report is null && excel.Preview is null &&
+                !excel.ConfirmCommand.CanExecute(null) && !excel.OpenPreviewCommand.CanExecute(null),
+                "cross-site switching filter invalidates previous report and Excel approval");
+            ExecuteBoundButton(presenter, group.RunCommand);
+            await WaitForAsync(() => !group.IsLoading);
+            string included = siteId == secondSite ? "923454" : "923451";
+            string excluded = siteId == secondSite ? "923451" : "923454";
+            Require(group.Report is { PersonCount: 2, AttendanceTotal: 1, MovementTotal: 0 } &&
+                group.Report.SiteId == siteId && ids.SetEquals(group.Report.PersonIds) &&
+                group.Report.Persons.Single(row => row.ServiceNumberA == included).AttendanceTotal == 1 &&
+                group.Report.Persons.Single(row => row.ServiceNumberA == excluded).AttendanceTotal == 0 &&
+                group.Report.StatusTotals.Sum(row => row.Count) == 1 &&
+                group.Report.DailyStatuses.Sum(row => row.Count) == 1,
+                "cross-site each filter excludes the other populated site without removing group members: " + group.ErrorMessage);
+            ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+            await WaitForAsync(() => !excel.IsBusy);
+            Require(excel.Preview is { PersonCount: 2, AttendanceTotal: 1, MovementTotal: 0 } &&
+                excel.Preview.SiteId == siteId && ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm &&
+                Directory.GetFiles(folder).Length == prior.Count,
+                "cross-site Excel preview binds each selected site without writing");
+        }
+        ExecuteBoundButton(presenter, excel.CloseCommand);
+        ExecuteBoundButton(presenter, group.CloseCommand);
+        Require(!group.IsOpen && group.SelectedCount == 0 && group.Report is null &&
+            !excel.IsOpen && excel.Preview is null && excel.Receipt is null &&
+            Directory.GetFiles(folder).Length == prior.Count &&
+            prior.All(pair => File.Exists(pair.Key) &&
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(pair.Key))) == pair.Value) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "cross-site reads and previews preserve durable records audits and prior files");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified");
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes
