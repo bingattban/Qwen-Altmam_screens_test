@@ -499,6 +499,10 @@ def check(files: dict[str, str]) -> list[str]:
         "group movement filter preserves approved identities without stale report",
         "group historical filters retain exact dates identities and canonical totals",
         "group filtered Excel review binds exact historical filters and writes nothing",
+        "group site filter exposes saved historical site identity",
+        "group site change invalidates previous review without changing approved identities",
+        "group site scoped report reconciles saved attendance and selected persons",
+        "group site scoped Excel preview exactly matches reviewed filters without publication",
         "fresh filtered group preview creates no files",
         "group Excel verified four-sheet receipt and single-use review",
         "group Excel preserves every prior file and publishes no partial",
@@ -519,6 +523,9 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: group historical status and movement filters verified"
     require("windows_probe", marker, "Missing historical group filter runtime marker")
     require("release", marker, "Release must require historical group filter runtime marker")
+    marker="NATIVE PROBE CHECKPOINT: group historical site filter verified"
+    require("windows_probe", marker, "Missing historical group site runtime marker")
+    require("release", marker, "Release must require historical group site runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -567,6 +574,12 @@ if __name__ == "__main__":
         ("windows_probe", "group filtered Excel review binds exact historical filters and writes nothing"),
         ("windows_probe", "NATIVE PROBE CHECKPOINT: group historical status and movement filters verified"),
         ("release", "NATIVE PROBE CHECKPOINT: group historical status and movement filters verified"),
+        ("windows_probe", "group site filter exposes saved historical site identity"),
+        ("windows_probe", "group site change invalidates previous review without changing approved identities"),
+        ("windows_probe", "group site scoped report reconciles saved attendance and selected persons"),
+        ("windows_probe", "group site scoped Excel preview exactly matches reviewed filters without publication"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: group historical site filter verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: group historical site filter verified"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),
         ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),
