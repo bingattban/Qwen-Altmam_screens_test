@@ -367,6 +367,25 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: scheduled permission propagation, expiry, replay and fallback verified"
     require("windows_probe", marker, "Missing automatic range runtime marker")
     require("release", marker, "Release must require automatic range runtime marker")
+    for token in (
+        "bridge.ErrorCode",
+        "await SeedFixtureSchedulerWatermarkAsync(db, clock.GetUtcNow());",
+        "ex.ErrorCode == BridgeErrorCodes.ClockRollbackSuspected",
+        "rollback guard rejects simulated earlier clock without durable mutations",
+    ):
+        require("windows_probe", token, "Scheduler clock regression evidence removed: "+token)
+    clock_tokens = (
+        "clock.Hour = 6;",
+        "await SeedFixtureSchedulerWatermarkAsync(db, clock.GetUtcNow());",
+        "clock.Hour = 5;",
+        "ex.ErrorCode == BridgeErrorCodes.ClockRollbackSuspected",
+        "rollback guard rejects simulated earlier clock without durable mutations",
+        "clock.Hour = 7;",
+        "no automatic preparation before due time",
+    )
+    clock_positions = [probe.find(token) for token in clock_tokens]
+    if min(clock_positions)<0 or clock_positions!=sorted(clock_positions):
+        problems.append("Scheduler fixture must reject rollback before normal forward clock simulation")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -394,6 +413,12 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);"),
         ("windows_probe", "await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);"),
         ("windows_probe", "await ProbeScheduledRangesAsync(db);"),
+        ("windows_probe", "bridge.ErrorCode"),
+        ("windows_probe", "await SeedFixtureSchedulerWatermarkAsync(db, clock.GetUtcNow());"),
+        ("windows_probe", "ex.ErrorCode == BridgeErrorCodes.ClockRollbackSuspected"),
+        ("windows_probe", "rollback guard rejects simulated earlier clock without durable mutations"),
+        ("windows_probe", "clock.Hour = 5;"),
+        ("windows_probe", "clock.Hour = 7;"),
         ("windows_probe", "no automatic preparation before due time"),
         ("windows_probe", "scheduled run preserves reviewed manual attendance"),
         ("windows_probe", "active permission propagated on inclusive range day"),
