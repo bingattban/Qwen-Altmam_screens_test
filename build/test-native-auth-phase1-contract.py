@@ -18,6 +18,7 @@ SOURCES = {
     "login_csharp": "src/AlTamam.NativeDesktop/Views/NativeLoginView.xaml.cs",
     "attendance_review": "src/AlTamam.NativeDesktop/Views/NativeAttendanceReviewView.xaml",
     "group_view": "src/AlTamam.NativeDesktop/Views/NativePersonnelGroupReportView.xaml",
+    "admin_vm": "src/AlTamam.NativePresentation/AdministrationPageViewModel.cs",
     "windows_probe": "tests/AlTamam.NativeWindowsProbe/Program.cs",
     "native_app": "src/AlTamam.NativeDesktop/App.xaml.cs",
     "backend": "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs",
@@ -504,6 +505,11 @@ def check(files: dict[str, str]) -> list[str]:
         "group site scoped report reconciles saved attendance and selected persons",
         "group site scoped Excel preview exactly matches reviewed filters without publication",
         "await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);",
+        "cross-site begins with previously loaded original catalogue",
+        "cross-site catalogue review creates no site before confirmation",
+        "cross-site canonical site creation receipt verified",
+        "cross-site site and historical name independently verified",
+        "cross-site committed catalogue refresh exposes new exact site identity in same session",
         "cross-site fixture verifies durable second-site assignment",
         "cross-site second-site attendance committed canonically",
         "cross-site saved records prove two populated historical sites",
@@ -535,6 +541,14 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: group historical site filter verified"
     require("windows_probe", marker, "Missing historical group site runtime marker")
     require("release", marker, "Release must require historical group site runtime marker")
+    admin_source=files["admin_vm"]
+    site_hook=admin_source.split("SiteCatalog.CommittedAndClosed += () =>",1)
+    if len(site_hook)!=2:
+        problems.append("Missing verified site catalogue close handler")
+    else:
+        handler=site_hook[1].split("};",1)[0]
+        if "_catalogueLoaded = false;" not in handler or "_ = RefreshAsync();" not in handler or handler.index("_catalogueLoaded = false;")>handler.index("_ = RefreshAsync();"):
+            problems.append("Verified site mutation must invalidate cached catalogue before directory refresh")
     cross_site=probe.find("await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);")
     if not group_export<cross_site<probe.find("await bulkVm.LogoutAsync();"):
         problems.append("Cross-site scenario must follow original group acceptance and precede logout")
@@ -596,6 +610,13 @@ if __name__ == "__main__":
         ("windows_probe", "NATIVE PROBE CHECKPOINT: group historical site filter verified"),
         ("release", "NATIVE PROBE CHECKPOINT: group historical site filter verified"),
         ("windows_probe", "await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);"),
+        ("windows_probe", "cross-site begins with previously loaded original catalogue"),
+        ("windows_probe", "cross-site catalogue review creates no site before confirmation"),
+        ("windows_probe", "cross-site canonical site creation receipt verified"),
+        ("windows_probe", "cross-site site and historical name independently verified"),
+        ("windows_probe", "cross-site committed catalogue refresh exposes new exact site identity in same session"),
+        ("admin_vm", "SiteCatalog.CommittedAndClosed += () =>"),
+        ("admin_vm", "_catalogueLoaded = false;\n                _ = RefreshAsync();"),
         ("windows_probe", "cross-site fixture verifies durable second-site assignment"),
         ("windows_probe", "cross-site second-site attendance committed canonically"),
         ("windows_probe", "cross-site saved records prove two populated historical sites"),
