@@ -386,6 +386,50 @@ def check(files: dict[str, str]) -> list[str]:
     clock_positions = [probe.find(token) for token in clock_tokens]
     if min(clock_positions)<0 or clock_positions!=sorted(clock_positions):
         problems.append("Scheduler fixture must reject rollback before normal forward clock simulation")
+    for token in (
+        'startup.Args.SequenceEqual(new[] { "--bulk" }, StringComparer.Ordinal)',
+        "await RunBulkAsync(app);",
+        '"altamam-native-bulk-probe-"',
+        "three real fixture persons",
+        "two real grid selections",
+        "group preview contains exactly selected identities",
+        "group initial preview writes no attendance or audit",
+        "group initial exactly two records and audits",
+        "mixed prepared and unprepared selection rejected",
+        "group revision preview retains selected previous statuses",
+        "group revision preview preserves original records",
+        "group revision exactly two durable histories and excluded third person",
+        "group roster readback retains exact selected identities",
+        "bulk logout scrubs selection and revokes durable session",
+    ):
+        require("windows_probe", token, "Bulk acceptance evidence removed: "+token)
+    for token in (
+        "-ArgumentList '--bulk'",
+        "$process.WaitForExit(360000)",
+        "throw 'Native bulk probe timed out after 360 seconds'",
+        'throw "Native bulk attendance probe failed: $errors"',
+    ):
+        require("release", token, "Independent bulk gate removed: "+token)
+    for marker in (
+        "NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout",
+        "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified",
+    ):
+        require("windows_probe", marker, "Missing bulk runtime marker")
+        require("release", marker, "Release must require bulk runtime marker")
+    if files["release"].find("-ArgumentList '--bulk'") < files["release"].find("Missing native attendance runtime evidence:"):
+        problems.append("Bulk gate must follow all existing native runtime gates")
+    bulk_tokens = (
+        "group initial preview writes no attendance or audit",
+        "group initial exactly two records and audits",
+        "mixed prepared and unprepared selection rejected",
+        "group revision preview preserves original records",
+        "group revision exactly two durable histories and excluded third person",
+        "await bulkVm.LogoutAsync();",
+        "bulk logout scrubs selection and revokes durable session",
+    )
+    bulk_positions = [probe.find(token) for token in bulk_tokens]
+    if min(bulk_positions)<0 or bulk_positions!=sorted(bulk_positions):
+        problems.append("Bulk initial, mixed rejection, revision and logout ordering violated")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -413,6 +457,16 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);"),
         ("windows_probe", "await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);"),
         ("windows_probe", "await ProbeScheduledRangesAsync(db);"),
+        ("windows_probe", "await RunBulkAsync(app);"),
+        ("windows_probe", "three real fixture persons"),
+        ("windows_probe", "group initial preview writes no attendance or audit"),
+        ("windows_probe", "mixed prepared and unprepared selection rejected"),
+        ("windows_probe", "group revision exactly two durable histories and excluded third person"),
+        ("windows_probe", "bulk logout scrubs selection and revokes durable session"),
+        ("release", "-ArgumentList '--bulk'"),
+        ("release", "$process.WaitForExit(360000)"),
+        ("release", "NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout"),
+        ("release", "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified"),
         ("windows_probe", "bridge.ErrorCode"),
         ("windows_probe", "await SeedFixtureSchedulerWatermarkAsync(db, clock.GetUtcNow());"),
         ("windows_probe", "ex.ErrorCode == BridgeErrorCodes.ClockRollbackSuspected"),
