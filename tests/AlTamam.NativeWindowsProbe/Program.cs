@@ -321,7 +321,8 @@ internal static class Program
         Require(!mutation.ConfirmCommand.CanExecute(null), "no creation before preview");
         TraceStage("create inputs verified; requesting preview");
         ExecuteBoundButton(presenter, mutation.PreviewCommand);
-        await WaitForAsync(() => mutation.HasPreview && !mutation.IsBusy);
+        await WaitForAsync(() => !mutation.IsBusy);
+        Require(mutation.HasPreview, "native identity preview did not complete successfully");
         Require(mutation.CanConfirm && mutation.Preview!.CanonicalNumber == originalNumber,
             "canonical creation preview");
         Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 0 &&
@@ -329,7 +330,8 @@ internal static class Program
             "create preview is non-mutating");
         TraceStage("create preview read-only verified; confirming");
         ExecuteBoundButton(presenter, mutation.ConfirmCommand);
-        await WaitForAsync(() => mutation.HasReceipt && !mutation.IsBusy);
+        await WaitForAsync(() => !mutation.IsBusy);
+        Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit, "native identity confirmation did not return a verified receipt");
         TraceStage("create receipt received");
         var created = mutation.Receipt!;
         Require(created.IsCreate && created.Revision == 1 && !mutation.ConfirmCommand.CanExecute(null),
@@ -361,7 +363,8 @@ internal static class Program
         Require(!mutation.ConfirmCommand.CanExecute(null), "no identity edit before preview");
         TraceStage("edit inputs verified; requesting preview");
         ExecuteBoundButton(presenter, mutation.PreviewCommand);
-        await WaitForAsync(() => mutation.HasPreview && !mutation.IsBusy);
+        await WaitForAsync(() => !mutation.IsBusy);
+        Require(mutation.HasPreview, "native identity preview did not complete successfully");
         Require(mutation.CanConfirm && mutation.Preview!.OldName == originalName &&
             mutation.Preview.OldNumber == originalNumber && mutation.Preview.Draft.PersonId == created.PersonId,
             "canonical before and after identity preview");
@@ -370,7 +373,8 @@ internal static class Program
             "edit preview is non-mutating");
         TraceStage("edit preview read-only verified; confirming");
         ExecuteBoundButton(presenter, mutation.ConfirmCommand);
-        await WaitForAsync(() => mutation.HasReceipt && !mutation.IsBusy);
+        await WaitForAsync(() => !mutation.IsBusy);
+        Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit, "native identity confirmation did not return a verified receipt");
         Require(mutation.Receipt is { IsCreate: false, Revision: 2 } corrected &&
             corrected.PersonId == created.PersonId && !mutation.ConfirmCommand.CanExecute(null),
             "identity correction preserves stable person id and advances revision once");
