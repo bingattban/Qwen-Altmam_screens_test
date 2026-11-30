@@ -7,6 +7,8 @@ using System.Windows.Media;
 using System.Globalization;
 using System.Windows.Threading;
 using AlTamam.Application.Bridge;
+using AlTamam.Application.Scheduling;
+using AlTamam.Contracts.Bridge;
 using AlTamam.Domain.Enums;
 using AlTamam.Infrastructure.Persistence;
 using AlTamam.NativeDesktop.Dashboard;
@@ -35,7 +37,8 @@ internal static class Program
             catch (Exception ex)
             {
                 // Synthetic fixture only; still avoid logging credentials or nonce.
-                Console.Error.WriteLine("NATIVE WINDOWS PROBE FAIL: " + ex.GetType().Name + " " + ex.Message);
+                string code = ex is BridgeProtocolException bridge ? " [" + bridge.ErrorCode + "]" : "";
+                Console.Error.WriteLine("NATIVE WINDOWS PROBE FAIL: " + ex.GetType().Name + code + " " + ex.Message);
             }
             finally { app.Shutdown(exitCode); }
         };
@@ -692,6 +695,161 @@ internal static class Program
         Console.WriteLine("NATIVE PROBE CHECKPOINT: bounded leave and permission, invalidation and durable range history verified");
     }
 
+    // Separate from the interactive attendance clock. This calendar is used
+    // only after durable logout, in the isolated fixture database.
+    private sealed class FixtureSchedulerClock : TimeProvider
+    {
+        public DateOnly Day { get; set; }
+        public int Hour { get; set; }
+        public override DateTimeOffset GetUtcNow() =>
+            new DateTimeOffset(Day.ToDateTime(new TimeOnly(Hour, 0)), TimeSpan.Zero);
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    }
+
+    private static async Task SeedFixtureSchedulerWatermarkAsync(AlTamamDbContext db, DateTimeOffset observed)
+    {
+        // Only this disposable synthetic database is seeded. No production
+        // clock checkpoint is modified, removed or bypassed.
+        using var connection = db.CreateOpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc)
+            VALUES('LastObservedUtcTimestamp',$observed,$observed)
+            ON CONFLICT(SettingKey) DO UPDATE SET SettingValue=excluded.SettingValue,UpdatedAtUtc=excluded.UpdatedAtUtc;
+            """;
+        command.Parameters.AddWithValue("$observed", observed.ToString("O", CultureInfo.InvariantCulture));
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task ProbeScheduledRangesAsync(AlTamamDbContext db)
+    {
+        string date;
+        using (var connection = db.CreateOpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT AttendanceLocalDate FROM AttendanceRecords WHERE RevisionNumber=4 AND StatusId='STS-PERMISSION';";
+            date = (string)(await command.ExecuteScalarAsync())!;
+        }
+        DateOnly start = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AppSettings WHERE SettingKey='AutoAttendanceDefaultStatusId' AND SettingValue<>'';") == 0,
+            "scheduler fixture has no session, no prior ledger and no default");
+        var clock = new FixtureSchedulerClock { Day = start, Hour = 7 };
+        var scheduler = new AutoAttendanceService(db, clock);
+        Require(await scheduler.GetDueTimeAsync() == TimeSpan.FromHours(8), "canonical default due time");
+        // The interactive fixture used wall-clock timestamps. Establish a
+        // deterministic scheduler-only epoch after logout. First prove the
+        // canonical rollback guard rejects an earlier clock without writes.
+        TraceStage("scheduler rollback guard");
+        clock.Hour = 6;
+        await SeedFixtureSchedulerWatermarkAsync(db, clock.GetUtcNow());
+        long auditBefore = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long closuresBefore = await CountAsync(db, "SELECT COUNT(*) FROM PeriodClosures;");
+        clock.Hour = 5;
+        bool rollbackRejected = false;
+        try
+        {
+            await scheduler.RunPendingAsync();
+        }
+        catch (BridgeProtocolException ex) when (ex.ErrorCode == BridgeErrorCodes.ClockRollbackSuspected)
+        {
+            rollbackRejected = true;
+        }
+        Require(rollbackRejected &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == auditBefore &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PeriodClosures;") == closuresBefore,
+            "rollback guard rejects simulated earlier clock without durable mutations");
+        clock.Hour = 7;
+        TraceStage("scheduler before due time");
+        Require((await scheduler.RunPendingAsync()).Count == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1,
+            "no automatic preparation before due time");
+        clock.Hour = 8;
+        var original = (await scheduler.RunPendingAsync()).Single();
+        Require(original.BusinessDate == start && original.SkippedManualCount == 1 &&
+            original.CopiedCount == 0 && !original.BlockedClosedDay &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-PERMISSION' AND RevisionNumber=4;") == 1,
+            "scheduled run preserves reviewed manual attendance");
+
+        for (int day = 1; day <= 2; day++)
+        {
+            clock.Day = start.AddDays(day);
+            string iso = clock.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            TraceStage("scheduler processes active permission day " + day.ToString(CultureInfo.InvariantCulture));
+            // Reconstruct the service each day to prove the durable ledger is authoritative.
+            scheduler = new AutoAttendanceService(db, clock);
+            var run = (await scheduler.RunPendingAsync()).Single();
+            Require(run.BusinessDate == clock.Day && !run.WasAlreadyCompleted &&
+                !run.BlockedClosedDay && run.CopiedCount == 1 && run.DefaultedCount == 0 &&
+                run.FailedCount == 0, "active permission propagated on inclusive range day");
+            Require(await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceRecords WHERE AttendanceLocalDate='{iso}' AND StatusId='STS-PERMISSION' AND Source='08h-auto' AND CreatedByUserId='USR-SYSTEM' AND RevisionNumber=1;") == 1 &&
+                await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceRecords WHERE AttendanceLocalDate='{iso}' AND StatusId='STS-LEAVE';") == 0,
+                "automatic attendance uses active permission not ended leave");
+            var restarted = new AutoAttendanceService(db, clock);
+            var replay = await restarted.RunForDateAsync(clock.Day, isCatchUp: false);
+            Require(replay.WasAlreadyCompleted && replay.JobKey == run.JobKey &&
+                (await restarted.RunPendingAsync()).Count == 0 &&
+                await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceRecords WHERE AttendanceLocalDate='{iso}';") == 1 &&
+                await CountAsync(db, $"SELECT COUNT(*) FROM AutoAttendanceRuns WHERE BusinessDate='{iso}';") == 1,
+                "scheduler restart and replay never duplicate records or ledger");
+        }
+
+        clock.Day = start.AddDays(3);
+        TraceStage("scheduler first day after permission expiry");
+        scheduler = new AutoAttendanceService(db, clock);
+        var expired = (await scheduler.RunPendingAsync()).Single();
+        string expiredDay = clock.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Require(expired.BusinessDate == clock.Day && expired.CopiedCount == 0 &&
+            expired.SkippedNoYesterdayCount == 1 && expired.DefaultedCount == 0 &&
+            !expired.BlockedClosedDay &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceRecords WHERE AttendanceLocalDate='{expiredDay}';") == 0,
+            "expired permission not carried forward without configured fallback");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-PERMISSION';") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 4 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_ATTENDANCE_08H';") == 4 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-LEAVE' AND EndedAtUtc IS NOT NULL;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-PERMISSION';") == 1,
+            "scheduler preserves original human history and exact automatic audit count");
+
+        // Fixture-only configuration seed, not an authenticated settings write.
+        // The actual scheduler must resolve it from SQLCipher, not test code.
+        using (var connection = db.CreateOpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc)
+                VALUES($key,'STS-PRESENT',$now)
+                ON CONFLICT(SettingKey) DO UPDATE SET SettingValue=excluded.SettingValue,UpdatedAtUtc=excluded.UpdatedAtUtc;
+                """;
+            command.Parameters.AddWithValue("$key", AutoAttendancePolicyService.DefaultStatusKey);
+            command.Parameters.AddWithValue("$now", clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
+            await command.ExecuteNonQueryAsync();
+        }
+        clock.Day = start.AddDays(4);
+        TraceStage("scheduler configured fallback after expired range");
+        scheduler = new AutoAttendanceService(db, clock);
+        var fallback = (await scheduler.RunPendingAsync()).Single();
+        string fallbackDay = clock.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Require(fallback.BusinessDate == clock.Day && fallback.CopiedCount == 1 && fallback.DefaultedCount == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceRecords WHERE AttendanceLocalDate='{fallbackDay}' AND StatusId='STS-PRESENT' AND Source='08h-auto' AND RevisionNumber=1;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 4 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 5 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_ATTENDANCE_08H';") == 5 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
+            "configured fallback applies without reviving expired permission or user session");
+        if (start.Month != clock.Day.Month || start.Year != clock.Day.Year)
+            Require(await CountAsync(db, $"SELECT COUNT(*) FROM PeriodClosures WHERE PeriodType='MONTH' AND PeriodKey='{start.ToString("yyyy-MM", CultureInfo.InvariantCulture)}' AND IsClosed=1;") == 1,
+                "cross-month scheduler preserves prior month closure");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: scheduled permission propagation, expiry, replay and fallback verified");
+    }
+
     private static async Task RunAsync(System.Windows.Application app)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
@@ -799,6 +957,7 @@ internal static class Program
                     cmd.CommandText = "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';";
                     Require(Convert.ToInt64(await cmd.ExecuteScalarAsync()) == 1, "one canonical logout audit");
                 }
+                await ProbeScheduledRangesAsync(db);
                 using var file = File.OpenRead(path);
                 byte[] header = new byte[16];
                 file.ReadExactly(header);
