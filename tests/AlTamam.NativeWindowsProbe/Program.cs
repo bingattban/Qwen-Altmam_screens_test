@@ -1,4 +1,6 @@
 using System.IO;
+using System.IO.Compression;
+using System.Xml.Linq;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
@@ -994,7 +996,10 @@ internal static class Program
         Directory.CreateDirectory(folder);
         try
         {
-            using var db = new AlTamamDbContext(Path.Combine(folder, "fixture.db"),
+            // The writer rejects the live database directory and its children.
+            string dataFolder = Directory.CreateDirectory(Path.Combine(folder, "data")).FullName;
+            string outputFolder = Directory.CreateDirectory(Path.Combine(folder, "reports")).FullName;
+            using var db = new AlTamamDbContext(Path.Combine(dataFolder, "fixture.db"),
                 Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), useConnectionPooling: false);
             await db.InitializeAsync();
             var services = new BridgeSharedServices(db);
@@ -1130,6 +1135,8 @@ internal static class Program
                     daily.Rows.Count == 3 && daily.Rows.Count(row => row.IsUnprepared) == 1);
                 Require(daily.Rows.Where(row => !row.IsUnprepared).Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(selectedIds),
                     "group roster readback retains exact selected identities");
+                await RecordProbeOperatorActionAsync(bulkVm, "monthly Excel export");
+                await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);
                 await bulkVm.LogoutAsync();
                 Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                     daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
@@ -1145,6 +1152,115 @@ internal static class Program
             }
         }
         finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static async Task ProbeMonthlyExcelAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, string outputFolder)
+    {
+        TraceStage("monthly Excel export navigation");
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.MonthlyAttendance), "monthly Excel navigation authorized");
+        vm.NavigateCommand.Execute(NativeScreen.MonthlyAttendance);
+        var monthly = vm.MonthlyAttendance;
+        await WaitForAsync(() => !monthly.IsLoading);
+        Require(monthly.IsDataConnected, "monthly export roster failed: " + monthly.LoadError);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, monthly) &&
+            FindVisual<NativeMonthlyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
+        Require(monthly.Rows.Count == 3 && monthly.TotalRows == 3, "monthly export fixture includes all three persons");
+
+        // Independent read of the saved day and status name, not the UI or writer's result.
+        string date, absence;
+        using (var connection = db.CreateOpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT DISTINCT AttendanceLocalDate,StatusNameSnapshot FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;";
+            using var reader = await command.ExecuteReaderAsync();
+            Require(await reader.ReadAsync(), "durable monthly export source");
+            date = reader.GetString(0);
+            absence = reader.GetString(1);
+            Require(!await reader.ReadAsync(), "one canonical source date and absence name");
+        }
+        DateOnly day = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string period = day.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        Require(monthly.SelectedPeriod == period, "export scope is actual recorded month");
+        Require(OutputDirectorySettings.IsSafeDirectory(outputFolder, db.DatabasePath, out var safe) &&
+            string.Equals(safe, outputFolder, StringComparison.OrdinalIgnoreCase), "isolated export destination outside database folder");
+        string sentinel = Path.Combine(outputFolder, "existing.txt");
+        File.WriteAllText(sentinel, "retain prior files");
+        var excel = monthly.Excel;
+        Require(!excel.ConfirmCommand.CanExecute(null), "Excel cannot write without preview");
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.IsOpen && excel.Preview is { PersonCount: 3 } preview &&
+            preview.Period == period && preview.SiteId == "" && excel.HasDestinationReview &&
+            preview.DaysInMonth == DateTime.DaysInMonth(day.Year, day.Month),
+            "canonical all-sites Excel preview matches roster and calendar");
+        Require(excel.TrySelectOutputDirectory(outputFolder), "reviewed local Excel destination");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        EnterText(presenter, "اسم ملف Excel", @"..\unsafe.xlsx");
+        Require(!excel.ConfirmCommand.CanExecute(null), "Excel rejects path traversal filename");
+        const string filename = "monthly-acceptance.xlsx";
+        EnterText(presenter, "اسم ملف Excel", filename);
+        Require(excel.OutputFileName == filename && excel.ConfirmCommand.CanExecute(null),
+            "valid bound filename enables explicit Excel confirmation");
+        Require(Directory.GetFiles(outputFolder).Length == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2,
+            "Excel preview creates no workbooks or attendance mutations");
+
+        TraceStage("confirming monthly Excel export");
+        ExecuteBoundButton(presenter, excel.ConfirmCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Receipt is { PersonCount: 3, FileCount: 2 } && excel.HasResultFiles &&
+            excel.ProgressPercent == 100 && !excel.ConfirmCommand.CanExecute(null),
+            "verified consolidated and per-site Excel receipt: " + excel.Error);
+        var receipt = excel.Receipt!;
+        Require(string.Equals(receipt.PrimaryFilePath, Path.Combine(outputFolder, filename), StringComparison.OrdinalIgnoreCase) &&
+            excel.ResultFiles.Count == 2 && excel.ResultFiles.All(file => file.PersonCount == 3) &&
+            excel.ResultFiles.Any(file => file.SiteId == "") &&
+            excel.ResultFiles.Any(file => file.SiteId == "SITE-UNSPECIFIED"),
+            "receipt identifies exactly combined and real site workbook");
+        Require(Directory.GetFiles(outputFolder, "*.xlsx").Length == 2 &&
+            Directory.GetFiles(outputFolder, "*.part").Length == 0 &&
+            File.ReadAllText(sentinel) == "retain prior files", "Excel publishes only complete files and preserves prior files");
+
+        foreach (var file in excel.ResultFiles)
+        {
+            Require(string.Equals(Path.GetDirectoryName(file.FilePath), outputFolder, StringComparison.OrdinalIgnoreCase),
+                "Excel receipt remains within reviewed folder");
+            using var archive = ZipFile.OpenRead(file.FilePath);
+            Require(archive.GetEntry("[Content_Types].xml") is not null &&
+                archive.GetEntry("xl/workbook.xml") is not null &&
+                archive.GetEntry("xl/styles.xml") is not null, "genuine XLSX package parts");
+            using var sheet = archive.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+            XDocument doc = XDocument.Load(sheet);
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            Require(doc.Descendants(ns + "sheetView").Single().Attribute("rightToLeft")?.Value == "1",
+                "exported worksheet preserves RTL");
+            string[] Cells(XElement row) => row.Elements(ns + "c")
+                .Select(cell => string.Concat(cell.Descendants(ns + "t").Select(t => t.Value))).ToArray();
+            var rows = doc.Descendants(ns + "row").ToArray();
+            Require(rows.Length == 6, "workbook has three header and three personnel rows");
+            var headers = Cells(rows[2]);
+            Require(headers.Take(4).SequenceEqual(new[] { "م", "الرقم (ع)", "الاسم", "الموقع" }),
+                "canonical Excel fixed column order");
+            int dayColumn = Array.IndexOf(headers, day.Day.ToString("00", CultureInfo.InvariantCulture));
+            Require(dayColumn >= 4 && headers.Skip(headers.Length - DateTime.DaysInMonth(day.Year, day.Month))
+                .SequenceEqual(Enumerable.Range(1, DateTime.DaysInMonth(day.Year, day.Month))
+                    .Select(d => d.ToString("00", CultureInfo.InvariantCulture))), "complete monthly Excel day headers");
+            var data = rows.Skip(3).Select(Cells).ToDictionary(cells => cells[1], StringComparer.Ordinal);
+            Require(data.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(new[] { "923451", "923452", "923453" }) &&
+                data["923451"][dayColumn] == absence && data["923452"][dayColumn] == absence &&
+                data["923453"][dayColumn] != absence,
+                "independent XLSX readback matches selected attendance and excluded person");
+        }
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2,
+            "Excel export leaves attendance and revision history unchanged");
+        ExecuteBoundButton(presenter, excel.CloseCommand);
+        Require(!excel.IsOpen && excel.Preview is null && excel.Receipt is null && !excel.HasResultFiles,
+            "closing Excel review clears result and approval state");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified");
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes
