@@ -307,7 +307,9 @@ internal static class Program
     {
         var button = FindVisible<Button>(root, b => ReferenceEquals(b.Command, command));
         Require(button is { IsEnabled: true } && command.CanExecute(button.CommandParameter),
-            "expected enabled native mutation button");
+            $"expected enabled native mutation button; content={button?.Content ?? "(not visible)"}; " +
+            $"visible={button is not null}; enabled={button?.IsEnabled}; " +
+            $"canExecute={command.CanExecute(button?.CommandParameter)}");
         command.Execute(button!.CommandParameter);
     }
 
@@ -2055,6 +2057,8 @@ internal static class Program
         }
         string before = movementDay.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         string after = movementDay.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "external movement previews preserve audit history before boundary activity");
         await RecordProbeOperatorActionAsync(vm, "group historical date boundary review");
         audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
         // Inclusive exact day, exclusive ranges on either side, open endpoints.
@@ -2062,6 +2066,7 @@ internal static class Program
             (From: "", To: before, Expected: 0L), (From: after, To: "", Expected: 0L),
             (From: date, To: "", Expected: 2L), (From: "", To: date, Expected: 2L) })
         {
+            TraceStage($"historical date range from='{range.From}' to='{range.To}' expected movements={range.Expected}");
             EnterText(presenter, "تاريخ بداية التقرير الجماعي YYYY-MM-DD", range.From);
             EnterText(presenter, "تاريخ نهاية التقرير الجماعي YYYY-MM-DD", range.To);
             Require(group.Report is null && excel.Preview is null &&
@@ -2082,6 +2087,7 @@ internal static class Program
                 "date boundary report reconciles inclusive and excluded persisted facts: " + group.ErrorMessage);
             if (range.Expected > 0)
             {
+                TraceStage("historical date range report verified; open Excel preview");
                 ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
                 await WaitForAsync(() => !excel.IsBusy);
                 Require(excel.Preview is { PersonCount: 2, MovementType: 0 } &&
@@ -2094,6 +2100,7 @@ internal static class Program
         }
         foreach (var invalid in new[] { (From: after, To: before), (From: "2026-02-30", To: date) })
         {
+            TraceStage($"reject invalid historical date range from='{invalid.From}' to='{invalid.To}'");
             EnterText(presenter, "تاريخ بداية التقرير الجماعي YYYY-MM-DD", invalid.From);
             EnterText(presenter, "تاريخ نهاية التقرير الجماعي YYYY-MM-DD", invalid.To);
             ExecuteBoundButton(presenter, group.RunCommand);
@@ -2104,6 +2111,7 @@ internal static class Program
                 ids.SetEquals(group.SelectedPeople.Select(person => person.PersonId)),
                 "date boundary reversed and impossible dates reject report and export");
         }
+        TraceStage("historical date boundaries verified; clear filters");
         ExecuteBoundButton(presenter, group.ClearFiltersCommand);
         await WaitForAsync(() => !group.IsLoading);
         Require(group.Report is { PersonCount: 2, AttendanceTotal: 1, MovementTotal: 2,
@@ -2111,7 +2119,13 @@ internal static class Program
             ids.SetEquals(group.Report.PersonIds) && excel.Preview is null &&
             !excel.ConfirmCommand.CanExecute(null) && Directory.GetFiles(folder).Length == prior.Count,
             "date boundary clear restores full canonical totals without stale approval");
-        ExecuteBoundButton(presenter, excel.CloseCommand);
+        // Invalidating dates and clearing filters already close the Excel modal.
+        // A second close would target an invisible, disabled button.
+        Require(!excel.IsOpen && excel.Preview is null && excel.Receipt is null &&
+            !excel.CloseCommand.CanExecute(null) && !excel.ConfirmCommand.CanExecute(null) &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, excel.CloseCommand)) is null,
+            "date boundary clear leaves Excel modal already closed");
+        TraceStage("historical date clear verified; close group only");
         ExecuteBoundButton(presenter, group.CloseCommand);
         Require(!group.IsOpen && group.SelectedCount == 0 && group.Report is null &&
             !excel.IsOpen && excel.Preview is null && excel.Receipt is null &&
