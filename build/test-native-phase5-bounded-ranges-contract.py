@@ -57,9 +57,11 @@ def problems(data):
                     'payload["rangeEndDate"]',
                     "actualStart != validatedRange?.StartDate",
                     "actualEnd != validatedRange?.EndDate",
-                    "new AttendanceCommitService(database)",
+                    "new AttendanceCommitService(database, attendanceClock)",
                     "principal.SessionRevocation"):
         require("backend", snippet)
+    if data["backend"].count("new AttendanceCommitService(database, attendanceClock)") != 2:
+        errors.append("Bounded range preview and commit must share the canonical service")
     if "if (AttendanceDateRangePolicy.RequiresRange(id)) continue;" in data["backend"]:
         errors.append("Leave and permission statuses must not be hidden.")
     require("reader", "_review.PreviewAsync(actor, date, site, people, statusId, ct, range)")
@@ -91,6 +93,7 @@ if __name__ == "__main__":
     if failures:
         raise SystemExit("NATIVE WPF PHASE 5 CONTRACT FAILED:\n" + "\n".join(failures))
     for part, token in (
+        ("backend", "new AttendanceCommitService(database, attendanceClock)"),
         ("vm", "if (_committing || _unverifiedCommit)"),
         ("vm", "draft.RangeEndDate != range?.EndDate"),
         ("backend", "AttendanceDateRangePolicy.TryParse"),

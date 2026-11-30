@@ -17,7 +17,7 @@ namespace AlTamam.NativeDesktop.Dashboard;
 /// </summary>
 public sealed class NativeSqlCipherDashboardReader(
     BridgeSharedServices services, AlTamam.Infrastructure.Persistence.AlTamamDbContext database,
-    NativeOperationDrainGate operations)
+    NativeOperationDrainGate operations, TimeProvider? attendanceClock = null)
     : INativeDashboardReader, INativeDashboardContinuationReader, INativePersonLookupReader, INativeAttendanceReviewBackend,
       INativeMonthlyAttendanceReader, INativeMonthlyCellDetailsReader, INativeClosedDayCorrectionBackend, INativeHistoricalRangeBackend, INativeAdministrativeCatchUpBackend, INativeClosedDayPolicyBackend,
       INativeMonthlyExcelExportBackend, INativeMonthlyExcelProgressBackend, INativePersonnelDirectoryReader,
@@ -813,7 +813,7 @@ public sealed class NativeSqlCipherDashboardReader(
     }
 
     private readonly NativeSqlCipherAttendanceReviewBackend _review =
-        new(services, database);
+        new(services, database, attendanceClock);
 
 
 

@@ -561,7 +561,8 @@ jobs:
               'NATIVE PROBE CHECKPOINT: audit template and canonical login event verified',
               'NATIVE PROBE CHECKPOINT: reports template and both authorized destinations verified',
               'NATIVE PROBE CHECKPOINT: settings template, canonical overview and encrypted integrity verified',
-              'NATIVE PROBE CHECKPOINT: personnel create and identity correction durable readback verified'
+              'NATIVE PROBE CHECKPOINT: personnel create and identity correction durable readback verified',
+              'NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified'
             )) {
               if (-not $output.Contains($checkpoint)) { throw "Missing native attendance runtime evidence: $checkpoint" }
             }

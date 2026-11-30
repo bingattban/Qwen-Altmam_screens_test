@@ -104,6 +104,15 @@ def problems(contents):
     def need(key, token):
         if token not in contents[key]:
             errors.append(f"Missing {key} invariant: {token}")
+    # The canonical service keeps the real production clock by default; only
+    # the isolated Windows probe supplies a controlled TimeProvider.
+    need("reader","NativeOperationDrainGate operations, TimeProvider? attendanceClock = null)")
+    need("reader","new(services, database, attendanceClock);")
+    need("review_backend","TimeProvider? attendanceClock = null)")
+    need("commit","_time=time??TimeProvider.System;")
+    need("commit","if(CutoffReached())")
+    if contents["review_backend"].count("new AttendanceCommitService(database, attendanceClock)") != 2:
+        errors.append("Both attendance preview and commit must use the same canonical clock-aware service")
     need("settings_shell","if (CurrentPage.Screen == screen) return;")
     for token in ("CaptureInspectionSelection()", "CaptureBackupFolderSelection()", "++_selectionGeneration;",
                   "generation==_selectionGeneration && _inspectionActor?.Invoke()==actor",
@@ -859,7 +868,7 @@ def problems(contents):
                   "NativeAttendanceCommitReceipt", "PreviewToken", "OperationId"):
         # Contract names use lowercase positional params for 2 last fields:
         need("contracts",token if token not in ("PreviewToken","OperationId") else "string")
-    for token in ("new AttendanceCommitService(database)",
+    for token in ("new AttendanceCommitService(database, attendanceClock)",
                   ".PreviewAsync(payload, principal, combined.Token)",
                   "CommitAsync(new JsonObject", '"previewToken"','"operationId"',
                   "revise: revise", 'revise ? "ReviseTodayAttendance" : "SubmitAttendance"',
@@ -1158,6 +1167,12 @@ if __name__=="__main__":
         ("backup_adapter","new AutomaticBackupService(database)"),
         ("backup_tests","OriginalHostScheduler_StartsDueBackupAndDrainsBeforeDatabaseDisposal"),
         ("host","_backend.StartAutomaticAttendanceScheduler();"),
+        ("reader","NativeOperationDrainGate operations, TimeProvider? attendanceClock = null)"),
+        ("reader","new(services, database, attendanceClock);"),
+        ("review_backend","TimeProvider? attendanceClock = null)"),
+        ("review_backend","new AttendanceCommitService(database, attendanceClock)"),
+        ("commit","_time=time??TimeProvider.System;"),
+        ("commit","if(CutoffReached())"),
         ("review_backend","principal.SessionRevocation"),
         ("review_backend",'"operationId"'),
         ("review_backend",'revise ? "ReviseTodayAttendance" : "SubmitAttendance"'),

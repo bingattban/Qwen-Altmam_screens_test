@@ -293,6 +293,25 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "$process.WaitForExit(360000)", "Keep bounded full native probe")
     require("release", "foreach ($log in @($stdout, $stderr))", "Preserve both streams on native timeout")
     require("release", "throw 'Real native WPF probe timed out after 360 seconds; see last stage above'", "Timeout must fail Release")
+    for token in (
+        "await OpenDailyReviewAsync(presenter, vm, initial: true);",
+        "initial attendance preview writes no record or audit",
+        "exactly one initial attendance and audit",
+        "await OpenDailyReviewAsync(presenter, vm, initial: false);",
+        "revision preview writes no attendance history or audit",
+        "one durable attendance revision and immutable prior status",
+        "clock.Hour = 21;",
+        "canonical cutoff blocks new approval",
+        "cutoff rejection leaves durable attendance unchanged",
+        "monthly cell matches durable revised attendance",
+    ):
+        require("windows_probe", token, "Native attendance write acceptance removed: "+token)
+    attendance=probe.find("await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);")
+    if not writes<attendance<end:
+        problems.append("Attendance write probe must follow personnel creation and precede logout")
+    marker="NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified"
+    require("windows_probe", marker, "Missing attendance write runtime marker")
+    require("release", marker, "Release must require attendance write runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -317,6 +336,13 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeAdministrationAsync(window, vm);"),
         ("windows_probe", "await ProbeReportsAndSettingsAsync(window, vm);"),
         ("windows_probe", "await ProbePersonnelWritesAsync(window, vm, db);"),
+        ("windows_probe", "await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);"),
+        ("windows_probe", "initial attendance preview writes no record or audit"),
+        ("windows_probe", "one durable attendance revision and immutable prior status"),
+        ("windows_probe", "canonical cutoff blocks new approval"),
+        ("windows_probe", "cutoff rejection leaves durable attendance unchanged"),
+        ("windows_probe", "monthly cell matches durable revised attendance"),
+        ("release", "NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified"),
         ("windows_probe", "TimeSpan.FromSeconds(60)"),
         ("windows_probe", "Console.Out.Flush();"),
         ("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit"),
