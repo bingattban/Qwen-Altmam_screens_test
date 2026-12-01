@@ -610,6 +610,25 @@ jobs:
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified')) {
                 throw "Native bulk attendance probe failed: $errors"
               }
+              # Independent child-process crash fixture; no production failpoints.
+              $stdout = Join-Path $probe 'crash.stdout.txt'
+              $stderr = Join-Path $probe 'crash.stderr.txt'
+              $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--export-crash' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (-not $process.WaitForExit(240000)) {
+                try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+                finally {
+                  foreach ($log in @($stdout, $stderr)) {
+                    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
+                  }
+                }
+                throw 'Native export crash probe timed out after 240 seconds'
+              }
+              $output = Get-Content -LiteralPath $stdout -Raw
+              $errors = Get-Content -LiteralPath $stderr -Raw
+              Write-Host $output
+              if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('NATIVE EXPORT CRASH PROBE PASS: killed child writing and published evidence verified')) {
+                throw "Native export crash probe failed: $errors"
+              }
             }
             elseif ($env:NATIVE_SCENARIO -eq 'movements') {
               # Fresh SQLCipher fixture with real prior workbooks and movement chain.
