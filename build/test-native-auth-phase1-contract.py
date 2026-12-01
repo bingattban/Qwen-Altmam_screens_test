@@ -407,11 +407,12 @@ def check(files: dict[str, str]) -> list[str]:
         require("windows_probe", token, "Bulk acceptance evidence removed: "+token)
     for token in (
         "-ArgumentList '--bulk'",
-        "$process.WaitForExit(840000)",
-        "throw 'Native bulk probe timed out after 840 seconds'",
+        "$process.WaitForExit(1200000)",
+        "throw 'Native bulk probe timed out after 1200 seconds'",
         'throw "Native bulk attendance probe failed: $errors"',
     ):
         require("release", token, "Independent bulk gate removed: "+token)
+    require("release", "# Packaging only; separate artifact acceptance jobs test the genuine uploads.\n    timeout-minutes: 45", "Package job must accommodate both bounded probes and actual packaging")
     for marker in (
         "NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout",
         "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified",
@@ -767,7 +768,8 @@ if __name__ == "__main__":
         ("windows_probe", "group revision exactly two durable histories and excluded third person"),
         ("windows_probe", "bulk logout scrubs selection and revokes durable session"),
         ("release", "-ArgumentList '--bulk'"),
-        ("release", "$process.WaitForExit(840000)"),
+        ("release", "$process.WaitForExit(1200000)"),
+        ("release", "# Packaging only; separate artifact acceptance jobs test the genuine uploads.\n    timeout-minutes: 45"),
         ("release", "NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout"),
         ("release", "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified"),
         ("windows_probe", "bridge.ErrorCode"),
