@@ -7,13 +7,13 @@ four actual Portable/Installer checks must ALL pass before audit and shipping.
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 W=ROOT/".github/workflows/windows-release.yml"
-PACKAGE_NEEDS="needs: [preflight, build-test, verify-full-test-shards, webview-e2e]"
+PACKAGE_NEEDS="needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]"
 
 
 def validate(workflow: str) -> list[str]:
     problems=[]
     for stage in ("build-test", "webview-e2e", "verify-full-test-shards",
-                  "package", "package-acceptance", "handover-evidence"):
+                  "native-acceptance", "package", "package-acceptance", "handover-evidence"):
         if f"  {stage}:\n" not in workflow:
             problems.append(f"Release stage missing: {stage}")
     if problems:
