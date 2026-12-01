@@ -521,7 +521,7 @@ assert.doesNotThrow(()=>JSON.stringify(ctx.__r01RecoveryUi),
             for mode in ("Portable", "Installer")
         ])
         self.assertEqual(dev_acceptance, [{"arch": "Windows-32bit", "mode": "Portable"}])
-        self.assertLess(RELEASE.index("needs: [preflight, build-test, verify-full-test-shards, webview-e2e]"),
+        self.assertLess(RELEASE.index("needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]"),
                         RELEASE.index("test-package-appdata-preservation.ps1"))
 
     def test_packaged_bridge_does_not_rerun_prepackage_recovery_after_long_x86_fixture(self):
