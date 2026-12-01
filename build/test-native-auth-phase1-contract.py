@@ -407,11 +407,12 @@ def check(files: dict[str, str]) -> list[str]:
         require("windows_probe", token, "Bulk acceptance evidence removed: "+token)
     for token in (
         "-ArgumentList '--bulk'",
-        "$process.WaitForExit(840000)",
-        "throw 'Native bulk probe timed out after 840 seconds'",
+        "$process.WaitForExit(1200000)",
+        "throw 'Native bulk probe timed out after 1200 seconds'",
         'throw "Native bulk attendance probe failed: $errors"',
     ):
         require("release", token, "Independent bulk gate removed: "+token)
+    require("release", "# Packaging only; separate artifact acceptance jobs test the genuine uploads.\n    timeout-minutes: 45", "Package job must accommodate both bounded probes and actual packaging")
     for marker in (
         "NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout",
         "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified",
@@ -547,6 +548,18 @@ def check(files: dict[str, str]) -> list[str]:
         "date boundary clear restores full canonical totals without stale approval",
         "date boundary clear leaves Excel modal already closed",
         "external movement previews preserve audit history before boundary activity",
+        "await ProbeGroupSeparationAsync(presenter, bulkVm, db, outputFolder);",
+        "separation fixture uses active identity with two unrelated movements",
+        "separation preview verifies exact identity reason and no movement before confirmation",
+        "separation canonical receipt confirms one non-deleting transition",
+        "separation SQLCipher readback confirms movement inactive person closed assignment and audit",
+        "return preview identifies separated same-day person and requires identity acknowledgement",
+        "return same-day request cannot reactivate identity or create movement",
+        "separation group unfiltered totals retain separated historical person",
+        "separation filter change invalidates report and export approval",
+        "separation and absent return type filters reconcile actual historical movement",
+        "separation Excel preview reconciles actual separation and rejected return",
+        "separation report preserves durable movements attendance audits and prior files",
         "fresh filtered group preview creates no files",
         "group Excel verified four-sheet receipt and single-use review",
         "group Excel preserves every prior file and publishes no partial",
@@ -605,6 +618,12 @@ def check(files: dict[str, str]) -> list[str]:
         problems.append("Date boundary teardown must close only the group after filters cleared Excel")
     require("windows_probe", marker, "Missing historical group date boundary runtime marker")
     require("release", marker, "Release must require historical group date boundary runtime marker")
+    separation_probe=probe.find("await ProbeGroupSeparationAsync(presenter, bulkVm, db, outputFolder);")
+    if not external_probe<separation_probe<probe.find("await bulkVm.LogoutAsync();"):
+        problems.append("Separation must follow external movement and precede logout")
+    marker="NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified"
+    require("windows_probe", marker, "Missing populated separation runtime marker")
+    require("release", marker, "Release must require populated separation runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -712,6 +731,20 @@ if __name__ == "__main__":
         ("windows_probe", "external movement previews preserve audit history before boundary activity"),
         ("windows_probe", "NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified"),
         ("release", "NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified"),
+        ("windows_probe", "await ProbeGroupSeparationAsync(presenter, bulkVm, db, outputFolder);"),
+        ("windows_probe", "separation fixture uses active identity with two unrelated movements"),
+        ("windows_probe", "separation preview verifies exact identity reason and no movement before confirmation"),
+        ("windows_probe", "separation canonical receipt confirms one non-deleting transition"),
+        ("windows_probe", "separation SQLCipher readback confirms movement inactive person closed assignment and audit"),
+        ("windows_probe", "return preview identifies separated same-day person and requires identity acknowledgement"),
+        ("windows_probe", "return same-day request cannot reactivate identity or create movement"),
+        ("windows_probe", "separation group unfiltered totals retain separated historical person"),
+        ("windows_probe", "separation filter change invalidates report and export approval"),
+        ("windows_probe", "separation and absent return type filters reconcile actual historical movement"),
+        ("windows_probe", "separation Excel preview reconciles actual separation and rejected return"),
+        ("windows_probe", "separation report preserves durable movements attendance audits and prior files"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),
         ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),
@@ -735,7 +768,8 @@ if __name__ == "__main__":
         ("windows_probe", "group revision exactly two durable histories and excluded third person"),
         ("windows_probe", "bulk logout scrubs selection and revokes durable session"),
         ("release", "-ArgumentList '--bulk'"),
-        ("release", "$process.WaitForExit(840000)"),
+        ("release", "$process.WaitForExit(1200000)"),
+        ("release", "# Packaging only; separate artifact acceptance jobs test the genuine uploads.\n    timeout-minutes: 45"),
         ("release", "NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout"),
         ("release", "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified"),
         ("windows_probe", "bridge.ErrorCode"),
