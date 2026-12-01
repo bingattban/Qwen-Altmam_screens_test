@@ -11,8 +11,70 @@ CORE = ROOT / ".github/workflows/windows-ci.yml"
 RELEASE = ROOT / ".github/workflows/windows-release.yml"
 
 
+def cache_issues(core: str, release: str) -> list[str]:
+    """Cache downloads only; never trust a previous compiled/tested workspace."""
+    problems = []
+    cached_setup = (
+        "      - uses: actions/setup-dotnet@v4\n"
+        "        with:\n"
+        "          dotnet-version: '10.0.x'\n"
+        "          cache: true\n"
+        "          cache-dependency-path: Directory.Packages.props"
+    )
+    clean_setup = (
+        "      - uses: actions/setup-dotnet@v4\n"
+        "        with:\n"
+        "          dotnet-version: '10.0.x'"
+    )
+
+    def jobs(workflow: str) -> dict[str, str]:
+        return {part.group(1): part.group(2)
+                for part in re.finditer(
+                    r"(?ms)^  ([a-z][a-z0-9-]*): *\n(.*?)(?=^  [a-z][a-z0-9-]*: *\n|\Z)",
+                    workflow)}
+
+    # These are the only allowed .NET bootstrap/cache steps. The clean-machine
+    # acceptance job intentionally does not inherit the NuGet download cache.
+    for label, workflow, required, uncached in (
+        ("Core", core, ("core-tests",), ()),
+        ("Release", release, ("preflight", "build-test", "webview-e2e",
+                               "native-acceptance", "package"), ("clean-windows-acceptance",)),
+    ):
+        sections = jobs(workflow)
+        setup_count = 0
+        for job, body in sections.items():
+            # Capture all step-level setup actions, regardless of action version
+            # or whether an id/name precedes uses. Reject extra settings/paths.
+            matches = re.findall(
+                r"(?m)^      - uses: actions/setup-dotnet@[^\n]+\n(?: {8,}[^\n]*\n)*",
+                body)
+            expected = cached_setup if job in required else clean_setup if job in uncached else None
+            if expected is not None:
+                if len(matches) != 1 or matches[0].rstrip() != expected:
+                    problems.append(f"{label}/{job}: required exact NuGet-only bootstrap changed")
+            elif matches:
+                problems.append(f"{label}/{job}: unexpected .NET cache/bootstrap")
+            setup_count += len(matches)
+        if setup_count != len(required) + len(uncached):
+            problems.append(f"{label}: .NET bootstrap inventory changed")
+        # Count uses lines independently to catch alternate step layouts.
+        if len(re.findall(r"(?mi)^\s*(?:-\s+)?uses:\s*[\"']?actions/setup-dotnet@", workflow)) != setup_count:
+            problems.append(f"{label}: unrecognized .NET bootstrap layout")
+        if not all(job in sections for job in required + uncached):
+            problems.append(f"{label}: required cache job missing")
+        if re.search(r"(?mi)^\s*(?:-\s+)?uses:\s*[\"']?actions/cache(?:[/@])", workflow):
+            problems.append(f"{label}: additional cache action may restore unverified build outputs")
+        if re.search(r"(?i)\bcache-hit\b", workflow):
+            problems.append(f"{label}: cache hit must never control restore, build or tests")
+        if re.search(r"(?mi)^\s*(?:NUGET_PACKAGES|RestorePackagesPath|RestoreIgnoreFailedSources)\s*:", workflow):
+            problems.append(f"{label}: package cache path or restore safety override is not approved")
+        if re.search(r"(?i)(?:--ignore-failed-sources|(?:-p:|/p:)RestoreIgnoreFailedSources\s*=\s*true)", workflow):
+            problems.append(f"{label}: package restore errors must not be suppressed")
+    return problems
+
+
 def validate(core: str, release: str) -> list[str]:
-    issues = []
+    issues = cache_issues(core, release)
     if "  compile-core:\n" in core:
         issues.append("Core still starts a second Windows runner for duplicate solution compilation")
     if "  core-tests:\n    needs: manifest-contract\n" not in core:
@@ -148,6 +210,39 @@ def self_test(core: str, release: str) -> None:
         broken = release.replace(old, new, 1)
         assert broken != release, "Missing targeted-build mutation anchor: " + old
         assert any(diagnostic in issue for issue in validate(core, broken)), diagnostic
+
+    # P5 regressions: cache is never a substitute for current-head compilation,
+    # test execution or the clean acceptance boundary.
+    assert not cache_issues(core, release)
+    for job in ("webview-e2e", "native-acceptance"):
+        before, after = release.split("  " + job + ":\n", 1)
+        changed = before + "  " + job + ":\n" + after.replace("cache: true", "cache: false", 1)
+        assert any(job + ": required exact" in issue for issue in cache_issues(core, changed))
+    before, after = release.split("  clean-windows-acceptance:\n", 1)
+    changed = before + "  clean-windows-acceptance:\n" + after.replace(
+        "          dotnet-version: '10.0.x'",
+        "          dotnet-version: '10.0.x'\n          cache: true\n          cache-dependency-path: Directory.Packages.props", 1)
+    assert any("clean-windows-acceptance: required exact" in issue for issue in cache_issues(core, changed))
+    for old, new, expected in (
+        ("      - name: Restore / Build",
+         "      - uses: actions/cache@v4\n        with:\n          path: '**/bin/**'\n          key: cached-binaries\n      - name: Restore / Build",
+         "additional cache action"),
+        ("      - name: Restore / Build\n        shell: pwsh",
+         "      - name: Restore / Build\n        if: steps.nuget.outputs.cache-hit != 'true'\n        shell: pwsh",
+         "cache hit must never control"),
+        ("          dotnet restore $target", "          dotnet restore $target --ignore-failed-sources",
+         "restore errors must not be suppressed"),
+        ("  DOTNET_NOLOGO: 'true'", "  DOTNET_NOLOGO: 'true'\n  NUGET_PACKAGES: ./bin",
+         "package cache path"),
+        ("cache-dependency-path: Directory.Packages.props", "cache-dependency-path: '**/bin/**'",
+         "required exact NuGet-only bootstrap changed"),
+        ("actions/setup-dotnet@v4", "actions/setup-dotnet@v3",
+         "required exact NuGet-only bootstrap changed"),
+    ):
+        changed = release.replace(old, new, 1)
+        assert changed != release, old
+        assert any(expected in issue for issue in cache_issues(core, changed)), expected
+
     unsafe = release.replace("compression-level: 0", "compression-level: 6", 1)
     assert any("redundant compression" in x for x in validate(core, unsafe))
 
