@@ -695,6 +695,18 @@ def check(files: dict[str, str]) -> list[str]:
     grouped_region = probe.split("private static async Task RunArchivedReturnAsync", 1)[-1].split("// Fixture plumbing only:", 1)[0]
     if grouped_region.count("await CountsMatchAsync(db,") != 6:
         problems.append("Return scenario must retain all six grouped readbacks")
+    # The primary/bulk optimization preserves every original SQL assertion,
+    # not just the existence of the shared helper. Scope each scenario.
+    primary_region, _, remainder = probe.partition("private static async Task RunBulkAsync")
+    bulk_region, _, _ = remainder.partition("private static async Task RunArchivedReturnAsync")
+    for region, groups, checks, label in (
+        (primary_region, 19, 68, "primary"),
+        (bulk_region, 23, 79, "bulk"),
+    ):
+        if region.count("await CountsMatchAsync(db,") != groups:
+            problems.append(f"{label}: grouped readback count changed")
+        if len(re.findall(r'\("SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
+            problems.append(f"{label}: grouped SQL assertion count changed")
     if "useConnectionPooling: false" not in grouped_region:
         problems.append("Return scenario must retain independent nonpooled SQLCipher readback")
     if "return matched;" not in probe:
