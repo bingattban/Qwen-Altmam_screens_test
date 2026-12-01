@@ -40,6 +40,15 @@ NEEDED = {
         "if (published && !completed)",
         "File.Delete(file)",
         "File.Delete(partial)",
+        "public async Task<BridgeResponse> ExportAuditedAsync(",
+        "private async Task<BridgeResponse> ExportAsync(",
+        "live.SessionNonce != initial.SessionNonce",
+        "BridgeAuditWriter.WriteAsync",
+        "database.ExecuteInWriteTransactionAsync",
+        "await auditPublication(receipt, ct).ConfigureAwait(false);",
+        "SHA256.HashDataAsync(stream, token)",
+        "if (ownsPartial && File.Exists(partial))",
+        "[\"mode\"] = \"nativeGroup\"",
         "FileMode.CreateNew",
     ),
     "workbook": (
@@ -90,7 +99,8 @@ NEEDED = {
         "new PersonnelGroupExcelExportService(database)",
         "PreviewGroupExcelAsync(",
         "ExportGroupExcelAsync(",
-        "token => VerifyPersonnelManagerAsync(actor, token)",
+        ".ExportAuditedAsync(payload, fingerprint, async token =>",
+        "Group Excel session changed.",
         'RequiredText(source, "fingerprint")',
         'RequiredNumber(source, "sheetCount") != 4',
     ),
@@ -134,6 +144,8 @@ def check(data):
         for term in terms:
             if term in data[key]:
                 errors.append(f"{key}: forbidden UI writer/second SQL writer: {term}")
+    if data["source"].find("await auditPublication(receipt, ct)") > data["source"].find("completed = true;"):
+        errors.append("Audit must commit before success")
     try:
         ElementTree.fromstring(data["view"])
     except ElementTree.ParseError as err:
@@ -156,13 +168,22 @@ if __name__ == "__main__":
     for key,term in (
         ("source","ReportWorkbookCommit.VerifyFlushAndMove(partial, file, ct)"),
         ("source","if (published && !completed)"),
+        ("source","public async Task<BridgeResponse> ExportAuditedAsync("),
+        ("source","private async Task<BridgeResponse> ExportAsync("),
+        ("source","live.SessionNonce != initial.SessionNonce"),
+        ("source","BridgeAuditWriter.WriteAsync"),
+        ("source","database.ExecuteInWriteTransactionAsync"),
+        ("source","await auditPublication(receipt, ct).ConfigureAwait(false);"),
+        ("source","SHA256.HashDataAsync(stream, token)"),
+        ("source","if (ownsPartial && File.Exists(partial))"),
+        ("source","[\"mode\"] = \"nativeGroup\""),
         ("source","Fingerprint(current)"),
         ("workbook",'"inlineStr"'),
         ("workbook",'"rightToLeft","1"'),
         ("vm","SameRequest(_approvedRequest, _request?.Invoke())"),
         ("vm","_preview = null; // Never retry an uncertain commit"),
         ("group","Excel.Close();"),
-        ("adapter","token => VerifyPersonnelManagerAsync(actor, token)"),
+        ("adapter",".ExportAuditedAsync(payload, fingerprint, async token =>"),
         ("view","Binding ConfirmCommand"),
         ("tests","Revoked_live_role_or_new_session_cannot_export_previous_preview"),
         ("ziptests",'Assert.Empty(doc.Descendants(ns + "f"))'),
