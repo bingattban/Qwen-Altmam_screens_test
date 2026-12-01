@@ -721,6 +721,132 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
         Assert.Empty(Directory.GetFiles(_folder));
     }
 
+    // These are actual SQLCipher transaction faults on disposable test DBs,
+    // not production failpoints or simulations of a killed process.
+    [Theory]
+    [InlineData("begin")]
+    [InlineData("prepare")]
+    [InlineData("closeIndividual")]
+    [InlineData("closeGroup")]
+    public async Task NativeExportIntentTransactionFaultsPreservePriorFilesAndNeverCommitPartialAudit(string fault)
+    {
+        var group = fault=="closeGroup";
+        var individualService = new PersonnelIndividualExcelExportService(_db);
+        var groupService = new PersonnelGroupExcelExportService(_db);
+        var request = group ? new JsonObject
+        {
+            ["personIds"]=new JsonArray("TST-XLSX-OLD","TST-XLSX-NEW"),
+            ["dateFrom"]="2026-09-01",["dateTo"]="2026-10-31",
+            ["siteId"]="",["statusId"]="",["movementType"]=0
+        } : NativeIndividualRequest();
+        var ct = CancellationToken.None;
+
+        async Task<string> Preview()
+        {
+            var response = group ? await groupService.PreviewAsync(request,ct) :
+                await individualService.PreviewAsync(request,_=>Task.CompletedTask,ct);
+            Assert.True(response.Success,response.UserMessage);
+            return Assert.IsType<JsonObject>(response.Data)["fingerprint"]!.GetValue<string>();
+        }
+
+        async Task<BridgeResponse> Export(string fingerprint) =>
+            group ? await groupService.ExportAuditedAsync(request,fingerprint,_=>Task.FromResult(Actor),ct) :
+                await individualService.ExportAuditedAsync(request,fingerprint,_=>Task.FromResult(Actor),ct);
+
+        // Commit a genuine earlier workbook and audit. Its bytes and exact
+        // audit rows must remain unchanged even when a later export fails.
+        var prior = await Export(await Preview());
+        Assert.True(prior.Success,prior.UserMessage);
+        string priorPath = File(Assert.IsType<JsonObject>(prior.Data));
+        byte[] priorHash = SHA256.HashData(await System.IO.File.ReadAllBytesAsync(priorPath));
+        using var connection = _db.CreateOpenConnection();
+        using var query = connection.CreateCommand();
+        query.CommandText = "SELECT EventHash FROM AuditEvents ORDER BY rowid;";
+        async Task<string[]> AuditHashes()
+        {
+            var hashes = new List<string>();
+            using var rows = await query.ExecuteReaderAsync();
+            while(await rows.ReadAsync()) hashes.Add(rows.GetString(0));
+            return hashes.ToArray();
+        }
+        var before = await AuditHashes();
+        Assert.NotEmpty(before);
+        string approved = await Preview();
+
+        using var trigger = connection.CreateCommand();
+        trigger.CommandText = fault switch
+        {
+            "begin" => """
+                CREATE TRIGGER TestRejectNativeIntent BEFORE INSERT ON AppSettings
+                WHEN substr(NEW.SettingKey,1,length('NativeExportIntent:'))='NativeExportIntent:'
+                BEGIN SELECT RAISE(ABORT,'test intent begin failure'); END;
+                """,
+            "prepare" => """
+                CREATE TRIGGER TestRejectNativeIntent BEFORE UPDATE ON AppSettings
+                WHEN substr(OLD.SettingKey,1,length('NativeExportIntent:'))='NativeExportIntent:'
+                BEGIN SELECT RAISE(ABORT,'test intent prepare failure'); END;
+                """,
+            // Only abort after the new audit row exists in this SAME transaction.
+            // A mistaken split transaction or reversed order must fail the test.
+            _ => """
+                CREATE TRIGGER TestRejectNativeIntent BEFORE DELETE ON AppSettings
+                WHEN substr(OLD.SettingKey,1,length('NativeExportIntent:'))='NativeExportIntent:'
+                  AND EXISTS(SELECT 1 FROM AuditEvents
+                      WHERE OperationCode='PERSONNEL_EXCEL_EXPORT'
+                        AND TargetEntityId=substr(OLD.SettingKey,length('NativeExportIntent:')+1))
+                BEGIN SELECT RAISE(ABORT,'test intent close after audit failure'); END;
+                """
+        };
+        await trigger.ExecuteNonQueryAsync();
+        try
+        {
+            var failed = await Export(approved);
+            Assert.False(failed.Success);
+            Assert.Equal(before,await AuditHashes());
+            Assert.Equal(new[]{priorPath},Directory.GetFiles(_folder));
+            Assert.Equal(priorHash,SHA256.HashData(await System.IO.File.ReadAllBytesAsync(priorPath)));
+            var snapshot = await new ExportPublicationRecoveryReader(_db)
+                .ReadAsync(_=>Task.FromResult(Actor),ct);
+            using var evidence = connection.CreateCommand();
+            evidence.CommandText = "SELECT SettingValue FROM AppSettings WHERE SettingKey LIKE 'NativeExportIntent:%';";
+            if(fault=="begin")
+            {
+                Assert.Null(await evidence.ExecuteScalarAsync());
+                Assert.Empty(snapshot.Items);
+            }
+            else
+            {
+                var pending = JsonNode.Parse(Assert.IsType<string>(await evidence.ExecuteScalarAsync()))!.AsObject();
+                Assert.Equal(fault=="prepare"?"writing":"prepared",pending["state"]!.GetValue<string>());
+                Assert.Equal(approved,pending["fingerprint"]!.GetValue<string>());
+                if(fault=="prepare") Assert.Null(pending["sha256"]);
+                else Assert.Matches("^[0-9a-f]{64}$",pending["sha256"]!.GetValue<string>());
+                var observation = Assert.Single(snapshot.Items);
+                Assert.Equal(pending["id"]!.GetValue<string>(),observation.OperationId);
+                Assert.Equal(ExportRecoveryObservation.NoFileObserved,observation.Observation);
+            }
+        }
+        finally
+        {
+            trigger.CommandText="DROP TRIGGER IF EXISTS TestRejectNativeIntent;";
+            await trigger.ExecuteNonQueryAsync();
+        }
+
+        // A fresh explicit approval can succeed; it must not consume an old
+        // failed intent or overwrite an earlier file.
+        var retry = await Export(await Preview());
+        Assert.True(retry.Success,retry.UserMessage);
+        Assert.Equal(2,Directory.GetFiles(_folder).Length);
+        Assert.Equal(priorHash,SHA256.HashData(await System.IO.File.ReadAllBytesAsync(priorPath)));
+        var after = await AuditHashes();
+        Assert.Equal(before.Length+1,after.Length);
+        Assert.Equal(before,after.Take(before.Length).ToArray());
+        using var count = connection.CreateCommand();
+        count.CommandText="SELECT COUNT(*) FROM AppSettings WHERE SettingKey LIKE 'NativeExportIntent:%';";
+        Assert.Equal(fault=="begin"?0L:1L,Convert.ToInt64(await count.ExecuteScalarAsync()));
+        Assert.True(_db.HasValidIntegrity());
+    }
+
     public Task DisposeAsync()=>Task.CompletedTask;
     public void Dispose()
     {
