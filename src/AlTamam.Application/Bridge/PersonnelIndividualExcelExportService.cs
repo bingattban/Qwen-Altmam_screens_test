@@ -78,6 +78,7 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
                 throw new UnauthorizedAccessException("Individual Excel principal changed.");
         }
 
+        var journal = new ExportPublicationJournal(database, "nativeIndividual");
         return await ExportCoreAsync(request, expectedFingerprint, Authorize, ct,
             async (receipt, publicationHash, token) =>
             {
@@ -89,7 +90,7 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
                 byte[] actualHash = await SHA256.HashDataAsync(stream, token).ConfigureAwait(false);
                 if (!CryptographicOperations.FixedTimeEquals(publicationHash, actualHash))
                     throw new InvalidDataException("Individual workbook changed before audit.");
-                string exportId = Guid.NewGuid().ToString("N");
+                string exportId = journal.Id;
                 var meta = new JsonObject
                 {
                     ["fileName"] = fileName, ["mode"] = "nativeIndividual",
@@ -111,9 +112,10 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
                         "تصدير تقرير فردي إلى Excel دون محتوى السجلات.", null,
                         DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                         exportId, token).ConfigureAwait(false);
+                    await journal.CompleteAsync(connection, tx, path, actualHash, token).ConfigureAwait(false);
                     return 0;
                 }, token).ConfigureAwait(false);
-            }).ConfigureAwait(false);
+            }, journal).ConfigureAwait(false);
     }
 
     public async Task<BridgeResponse> ExportAsync(JsonObject request,
@@ -125,7 +127,8 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
 
     private async Task<BridgeResponse> ExportCoreAsync(JsonObject request,
         string expectedFingerprint, Func<CancellationToken, Task> authorize,
-        CancellationToken ct, Func<JsonObject, byte[], CancellationToken, Task>? auditPublication)
+        CancellationToken ct, Func<JsonObject, byte[], CancellationToken, Task>? auditPublication,
+        ExportPublicationJournal? journal = null)
     {
         ArgumentNullException.ThrowIfNull(authorize);
         if (expectedFingerprint is not { Length: 64 } ||
@@ -158,6 +161,8 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
                 "_" + Guid.NewGuid().ToString("N") + ".xlsx";
             destination = Path.Combine(folder, filename);
             temporary = destination + ".part";
+            if (journal is not null)
+                await journal.BeginAsync(destination, fingerprint, ct).ConfigureAwait(false);
             using (var stream = new FileStream(temporary, FileMode.CreateNew,
                 FileAccess.Write, FileShare.None))
             {
@@ -170,9 +175,12 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
             await authorize(ct).ConfigureAwait(false);
             await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+            if (journal is not null)
+                await journal.PrepareAsync(temporary, ct).ConfigureAwait(false);
             publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(temporary, destination, ct);
             published = true;
             ownsTemporary = false;
+            journal?.VerifyPreparedHash(destination, publicationHash);
             await authorize(ct).ConfigureAwait(false);
             await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
