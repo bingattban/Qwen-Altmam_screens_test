@@ -62,7 +62,7 @@ public sealed class NativeExportRecoveryViewModelTests
         backend.Result=new(new[]{Row()},true);
         await vm.RefreshAsync();
         Assert.False(vm.HasResult);
-        backend.Result=new(Enumerable.Range(0,50).Select(_=>Row()).ToArray(),true);
+        backend.Result=new(Enumerable.Range(0,50).Select(_=>Row()).ToArray(),true,50);
         await vm.RefreshAsync();
         Assert.Equal(50,vm.Rows.Count);
         Assert.Contains("50",vm.Status);
@@ -82,12 +82,54 @@ public sealed class NativeExportRecoveryViewModelTests
         Assert.Empty(vm.Rows);
     }
 
+    [Fact]
+    public async Task Paging_uses_numeric_cursor_even_after_invalid_evidence_and_refresh_resets()
+    {
+        var malformed=new NativeExportObservationRow("","",NativeExportObservation.InvalidEvidence);
+        var backend=new Probe{Result=new(Enumerable.Repeat(malformed,50).ToArray(),true,100)};
+        var vm=new NativeExportRecoveryViewModel();
+        vm.Attach(backend,()=>Actor,()=>true);
+        await vm.RefreshAsync();
+        Assert.Null(backend.LastCursor);
+        Assert.True(vm.NextCommand.CanExecute(null));
+        backend.Result=new(new[]{Row()},false);
+        await vm.NextAsync();
+        Assert.Equal(100L,backend.LastCursor);
+        Assert.Single(vm.Rows);
+        Assert.Contains("2",vm.Status);
+        Assert.False(vm.NextCommand.CanExecute(null));
+        await vm.RefreshAsync();
+        Assert.Null(backend.LastCursor);
+        Assert.Contains("1",vm.Status);
+    }
+
+    [Fact]
+    public async Task Paging_rejects_nonadvancing_cursor_and_clears_on_session_change()
+    {
+        NativeIdentity current=Actor;
+        var page=Enumerable.Range(0,50).Select(_=>Row()).ToArray();
+        var backend=new Probe{Result=new(page,true,50)};
+        var vm=new NativeExportRecoveryViewModel();
+        vm.Attach(backend,()=>current,()=>true);
+        await vm.RefreshAsync();
+        await vm.NextAsync();
+        Assert.False(vm.HasResult);
+        Assert.NotEmpty(vm.Error);
+        await vm.RefreshAsync();
+        current=Actor with{SessionNonce="N2"};
+        Assert.False(vm.NextCommand.CanExecute(null));
+        await vm.NextAsync();
+        Assert.Equal(3,backend.Calls);
+        Assert.Empty(vm.Rows);
+    }
+
     private sealed class Probe:INativeExportRecoveryReader
     {
         public int Calls;
         public NativeExportObservationPage Result=new(Array.Empty<NativeExportObservationRow>(),false);
         public Task<NativeExportObservationPage>? Pending;
-        public Task<NativeExportObservationPage> ReadExportRecoveryAsync(NativeIdentity actor,CancellationToken ct=default)
-        {Calls++;return Pending??Task.FromResult(Result);}
+        public long? LastCursor;
+        public Task<NativeExportObservationPage> ReadExportRecoveryAsync(NativeIdentity actor,CancellationToken ct=default,long? afterRowId=null)
+        {Calls++;LastCursor=afterRowId;return Pending??Task.FromResult(Result);}
     }
 }

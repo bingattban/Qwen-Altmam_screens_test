@@ -33,10 +33,10 @@ public sealed record NativeExportObservationRow(string OperationId,string FileNa
         _=>"غير معروف"
     };
 }
-public sealed record NativeExportObservationPage(IReadOnlyList<NativeExportObservationRow> Rows,bool MoreAvailable);
+public sealed record NativeExportObservationPage(IReadOnlyList<NativeExportObservationRow> Rows,bool MoreAvailable,long? NextCursor=null);
 public interface INativeExportRecoveryReader
 {
-    Task<NativeExportObservationPage> ReadExportRecoveryAsync(NativeIdentity actor,CancellationToken ct=default);
+    Task<NativeExportObservationPage> ReadExportRecoveryAsync(NativeIdentity actor,CancellationToken ct=default,long? afterRowId=null);
 }
 
 public sealed class NativeExportRecoveryViewModel:INotifyPropertyChanged
@@ -48,11 +48,13 @@ public sealed class NativeExportRecoveryViewModel:INotifyPropertyChanged
     private NativeExportObservationPage? _page;
     private CancellationTokenSource? _pending;
     private long _generation;
+    private int _pageNumber;
     private bool _busy;
     private string _error="";
     public NativeExportRecoveryViewModel()
     {
         RefreshCommand=new NativeCommand(_=>_ = RefreshAsync(),_=>CanRun);
+        NextCommand=new NativeCommand(_=>_ = NextAsync(),_=>CanRun && Current?.NextCursor is not null);
         ClearCommand=new NativeCommand(_=>Clear(),_=>IsBusy || HasResult);
     }
     private NativeIdentity? Authorized=>_actor?.Invoke() is {Role:UserRole.GeneralAdministration} actor?actor:null;
@@ -62,11 +64,13 @@ public sealed class NativeExportRecoveryViewModel:INotifyPropertyChanged
     private NativeExportObservationPage? Current=>_bound is not null && _bound==Authorized?_page:null;
     public bool HasResult=>Current is not null;
     public IReadOnlyList<NativeExportObservationRow> Rows=>Current?.Rows??Array.Empty<NativeExportObservationRow>();
-    public string Status=>Current is not {} page?"":page.MoreAvailable?
-        "تم عرض أول 50 سجلا فقط؛ توجد سجلات أخرى لم تفحص.":
-        page.Rows.Count==0?"لا توجد أدلة معلقة في نتيجة الفحص.":$"عدد السجلات المعروضة: {page.Rows.Count}";
+    public string Status=>Current is not {} page?"":page.Rows.Count==0?
+        (_pageNumber==1?"لا توجد أدلة معلقة في نتيجة الفحص.":"لا توجد سجلات إضافية حاليا؛ أعد الفحص من البداية للتحقق من التغييرات."):
+        $"الدفعة {_pageNumber} — عدد السجلات المعروضة: {page.Rows.Count}"+
+        (page.MoreAvailable?" — توجد سجلات أخرى.":" — نهاية النتائج الحالية.");
     public string Error=>IsAvailable?_error:"";
     public NativeCommand RefreshCommand {get;}
+    public NativeCommand NextCommand {get;}
     public NativeCommand ClearCommand {get;}
     public event PropertyChangedEventHandler? PropertyChanged;
     public void Attach(INativeExportRecoveryReader reader,Func<NativeIdentity?> actor,Func<bool> canRun)
@@ -74,7 +78,12 @@ public sealed class NativeExportRecoveryViewModel:INotifyPropertyChanged
         if(_reader is not null)throw new InvalidOperationException("Recovery reader already attached.");
         _reader=reader;_actor=actor;_canRun=canRun;Notify();
     }
-    public async Task RefreshAsync(CancellationToken ct=default)
+    public Task RefreshAsync(CancellationToken ct=default)=>ReadPageAsync(null,1,ct);
+    public Task NextAsync(CancellationToken ct=default)=>
+        Current?.NextCursor is long cursor && _pageNumber<int.MaxValue?
+            ReadPageAsync(cursor,_pageNumber+1,ct):Task.CompletedTask;
+
+    private async Task ReadPageAsync(long? cursor,int pageNumber,CancellationToken ct)
     {
         if(!CanRun || _reader is not {} reader || Authorized is not {} actor)return;
         long generation=++_generation;
@@ -84,17 +93,20 @@ public sealed class NativeExportRecoveryViewModel:INotifyPropertyChanged
         {
             Notify();
             if(generation!=_generation || pending.IsCancellationRequested || Authorized!=actor)return;
-            var result=await reader.ReadExportRecoveryAsync(actor,pending.Token);
+            var result=await reader.ReadExportRecoveryAsync(actor,pending.Token,cursor);
             if(generation!=_generation || pending.IsCancellationRequested || Authorized!=actor)return;
             if(result is null || result.Rows is null || result.Rows.Count>50 ||
                (result.MoreAvailable && result.Rows.Count!=50) ||
+               result.MoreAvailable!=(result.NextCursor is not null) ||
+               (cursor is long previous && result.NextCursor is long next && next<=previous) ||
                result.Rows.Any(row=>row is null || !row.IsValid))
                 throw new InvalidOperationException("Invalid recovery readback.");
             var frozen=result.Rows.ToArray();
             if(frozen.Where(row=>row.OperationId.Length!=0).Select(row=>row.OperationId)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Count()!=frozen.Count(row=>row.OperationId.Length!=0))
                 throw new InvalidOperationException("Duplicate recovery operation.");
-            _page=new NativeExportObservationPage(Array.AsReadOnly(frozen),result.MoreAvailable);
+            _page=new NativeExportObservationPage(Array.AsReadOnly(frozen),result.MoreAvailable,result.NextCursor);
+            _pageNumber=pageNumber;
             _bound=actor;
         }
         catch(OperationCanceledException) when(pending.IsCancellationRequested){}
@@ -111,15 +123,15 @@ public sealed class NativeExportRecoveryViewModel:INotifyPropertyChanged
     public void Clear()
     {
         ++_generation;_pending?.Cancel();_pending=null;_bound=null;_page=null;
-        _busy=false;_error="";Notify();
+        _busy=false;_pageNumber=0;_error="";Notify();
     }
     public void NotifyAvailability()
     {
-        RefreshCommand.NotifyAvailabilityChanged();ClearCommand.NotifyAvailabilityChanged();
+        RefreshCommand.NotifyAvailabilityChanged();NextCommand.NotifyAvailabilityChanged();ClearCommand.NotifyAvailabilityChanged();
     }
     private void Notify()
     {
         PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(string.Empty));
-        RefreshCommand.NotifyAvailabilityChanged();ClearCommand.NotifyAvailabilityChanged();
+        RefreshCommand.NotifyAvailabilityChanged();NextCommand.NotifyAvailabilityChanged();ClearCommand.NotifyAvailabilityChanged();
     }
 }

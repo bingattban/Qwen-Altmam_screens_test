@@ -17,7 +17,7 @@ public enum ExportRecoveryObservation
 
 public sealed record ExportRecoveryItem(string OperationId, string Mode,
     string FileName, ExportRecoveryObservation Observation);
-public sealed record ExportRecoverySnapshot(IReadOnlyList<ExportRecoveryItem> Items, bool MoreAvailable);
+public sealed record ExportRecoverySnapshot(IReadOnlyList<ExportRecoveryItem> Items, bool MoreAvailable, long? NextCursor = null);
 
 /// <summary>
 /// Trusted backend-only readback. A pending journal entry can belong to a live
@@ -37,7 +37,7 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
 
     public async Task<ExportRecoverySnapshot> ReadAsync(
         Func<CancellationToken, Task<BridgePrincipal>> resolvePrincipal, CancellationToken ct,
-        string? afterOperationId = null)
+        long? afterRowId = null)
     {
         ArgumentNullException.ThrowIfNull(resolvePrincipal);
         ct.ThrowIfCancellationRequested();
@@ -54,15 +54,14 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
                 throw new UnauthorizedAccessException("Export reconciliation principal changed.");
         }
 
-        if (afterOperationId is not null &&
-            !Guid.TryParseExact(afterOperationId, "N", out _))
-            throw new ArgumentException("Invalid reconciliation cursor.", nameof(afterOperationId));
-        var records = new List<(string Key, string? Record, bool Audit)>();
+        // A numeric rowid cursor works even when the stored key is malformed.
+        // It is only a live traversal position, never a recovery authorization.
+        var records = new List<(long RowId, string Key, string? Record, bool Audit)>();
         using (var connection = database.CreateOpenConnection())
         using (var command = connection.CreateCommand())
         {
             command.CommandText = """
-                SELECT s.SettingKey,
+                SELECT s.rowid, s.SettingKey,
                        CASE WHEN length(s.SettingValue)<=4096 THEN s.SettingValue ELSE NULL END,
                        EXISTS(SELECT 1 FROM AuditEvents a
                          WHERE a.OperationCode='PERSONNEL_EXCEL_EXPORT'
@@ -70,17 +69,16 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
                              OR a.CorrelationId=substr(s.SettingKey,length($prefix)+1)))
                 FROM AppSettings s
                 WHERE substr(s.SettingKey,1,length($prefix))=$prefix
-                  AND s.SettingKey>$after
-                ORDER BY s.SettingKey LIMIT $limit;
+                  AND ($after IS NULL OR s.rowid>$after)
+                ORDER BY s.rowid LIMIT $limit;
                 """;
             command.Parameters.AddWithValue("$prefix", ExportPublicationJournal.Prefix);
-            command.Parameters.AddWithValue("$after", afterOperationId is null ? "" :
-                ExportPublicationJournal.Prefix + afterOperationId.ToLowerInvariant());
+            command.Parameters.AddWithValue("$after", (object?)afterRowId ?? DBNull.Value);
             command.Parameters.AddWithValue("$limit", PageLimit + 1);
             using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
-                records.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
-                    reader.GetInt64(2) != 0));
+                records.Add((reader.GetInt64(0), reader.GetString(1),
+                    reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3) != 0));
         }
 
         var items = new List<ExportRecoveryItem>();
@@ -91,7 +89,9 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
             items.Add(await ObserveAsync(row.Key, row.Record, row.Audit, configured, ct).ConfigureAwait(false));
         }
         await Authorize().ConfigureAwait(false);
-        return new ExportRecoverySnapshot(Array.AsReadOnly(items.ToArray()), records.Count > PageLimit);
+        bool more = records.Count > PageLimit;
+        return new ExportRecoverySnapshot(Array.AsReadOnly(items.ToArray()), more,
+            more ? records[PageLimit - 1].RowId : null);
     }
 
     private async Task<ExportRecoveryItem> ObserveAsync(string key, string? raw,
