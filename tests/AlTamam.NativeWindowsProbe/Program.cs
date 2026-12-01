@@ -2318,6 +2318,15 @@ internal static class Program
         public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Local;
     }
 
+    private static string RequiredReturnFixtureText(BridgeResponse response, string key, string stage)
+    {
+        if (!response.Success || response.Data is not System.Text.Json.Nodes.JsonObject data ||
+            data[key] is not System.Text.Json.Nodes.JsonValue value ||
+            !value.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text))
+            throw new InvalidDataException(stage + ": missing canonical response field " + key);
+        return text;
+    }
+
     private static async Task RunArchivedReturnAsync(System.Windows.Application app)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
@@ -2357,7 +2366,7 @@ internal static class Program
             }, CancellationToken.None);
             Require(created.Success && created.Data is System.Text.Json.Nodes.JsonObject,
                 "return fixture canonical historical person creation: " + created.MessageAr);
-            string originalId = created.Data!["personId"]!.GetValue<string>();
+            string originalId = RequiredReturnFixtureText(created, "personId", "historical person creation");
             var attendance = new AttendanceCommitService(db, historicalClock);
             var attendancePreview = await attendance.PreviewAsync(new System.Text.Json.Nodes.JsonObject
             {
@@ -2368,7 +2377,7 @@ internal static class Program
                 "return fixture canonical prior attendance preview: " + attendancePreview.MessageAr);
             var attendanceReceipt = await attendance.CommitAsync(new System.Text.Json.Nodes.JsonObject
             {
-                ["previewToken"] = attendancePreview.Data!["previewToken"]!.GetValue<string>(),
+                ["previewToken"] = RequiredReturnFixtureText(attendancePreview, "previewToken", "historical attendance preview"),
                 ["operationId"] = Guid.NewGuid().ToString("N")
             }, actor, revise: false, CancellationToken.None);
             Require(attendanceReceipt.Success, "return fixture canonical prior attendance committed: " + attendanceReceipt.MessageAr);
@@ -2382,7 +2391,7 @@ internal static class Program
             await Task.Delay(TimeSpan.FromSeconds(6));
             var separationReceipt = await separation.CommitAsync(new System.Text.Json.Nodes.JsonObject
             {
-                ["previewToken"] = separationPreview.Data!["previewToken"]!.GetValue<string>(),
+                ["previewToken"] = RequiredReturnFixtureText(separationPreview, "previewToken", "historical separation preview"),
                 ["operationId"] = Guid.NewGuid().ToString("N")
             }, actor, CancellationToken.None);
             Require(separationReceipt.Success, "return fixture canonical prior separation committed: " + separationReceipt.MessageAr);
