@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using AlTamam.Contracts.Bridge;
 using AlTamam.Domain.Enums;
 using AlTamam.Infrastructure.Persistence;
 
@@ -102,7 +103,7 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
         ExportRecoveryItem Invalid() => new(id, "", "", ExportRecoveryObservation.InvalidEvidence);
         try
         {
-            if (JsonNode.Parse(raw) is not JsonObject record || record.Count != 7 ||
+            if (JsonNode.Parse(raw) is not JsonObject record || record.Count != 7 || !record.ContainsKey("sha256") ||
                 record["version"]?.GetValue<int>() != 1 ||
                 record["id"]?.GetValue<string>() != id)
                 return Invalid();
