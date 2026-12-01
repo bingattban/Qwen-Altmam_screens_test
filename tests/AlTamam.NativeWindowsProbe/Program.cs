@@ -2468,6 +2468,23 @@ internal static class Program
                     await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT';") == 1 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_RETURN';") == 1,
                     "return independent SQLCipher readback verifies same person assignments movements attendance and one audit");
+                // Keep any unexpected export strictly inside this disposable fixture.
+                Require(OutputDirectorySettings.IsSafeDirectory(outputFolder, db.DatabasePath, out var safe) &&
+                    string.Equals(safe, outputFolder, StringComparison.OrdinalIgnoreCase), "return isolated output destination");
+                using (var connection = db.CreateOpenConnection())
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = """
+                        INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc)
+                        VALUES('PreferredBackupDirectory',$folder,$now)
+                        ON CONFLICT(SettingKey) DO UPDATE SET SettingValue=excluded.SettingValue,UpdatedAtUtc=excluded.UpdatedAtUtc;
+                        """;
+                    command.Parameters.AddWithValue("$folder", outputFolder);
+                    command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+                    await command.ExecuteNonQueryAsync();
+                }
+                Require(string.Equals(await new OutputDirectorySettings(db).GetAsync(), outputFolder, StringComparison.OrdinalIgnoreCase),
+                    "return report preview uses isolated destination");
                 await RecordProbeOperatorActionAsync(vm, "return historical group report");
                 ExecuteBoundButton(presenter, admin.OpenGroupReportCommand);
                 var group = admin.GroupReport;
