@@ -577,6 +577,18 @@ def check(files: dict[str, str]) -> list[str]:
         "return positive Excel previews reconcile both movement types without writing",
         "return group reads and previews preserve durable records and audit",
         "return isolated probe verifies durable logout",
+        "await ProbeEmptyGroupWorkbookAsync(presenter, vm, db, outputFolder, originalId, priorDate);",
+        "empty period begins with real prior populated approval",
+        "empty period edit revokes populated approval and preserves original identity",
+        "empty period canonical report retains person but invents no historical records",
+        "empty period fresh Excel approval matches zero facts and writes nothing",
+        "empty period Excel receipt proves four sheets zero facts and single-use approval",
+        "empty period workbook publication preserves existing file and leaves no partial",
+        "empty period independent workbook declares exact four sheets",
+        "empty period independent sheet readback proves date metadata RTL and no fabricated detail rows",
+        "empty period independent person sheet preserves identity with explicit zero totals",
+        "empty period export preserves SQLCipher person attendance movement and existing audit evidence",
+        "empty period close clears report approval and receipt",
         "fresh filtered group preview creates no files",
         "group Excel verified four-sheet receipt and single-use review",
         "group Excel preserves every prior file and publishes no partial",
@@ -648,6 +660,8 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "$process.WaitForExit(300000)", "Keep isolated return probe bounded")
     if files["release"].find("-ArgumentList '--return'") < files["release"].find('throw "Native bulk attendance probe failed: $errors"'):
         problems.append("Return gate must follow the existing bulk gate")
+    require("windows_probe", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified", "Missing empty period workbook checkpoint")
+    require("release", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified", "Release must require empty period workbook checkpoint")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -791,6 +805,20 @@ if __name__ == "__main__":
         ("release", "NATIVE RETURN PROBE PASS: original identity and historical records"),
         ("release", "-ArgumentList '--return'"),
         ("release", "$process.WaitForExit(300000)"),
+        ("windows_probe", "await ProbeEmptyGroupWorkbookAsync(presenter, vm, db, outputFolder, originalId, priorDate);"),
+        ("windows_probe", "empty period begins with real prior populated approval"),
+        ("windows_probe", "empty period edit revokes populated approval and preserves original identity"),
+        ("windows_probe", "empty period canonical report retains person but invents no historical records"),
+        ("windows_probe", "empty period fresh Excel approval matches zero facts and writes nothing"),
+        ("windows_probe", "empty period Excel receipt proves four sheets zero facts and single-use approval"),
+        ("windows_probe", "empty period workbook publication preserves existing file and leaves no partial"),
+        ("windows_probe", "empty period independent workbook declares exact four sheets"),
+        ("windows_probe", "empty period independent sheet readback proves date metadata RTL and no fabricated detail rows"),
+        ("windows_probe", "empty period independent person sheet preserves identity with explicit zero totals"),
+        ("windows_probe", "empty period export preserves SQLCipher person attendance movement and existing audit evidence"),
+        ("windows_probe", "empty period close clears report approval and receipt"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),
         ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),

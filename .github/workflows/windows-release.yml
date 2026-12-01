@@ -621,6 +621,7 @@ jobs:
             Write-Host $output
             if ($process.ExitCode -ne 0 -or -not $output -or
                 -not $output.Contains('NATIVE RETURN PROBE PASS: original identity and historical records') -or
+                -not $output.Contains('NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified') -or
                 -not $output.Contains('NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified')) {
               throw "Native isolated return probe failed: $errors"
             }

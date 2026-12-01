@@ -2540,6 +2540,7 @@ internal static class Program
                     await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
                     !Directory.EnumerateFiles(outputFolder, "*", SearchOption.AllDirectories).Any(),
                     "return group reads and previews preserve durable records and audit");
+                await ProbeEmptyGroupWorkbookAsync(presenter, vm, db, outputFolder, originalId, priorDate);
                 await vm.LogoutAsync();
                 Require(!vm.IsAuthenticated && !admin.IsDataConnected && admin.Rows.Count == 0 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
@@ -2553,6 +2554,117 @@ internal static class Program
             }
         }
         finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static async Task ProbeEmptyGroupWorkbookAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, string outputFolder, string originalId, string priorDate)
+    {
+        TraceStage("empty historical period group workbook");
+        await RecordProbeOperatorActionAsync(vm, "empty historical period review");
+        var admin = vm.Administration;
+        ExecuteBoundButton(presenter, admin.OpenGroupReportCommand);
+        var group = admin.GroupReport;
+        var excel = group.Excel;
+        await WaitForAsync(() => group.IsOpen && !group.IsLoading &&
+            FindVisible<NativePersonnelGroupReportView>(presenter, _ => true) is not null);
+        var picker = (ListBox)FindVisible<NativePersonnelGroupReportView>(presenter, _ => true)!.FindName("GroupPeopleSelector");
+        picker.SelectedItems.Add(group.CandidateRows.Single(person => person.PersonId == originalId));
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(presenter, group.AddPageSelectionCommand);
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 1, AttendanceTotal: 1, MovementTotal: 2 } &&
+            group.Report.PersonIds.SequenceEqual(new[] { originalId }),
+            "empty period begins from verified populated historical report");
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.CanConfirm && excel.Preview is { AttendanceTotal: 1, MovementTotal: 2 },
+            "empty period begins with real prior populated approval");
+        string emptyDate = DateOnly.ParseExact(priorDate, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+            .AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        EnterText(presenter, "تاريخ بداية التقرير الجماعي YYYY-MM-DD", emptyDate);
+        EnterText(presenter, "تاريخ نهاية التقرير الجماعي YYYY-MM-DD", emptyDate);
+        Require(group.Report is null && !excel.IsOpen && excel.Preview is null &&
+            !excel.ConfirmCommand.CanExecute(null) && !excel.OpenPreviewCommand.CanExecute(null) &&
+            group.SelectedPeople.Select(person => person.PersonId).SequenceEqual(new[] { originalId }),
+            "empty period edit revokes populated approval and preserves original identity");
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 1, AttendanceTotal: 0, MovementTotal: 0 } &&
+            group.Report.DateFrom == emptyDate && group.Report.DateTo == emptyDate &&
+            group.Report.PersonIds.SequenceEqual(new[] { originalId }) &&
+            group.Report.Persons.Single() is { AttendanceTotal: 0, MovementTotal: 0 } &&
+            group.Report.StatusTotals.Count == 0 && group.Report.DailyStatuses.Count == 0 &&
+            group.Report.Persons.Single().StatusTotals.Count == 0,
+            "empty period canonical report retains person but invents no historical records: " + group.ErrorMessage);
+        string sentinel = Path.Combine(outputFolder, "empty-period-prior.txt");
+        File.WriteAllText(sentinel, "retain existing report data");
+        string originalHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(sentinel)));
+        Require(Directory.GetFiles(outputFolder).Length == 1 &&
+            string.Equals(await new OutputDirectorySettings(db).GetAsync(), outputFolder, StringComparison.OrdinalIgnoreCase),
+            "empty period export destination is isolated and reviewed");
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Preview is { PersonCount: 1, AttendanceTotal: 0, MovementTotal: 0 } &&
+            excel.Preview.DateFrom == emptyDate && excel.Preview.DateTo == emptyDate &&
+            excel.Preview.PersonIds.SequenceEqual(new[] { originalId }) && excel.CanConfirm &&
+            Directory.GetFiles(outputFolder).Length == 1,
+            "empty period fresh Excel approval matches zero facts and writes nothing");
+        await RecordProbeOperatorActionAsync(vm, "confirm empty historical period workbook");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        ExecuteBoundButton(presenter, excel.ConfirmCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Receipt is { SheetCount: 4, PersonCount: 1, AttendanceTotal: 0, MovementTotal: 0, DailyRows: 0 } &&
+            excel.Preview is null && !excel.ConfirmCommand.CanExecute(null),
+            "empty period Excel receipt proves four sheets zero facts and single-use approval: " + excel.Error);
+        string file = excel.Receipt!.FilePath;
+        Require(string.Equals(Path.GetDirectoryName(file), outputFolder, StringComparison.OrdinalIgnoreCase) &&
+            Directory.GetFiles(outputFolder).Length == 2 && Directory.GetFiles(outputFolder, "*.part").Length == 0 &&
+            File.Exists(sentinel) && Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(sentinel))) == originalHash,
+            "empty period workbook publication preserves existing file and leaves no partial");
+        using (var archive = ZipFile.OpenRead(file))
+        {
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            using (var workbook = archive.GetEntry("xl/workbook.xml")!.Open())
+                Require(XDocument.Load(workbook).Descendants(ns + "sheet")
+                    .Select(sheet => (string?)sheet.Attribute("name"))
+                    .SequenceEqual(new[] { "الأفراد", "الحالات", "الملخص اليومي", "حالات الأفراد" }),
+                    "empty period independent workbook declares exact four sheets");
+            Require(archive.Entries.Count(entry => entry.FullName.StartsWith("xl/worksheets/sheet", StringComparison.Ordinal) &&
+                entry.FullName.EndsWith(".xml", StringComparison.Ordinal)) == 4,
+                "empty period independent workbook contains exactly four worksheet parts");
+            for (int i = 1; i <= 4; i++)
+            {
+                using var stream = archive.GetEntry($"xl/worksheets/sheet{i}.xml")!.Open();
+                var doc = XDocument.Load(stream);
+                var rows = doc.Descendants(ns + "row").ToArray();
+                Require(rows.Length == (i == 1 ? 4 : 3) &&
+                    rows.Take(3).Select(row => (string?)row.Attribute("r")).SequenceEqual(new[] { "1", "2", "3" }) &&
+                    rows[1].Descendants(ns + "t").Single().Value.Contains("من: " + emptyDate + " — إلى: " + emptyDate, StringComparison.Ordinal) &&
+                    !doc.Descendants(ns + "f").Any() &&
+                    doc.Descendants(ns + "sheetView").Single().Attribute("rightToLeft")?.Value == "1",
+                    "empty period independent sheet readback proves date metadata RTL and no fabricated detail rows");
+                if (i == 1)
+                {
+                    var cells = rows[3].Elements(ns + "c").ToDictionary(cell => (string)cell.Attribute("r")!,
+                        cell => cell.Descendants(ns + "t").Single().Value, StringComparer.Ordinal);
+                    Require(cells["A4"] == originalId && cells["C4"] == "923461" &&
+                        cells["G4"] == "0" && cells["H4"] == "0",
+                        "empty period independent person sheet preserves identity with explicit zero totals");
+                }
+            }
+        }
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "empty period export preserves SQLCipher person attendance movement and existing audit evidence");
+        ExecuteBoundButton(presenter, excel.CloseCommand);
+        ExecuteBoundButton(presenter, group.CloseCommand);
+        Require(!group.IsOpen && !excel.IsOpen && group.SelectedCount == 0 &&
+            group.Report is null && excel.Preview is null && excel.Receipt is null,
+            "empty period close clears report approval and receipt");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified");
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes
