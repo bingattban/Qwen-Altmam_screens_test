@@ -490,7 +490,7 @@ jobs:
     needs: [preflight, build-test, verify-full-test-shards, webview-e2e]
     runs-on: windows-latest
     # Packaging only; separate artifact acceptance jobs test the genuine uploads.
-    timeout-minutes: 35
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -573,14 +573,17 @@ jobs:
             $stdout = Join-Path $probe 'bulk.stdout.txt'
             $stderr = Join-Path $probe 'bulk.stderr.txt'
             $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--bulk' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-            if (-not $process.WaitForExit(840000)) {
+            # Cumulative canonical SQLCipher/WPF scenarios reached the old 840s
+            # ceiling while progressing normally (run 46597859892). Keep a hard
+            # 20-minute bulk ceiling; per-condition waits remain unchanged.
+            if (-not $process.WaitForExit(1200000)) {
               try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
               finally {
                 foreach ($log in @($stdout, $stderr)) {
                   if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
                 }
               }
-              throw 'Native bulk probe timed out after 840 seconds'
+              throw 'Native bulk probe timed out after 1200 seconds'
             }
             $output = Get-Content -LiteralPath $stdout -Raw
             $errors = Get-Content -LiteralPath $stderr -Raw
