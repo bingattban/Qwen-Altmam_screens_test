@@ -6,6 +6,7 @@ using AlTamam.Contracts.Bridge;
 using AlTamam.Domain.Policies;
 using AlTamam.Infrastructure.Excel.Reports;
 using AlTamam.Infrastructure.Persistence;
+using Microsoft.Data.Sqlite;
 
 namespace AlTamam.Application.Bridge;
 
@@ -77,20 +78,30 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
                 throw new UnauthorizedAccessException("Individual Excel principal changed.");
         }
 
-        return await ExportAsync(request, expectedFingerprint, Authorize, ct,
-            async (receipt, token) =>
+        return await ExportCoreAsync(request, expectedFingerprint, Authorize, ct,
+            async (receipt, publicationHash, token) =>
             {
                 await Authorize(token).ConfigureAwait(false);
-                string fileName = Path.GetFileName(receipt["filePath"]!.GetValue<string>());
+                string path = receipt["filePath"]!.GetValue<string>();
+                string fileName = Path.GetFileName(path);
+                await RequireSameFolderAsync(Path.GetDirectoryName(path)!, token).ConfigureAwait(false);
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                byte[] actualHash = await SHA256.HashDataAsync(stream, token).ConfigureAwait(false);
+                if (!CryptographicOperations.FixedTimeEquals(publicationHash, actualHash))
+                    throw new InvalidDataException("Individual workbook changed before audit.");
                 string exportId = Guid.NewGuid().ToString("N");
                 var meta = new JsonObject
                 {
                     ["fileName"] = fileName, ["mode"] = "nativeIndividual",
-                    ["personCount"] = 1, ["sheetCount"] = 9
+                    ["personCount"] = 1, ["sheetCount"] = 9,
+                    ["sha256"] = Convert.ToHexString(actualHash).ToLowerInvariant(),
+                    ["fingerprint"] = receipt["fingerprint"]!.DeepClone()
                 };
                 foreach (string key in new[] { "dateFrom", "dateTo", "siteId", "statusId", "movementType" })
                     meta[key] = receipt[key]!.DeepClone();
 
+                await Authorize(token).ConfigureAwait(false);
+                await RequireSameFolderAsync(Path.GetDirectoryName(path)!, token).ConfigureAwait(false);
                 await database.ExecuteInWriteTransactionAsync(async (connection, tx) =>
                 {
                     await BridgeAuditWriter.WriteAsync(connection, tx, TimeProvider.System,
@@ -108,6 +119,13 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
     public async Task<BridgeResponse> ExportAsync(JsonObject request,
         string expectedFingerprint, Func<CancellationToken, Task> authorize,
         CancellationToken ct, Func<JsonObject, CancellationToken, Task>? auditPublication = null)
+        => await ExportCoreAsync(request, expectedFingerprint, authorize, ct,
+            auditPublication is null ? null :
+                (receipt, _, token) => auditPublication(receipt, token)).ConfigureAwait(false);
+
+    private async Task<BridgeResponse> ExportCoreAsync(JsonObject request,
+        string expectedFingerprint, Func<CancellationToken, Task> authorize,
+        CancellationToken ct, Func<JsonObject, byte[], CancellationToken, Task>? auditPublication)
     {
         ArgumentNullException.ThrowIfNull(authorize);
         if (expectedFingerprint is not { Length: 64 } ||
@@ -115,7 +133,8 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
             return BridgeHelpers.Error(BridgeErrorCodes.ValidationError,
                 "يجب اعتماد معاينة التقرير قبل التصدير.");
 
-        string? temporary = null, destination = null;
+        string? temporary = null, destination = null, approvedFolder = null;
+        byte[]? publicationHash = null;
         bool ownsTemporary = false, published = false, completed = false;
         try
         {
@@ -124,6 +143,7 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
             var complete = await _source.ReadCompleteAsync(request, authorize, ct)
                 .ConfigureAwait(false);
             string folder = await ReadFolderAsync(ct).ConfigureAwait(false);
+            approvedFolder = folder;
             string fingerprint = ApprovalFingerprint(complete, folder);
             if (!string.Equals(expectedFingerprint, fingerprint, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Individual history or destination changed since preview.");
@@ -147,15 +167,14 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
 
             // Recheck the configured destination and live authorization before
             // publishing. A setting change requires a new preview.
-            string currentFolder = await ReadFolderAsync(ct).ConfigureAwait(false);
-            if (!string.Equals(folder, currentFolder, StringComparison.Ordinal))
-                throw new InvalidDataException("Export directory changed before publication.");
             await authorize(ct).ConfigureAwait(false);
+            await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            ReportWorkbookCommit.VerifyFlushAndMove(temporary, destination, ct);
+            publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(temporary, destination, ct);
             published = true;
             ownsTemporary = false;
             await authorize(ct).ConfigureAwait(false);
+            await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
 
             var receipt = Metadata(complete);
@@ -166,7 +185,7 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
             // The native adapter supplies durable audit before a success receipt.
             // A failed audit leaves completed false, so the new file is cleaned up.
             if (auditPublication is not null)
-                await auditPublication((JsonObject)receipt.DeepClone(), ct).ConfigureAwait(false);
+                await auditPublication((JsonObject)receipt.DeepClone(), publicationHash, ct).ConfigureAwait(false);
             completed = true;
             return BridgeHelpers.Ok(receipt);
         }
@@ -174,16 +193,22 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
         catch (UnauthorizedAccessException) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException
             or OverflowException or ArgumentException or InvalidOperationException
-            or System.Security.SecurityException)
+            or System.Security.SecurityException or SqliteException)
         {
             return BridgeHelpers.Error(BridgeErrorCodes.ExcelExportFailed,
                 "تعذر تصدير التقرير الفردي؛ تحقق من البيانات والمجلد وأعد المعاينة.");
         }
         finally
         {
-            // Never delete a pre-existing export or a file we did not create.
-            if (ownsTemporary && temporary is not null) DeleteOwned(temporary);
-            if (published && !completed && destination is not null) DeleteOwned(destination);
+            if (ownsTemporary && temporary is not null && approvedFolder is not null)
+                DeleteOwnedTemporary(temporary, approvedFolder);
+            if (published && !completed && destination is not null)
+            {
+                if (publicationHash is null || approvedFolder is null ||
+                    !OutputDirectorySettings.IsSafeDirectory(approvedFolder, database.DatabasePath, out _) ||
+                    !ReportWorkbookCommit.TryDeleteMatchingFile(destination, publicationHash))
+                    System.Diagnostics.Trace.TraceWarning("Individual Excel rollback requires operator review.");
+            }
         }
     }
 
@@ -194,6 +219,13 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
             out string folder))
             throw new InvalidDataException("Unsafe or missing configured export directory.");
         return folder;
+    }
+
+    private async Task RequireSameFolderAsync(string approvedFolder, CancellationToken ct)
+    {
+        string currentFolder = await ReadFolderAsync(ct).ConfigureAwait(false);
+        if (!string.Equals(approvedFolder, currentFolder, StringComparison.Ordinal))
+            throw new InvalidDataException("Individual export directory changed after approval.");
     }
 
     private static string ApprovalFingerprint(JsonObject complete, string folder)
@@ -222,10 +254,16 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
         return result;
     }
 
-    private static void DeleteOwned(string path)
+    private void DeleteOwnedTemporary(string path, string folder)
     {
-        try { File.Delete(path); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        try
+        {
+            if (OutputDirectorySettings.IsSafeDirectory(folder, database.DatabasePath, out _) &&
+                File.Exists(path) &&
+                (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0)
+                File.Delete(path);
+        }
+        catch (IOException) { System.Diagnostics.Trace.TraceWarning("Individual Excel partial cleanup failed."); }
+        catch (UnauthorizedAccessException) { System.Diagnostics.Trace.TraceWarning("Individual Excel partial cleanup denied."); }
     }
 }
