@@ -101,7 +101,8 @@ public sealed class MonthlyExcelExportService
         => ExportSingleAsync(input,ct,null,allowEmpty:true);
 
     private async Task<BridgeResponse> ExportSingleAsync(JsonObject? input,CancellationToken ct,
-        Action<int,int>? progress,bool allowEmpty)
+        Action<int,int>? progress,bool allowEmpty,
+        List<(string Path,byte[] Hash)>? publications=null)
     {
         var preview = await PreviewAsync(input, ct).ConfigureAwait(false);
         if (!preview.Success) return preview;
@@ -143,6 +144,7 @@ public sealed class MonthlyExcelExportService
             previewData["suggestedFileName"]!.GetValue<string>() : chosenName;
         string destination = Path.Combine(directory, basename);
         string partial = destination + ".part";
+        bool ownsPartial=false;
         progress?.Invoke(0,checked((int)total));
         // Use the SAME saved, ordered column definitions as the visible
         // roster. Displayed values are current person attributes, not
@@ -154,10 +156,12 @@ public sealed class MonthlyExcelExportService
         try
         {
             ct.ThrowIfCancellationRequested();
-            Directory.CreateDirectory(directory);
+            if(!OutputDirectorySettings.IsSafeDirectory(directory,_db.DatabasePath,out _))
+                return BridgeHelpers.Error(BridgeErrorCodes.ExcelExportFailed,"مجلد التصدير لم يعد آمناً أو متاحاً.");
             using (var stream = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: false, Encoding.UTF8))
             {
+                ownsPartial=true;
+                using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: false, Encoding.UTF8);
                 AddPart(archive, "[Content_Types].xml", w =>
                 {
                     w.WriteStartElement("Types", "http://schemas.openxmlformats.org/package/2006/content-types");
@@ -272,7 +276,11 @@ public sealed class MonthlyExcelExportService
             }
             // Never overwrite a previous export. Atomic same-directory rename avoids partial .xlsx.
             ct.ThrowIfCancellationRequested();
-            ReportWorkbookCommit.VerifyFlushAndMove(partial,destination,ct);
+            if(!OutputDirectorySettings.IsSafeDirectory(directory,_db.DatabasePath,out _))
+                return BridgeHelpers.Error(BridgeErrorCodes.ExcelExportFailed,"مجلد التصدير لم يعد آمناً أو متاحاً.");
+            byte[] publicationHash=ReportWorkbookCommit.VerifyFlushAndMove(partial,destination,ct);
+            ownsPartial=false;
+            publications?.Add((destination,publicationHash));
             return BridgeHelpers.Ok(new JsonObject
             {
                 ["filePath"] = destination, ["fileName"] = basename,
@@ -282,13 +290,20 @@ public sealed class MonthlyExcelExportService
             });
         }
         catch (OperationCanceledException) { throw; }
-        catch (InvalidDataException) { return BridgeHelpers.Error(BridgeErrorCodes.ExcelExportFailed, "ملف الكشف الشهري لم يجتز فحص سلامة XLSX؛ لم يُنشر الملف."); }
+        catch (InvalidDataException) { return BridgeHelpers.Error(BridgeErrorCodes.ExcelExportFailed, "لم يتم اعتماد ملف الكشف الشهري؛ تحقق من مجلد التقارير قبل إعادة المحاولة."); }
         catch (IOException) { return BridgeHelpers.Error(BridgeErrorCodes.ExcelExportFailed, "تعذر كتابة ملف Excel؛ تحقق من مساحة التخزين وصلاحيات المجلد."); }
         catch (UnauthorizedAccessException) { return BridgeHelpers.Error(BridgeErrorCodes.ExcelExportFailed, "لا توجد صلاحية كتابة في مجلد التقارير."); }
         finally
         {
-            try { if (File.Exists(partial)) File.Delete(partial); } catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            try
+            {
+                if(ownsPartial && File.Exists(partial) &&
+                   OutputDirectorySettings.IsSafeDirectory(directory,_db.DatabasePath,out _) &&
+                   (File.GetAttributes(partial) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0)
+                    File.Delete(partial);
+            }
+            catch(IOException){System.Diagnostics.Trace.TraceWarning("Monthly Excel partial cleanup failed.");}
+            catch(UnauthorizedAccessException){System.Diagnostics.Trace.TraceWarning("Monthly Excel partial cleanup denied.");}
         }
     }
 
@@ -331,7 +346,7 @@ public sealed class MonthlyExcelExportService
         if(sum>int.MaxValue)
             return BridgeHelpers.Error(BridgeErrorCodes.ValidationError,
                 "تجاوز عدد صفوف التصدير الجماعي الحد الآمن.");
-        var created=new List<string>();
+        var created=new List<(string Path,byte[] Hash)>();
         var files=new JsonArray();
         int completed=0;
         bool success=false;
@@ -345,14 +360,14 @@ public sealed class MonthlyExcelExportService
                     selected["fileName"]=perSiteName; // Authenticated site's name, never موقع-01
                 selected["consolidatedOnly"]=true;
                 int before=completed;
-                return await ExportAsync(selected,ct,(done,total)=>
-                    progress?.Invoke(checked(before+done),checked((int)sum))).ConfigureAwait(false);
+                return await ExportSingleAsync(selected,ct,(done,total)=>
+                    progress?.Invoke(checked(before+done),checked((int)sum)),
+                    allowEmpty:false,publications:created).ConfigureAwait(false);
             }
             var all=await OneAsync("",null).ConfigureAwait(false);
             if(!all.Success)return all;
             var combinedData=(JsonObject)all.Data!;
             string combinedPath=combinedData["filePath"]!.GetValue<string>();
-            created.Add(combinedPath);
             if(combinedData["personCount"]!.GetValue<long>()!=combined)
                 return BridgeHelpers.Error(BridgeErrorCodes.ConflictStale,"تغير عدد الأفراد أثناء التصدير الجماعي؛ أعد المعاينة.");
             files.Add(new JsonObject{["siteId"]="",["siteName"]="جميع المواقع",
@@ -366,7 +381,6 @@ public sealed class MonthlyExcelExportService
                 if(!individual.Success)return individual;
                 var entry=(JsonObject)individual.Data!;
                 string file=entry["filePath"]!.GetValue<string>();
-                created.Add(file);
                 if(entry["personCount"]!.GetValue<long>()!=plan.Count ||
                    entry["siteId"]!.GetValue<string>()!=plan.SiteId)
                     return BridgeHelpers.Error(BridgeErrorCodes.ConflictStale,"تغير نطاق الموقع أثناء التصدير الجماعي؛ أعد المعاينة.");
@@ -386,11 +400,12 @@ public sealed class MonthlyExcelExportService
         {
             // An incomplete set must never be presented as successfully exported.
             // Only remove new files created by THIS attempt, never existing exports.
-            if(!success)foreach(var file in created)
+            if(!success)foreach(var publication in created)
             {
-                try{if(File.Exists(file))File.Delete(file);}
-                catch(IOException){}
-                catch(UnauthorizedAccessException){}
+                string? parent=Path.GetDirectoryName(publication.Path);
+                if(!OutputDirectorySettings.IsSafeDirectory(parent,_db.DatabasePath,out _) ||
+                   !ReportWorkbookCommit.TryDeleteMatchingFile(publication.Path,publication.Hash))
+                    System.Diagnostics.Trace.TraceWarning("Monthly Excel batch rollback requires operator review.");
             }
         }
     }

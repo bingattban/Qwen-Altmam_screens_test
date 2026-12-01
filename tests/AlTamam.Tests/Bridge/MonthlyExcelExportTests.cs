@@ -83,6 +83,21 @@ public sealed class MonthlyExcelExportTests : IAsyncLifetime, IDisposable
     };
 
     [Fact]
+    public async Task InterruptedMonthlyPartial_IsNotDeletedByAConflictingRetry()
+    {
+        var request=Period("SITE-UNSPECIFIED");
+        request["fileName"]="interrupted-monthly.xlsx";
+        string destination=Path.Combine(_output,"interrupted-monthly.xlsx");
+        string partial=destination+".part";
+        byte[] prior=[17,23,41,59];
+        await File.WriteAllBytesAsync(partial,prior);
+        var result=await new MonthlyExcelExportService(_db).ExportAsync(request,CancellationToken.None);
+        Assert.False(result.Success);
+        Assert.Equal(prior,await File.ReadAllBytesAsync(partial));
+        Assert.False(File.Exists(destination));
+    }
+
+    [Fact]
     public async Task TrustedMonthlyExcelRead_BatchesBeyondInteractiveHundredRowLimit_WithIdenticalSnapshots()
     {
         // UI navigation remains strictly capped at 100; ONLY the native

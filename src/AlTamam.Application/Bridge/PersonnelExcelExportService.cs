@@ -480,6 +480,7 @@ public sealed class PersonnelExcelExportService
         string fileName=previewName??FileName(reportLabel,exportId);
         string destination=Path.Combine(directory,fileName);
         string partial=destination+".part";
+        bool ownsPartial=false;
         if(File.Exists(destination))return Invalid("سبق إنشاء الملف لهذه العملية؛ راجع المجلد قبل إعادة التصدير.");
         try
         {
@@ -491,12 +492,19 @@ public sealed class PersonnelExcelExportService
                 : await ReportSheetsAsync(payload!,ids,ct).ConfigureAwait(false);
             int totalRows=sheets.Sum(x=>x.Rows.Count);
             progress?.Invoke(0,totalRows);
-            Directory.CreateDirectory(directory);
+            if(!OutputDirectorySettings.IsSafeDirectory(directory,_db.DatabasePath,out _))
+                return ExportFailure("مجلد التصدير لم يعد آمناً أو متاحاً.");
             using(var stream=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            using(var zip=new ZipArchive(stream,ZipArchiveMode.Create,leaveOpen:false,Encoding.UTF8))
+            {
+                ownsPartial=true;
+                using var zip=new ZipArchive(stream,ZipArchiveMode.Create,leaveOpen:false,Encoding.UTF8);
                 NativeWorkbook(zip,sheets,ct,progress);
+            }
             ct.ThrowIfCancellationRequested();
-            ReportWorkbookCommit.VerifyFlushAndMove(partial,destination,ct);
+            if(!OutputDirectorySettings.IsSafeDirectory(directory,_db.DatabasePath,out _))
+                return ExportFailure("مجلد التصدير لم يعد آمناً أو متاحاً.");
+            byte[] publicationHash=ReportWorkbookCommit.VerifyFlushAndMove(partial,destination,ct);
+            ownsPartial=false;
             try
             {
                 await _db.ExecuteInWriteTransactionAsync(async(connection,tx)=>{
@@ -521,8 +529,9 @@ public sealed class PersonnelExcelExportService
             }
             catch
             {
-                try{File.Delete(destination);}catch(IOException){}
-                catch(UnauthorizedAccessException){}
+                if(!OutputDirectorySettings.IsSafeDirectory(directory,_db.DatabasePath,out _) ||
+                   !ReportWorkbookCommit.TryDeleteMatchingFile(destination,publicationHash))
+                    System.Diagnostics.Trace.TraceWarning("Personnel Excel rollback requires operator review.");
                 throw;
             }
             return BridgeHelpers.Ok(new JsonObject{
@@ -538,8 +547,15 @@ public sealed class PersonnelExcelExportService
         catch(UnauthorizedAccessException){return ExportFailure("لا توجد صلاحية لحفظ الملف؛ اختر مجلدًا محليًا قابلًا للكتابة.");}
         finally
         {
-            try{if(File.Exists(partial))File.Delete(partial);}catch(IOException){}
-            catch(UnauthorizedAccessException){}
+            try
+            {
+                if(ownsPartial && File.Exists(partial) &&
+                   OutputDirectorySettings.IsSafeDirectory(directory,_db.DatabasePath,out _) &&
+                   (File.GetAttributes(partial) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0)
+                    File.Delete(partial);
+            }
+            catch(IOException){System.Diagnostics.Trace.TraceWarning("Personnel Excel partial cleanup failed.");}
+            catch(UnauthorizedAccessException){System.Diagnostics.Trace.TraceWarning("Personnel Excel partial cleanup denied.");}
         }
     }
 
