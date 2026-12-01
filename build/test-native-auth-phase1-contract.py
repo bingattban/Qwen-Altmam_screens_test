@@ -613,6 +613,11 @@ def check(files: dict[str, str]) -> list[str]:
         "group destination drift rejects stale confirmation before any new file or audit",
         "group destination changed folder requires a distinct fresh approval fingerprint",
         "group destination regression preserves prior workbook hashes and audit ledger",
+        "junction fixture proves actual Windows reparse redirection",
+        "output policy rejects direct junction and junction ancestor before probing writes",
+        "group junction preview refuses redirected destination without file or audit",
+        "junction cleanup preserves target sentinel",
+        "junction regression preserves prior exports and audit ledger",
         "fresh filtered group preview creates no files",
         "group Excel verified four-sheet receipt and single-use review",
         "group Excel preserves every prior file and publishes no partial",
@@ -748,6 +753,8 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "NATIVE PROBE CHECKPOINT: group Excel durable audit and rollback on audit failure verified", "Release must require group audit runtime checkpoint")
     require("windows_probe", "NATIVE PROBE CHECKPOINT: group Excel destination-bound approval and stale-path rejection verified", "Missing group destination runtime checkpoint")
     require("release", "NATIVE PROBE CHECKPOINT: group Excel destination-bound approval and stale-path rejection verified", "Release must require group destination runtime checkpoint")
+    require("windows_probe", "NATIVE PROBE CHECKPOINT: output junction and ancestor redirection rejected", "Missing junction safety runtime checkpoint")
+    require("release", "NATIVE PROBE CHECKPOINT: output junction and ancestor redirection rejected", "Release must require junction safety checkpoint")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -939,6 +946,13 @@ if __name__ == "__main__":
         ("windows_probe", "group destination regression preserves prior workbook hashes and audit ledger"),
         ("windows_probe", "NATIVE PROBE CHECKPOINT: group Excel destination-bound approval and stale-path rejection verified"),
         ("release", "NATIVE PROBE CHECKPOINT: group Excel destination-bound approval and stale-path rejection verified"),
+        ("windows_probe", "junction fixture proves actual Windows reparse redirection"),
+        ("windows_probe", "output policy rejects direct junction and junction ancestor before probing writes"),
+        ("windows_probe", "group junction preview refuses redirected destination without file or audit"),
+        ("windows_probe", "junction cleanup preserves target sentinel"),
+        ("windows_probe", "junction regression preserves prior exports and audit ledger"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: output junction and ancestor redirection rejected"),
+        ("release", "NATIVE PROBE CHECKPOINT: output junction and ancestor redirection rejected"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),
         ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),
