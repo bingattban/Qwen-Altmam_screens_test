@@ -2541,6 +2541,7 @@ internal static class Program
                     !Directory.EnumerateFiles(outputFolder, "*", SearchOption.AllDirectories).Any(),
                     "return group reads and previews preserve durable records and audit");
                 await ProbeEmptyGroupWorkbookAsync(presenter, vm, db, outputFolder, originalId, priorDate);
+                await ProbeMultiPageGroupAsync(presenter, vm, db, outputFolder, actor.UserId);
                 await vm.LogoutAsync();
                 Require(!vm.IsAuthenticated && !admin.IsDataConnected && admin.Rows.Count == 0 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
@@ -2665,6 +2666,156 @@ internal static class Program
             group.Report is null && excel.Preview is null && excel.Receipt is null,
             "empty period close clears report approval and receipt");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified");
+    }
+
+    // Synthetic paging data only, in the disposable encrypted fixture. All
+    // subsequent reads and group actions use the genuine WPF/canonical backend.
+    private static async Task ProbeMultiPageGroupAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, string outputFolder, string fixtureActorId)
+    {
+        TraceStage("multi-page group fixture preparation");
+        string date = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string now = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        using (var connection = db.CreateOpenConnection())
+        using (var transaction = connection.BeginTransaction())
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO Persons(PersonId,CurrentVisibleName,NormalizedName,CurrentServiceNumberA,
+                    NormalizedServiceNumberA,FirstRecordedLocalDate,FirstRecordedAtUtc,OrganizationalStatus,ActiveFlag,RowVersion)
+                VALUES($id,$name,$name,$number,$number,$date,$now,1,1,1);
+                INSERT INTO PersonIdentityHistory(PersonId,NameSnapshot,ServiceNumberASnapshot,ValidFromLocalDate,
+                    ValidToLocalDate,ChangedByUserId,RecordedAtUtc,Reason)
+                VALUES($id,$name,$number,$date,NULL,$actor,$now,'Synthetic paging fixture');
+                INSERT INTO PersonAssignments(AssignmentId,PersonId,SiteId,ValidFromLocalDate,
+                    ValidToLocalDate,SourceMovementId,CreatedAtUtc)
+                VALUES($assignment,$id,'SITE-UNSPECIFIED',$date,NULL,NULL,$now);
+                """;
+            command.Parameters.AddWithValue("$id", "");
+            command.Parameters.AddWithValue("$name", "");
+            command.Parameters.AddWithValue("$number", "");
+            command.Parameters.AddWithValue("$assignment", "");
+            command.Parameters.AddWithValue("$date", date);
+            command.Parameters.AddWithValue("$now", now);
+            command.Parameters.AddWithValue("$actor", fixtureActorId);
+            for (int i = 1; i <= 100; i++)
+            {
+                string suffix = i.ToString("D3", CultureInfo.InvariantCulture);
+                command.Parameters["$id"].Value = "PER-PAGING-" + suffix;
+                command.Parameters["$name"].Value = "PAGING " + suffix;
+                command.Parameters["$number"].Value = (924000 + i).ToString(CultureInfo.InvariantCulture);
+                command.Parameters["$assignment"].Value = "ASG-PAGING-" + suffix;
+                await command.ExecuteNonQueryAsync();
+            }
+            transaction.Commit();
+        }
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 101 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId LIKE 'PER-PAGING-%';") == 100 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE PersonId LIKE 'PER-PAGING-%' AND ValidToLocalDate IS NULL;") == 100,
+            "paging fixture has 101 genuine encrypted roster records with complete synthetic identities");
+        await RecordProbeOperatorActionAsync(vm, "multi-page native group selection");
+        var admin = vm.Administration;
+        await admin.RefreshAsync();
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.TotalRows == 101);
+        Require(admin.Page == 1 && admin.HasNext && admin.Rows.Count is >= 1 and <= 100,
+            "paging native origin has real next page");
+        var priorFiles = Directory.GetFiles(outputFolder).ToDictionary(file => file,
+            file => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))), StringComparer.Ordinal);
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        ExecuteBoundButton(presenter, admin.OpenGroupReportCommand);
+        var group = admin.GroupReport;
+        var excel = group.Excel;
+        await WaitForAsync(() => group.IsOpen && !group.IsLoading &&
+            FindVisible<NativePersonnelGroupReportView>(presenter, _ => true) is not null);
+        var picker = (ListBox)FindVisible<NativePersonnelGroupReportView>(presenter, _ => true)!.FindName("GroupPeopleSelector");
+        Require(group.IsPagedPicker && group.RosterPage == 1 && group.SelectedCount == 0 &&
+            group.NextRosterPageCommand.CanExecute(null) && !group.PreviousRosterPageCommand.CanExecute(null),
+            "paging begins unapproved with genuine first-page navigation");
+        var firstPageIds = group.CandidateRows.Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal);
+        var first = group.CandidateRows.First(row => row.PersonId.StartsWith("PER-PAGING-", StringComparison.Ordinal));
+        picker.SelectedItems.Add(first);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(group.SelectedCount == 0 && !group.RunCommand.CanExecute(null),
+            "paging highlighting alone does not approve first-page identity");
+        ExecuteBoundButton(presenter, group.AddPageSelectionCommand);
+        Require(group.SelectedPeople.Single().PersonId == first.PersonId,
+            "paging first identity explicitly approved");
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 1, AttendanceTotal: 0, MovementTotal: 0 } &&
+            group.Report.PersonIds.SequenceEqual(new[] { first.PersonId }),
+            "paging initial report includes exact first-page identity");
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.CanConfirm && excel.Preview is { PersonCount: 1 },
+            "paging initial export approval exists before page transition");
+        ExecuteBoundButton(presenter, group.NextRosterPageCommand);
+        await WaitForAsync(() => !group.IsLoading && group.RosterPage == 2);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(group.IsOpen && admin.Page == 1 && group.SelectedPeople.Single().PersonId == first.PersonId &&
+            group.CandidateRows.All(row => !firstPageIds.Contains(row.PersonId)) &&
+            picker.SelectedItems.Count == 0 && group.Report is null && excel.Preview is null &&
+            !excel.IsOpen && !excel.ConfirmCommand.CanExecute(null),
+            "paging next page preserves approved identity but revokes old report and Excel approval");
+        var second = group.CandidateRows.First(row => row.PersonId.StartsWith("PER-PAGING-", StringComparison.Ordinal));
+        picker.SelectedItems.Add(second);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(group.SelectedCount == 1, "paging second highlight needs explicit approval");
+        ExecuteBoundButton(presenter, group.AddPageSelectionCommand);
+        var ids = new[] { first.PersonId, second.PersonId };
+        Require(group.SelectedPeople.Select(row => row.PersonId).SequenceEqual(ids),
+            "paging two distinct page identities approved in exact order");
+        ExecuteBoundButton(presenter, group.PreviousRosterPageCommand);
+        await WaitForAsync(() => !group.IsLoading && group.RosterPage == 1);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(group.CandidateRows.Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(firstPageIds) &&
+            group.SelectedPeople.Select(row => row.PersonId).SequenceEqual(ids),
+            "paging return to first page preserves both approved identities");
+        picker.SelectedItems.Add(group.CandidateRows.Single(row => row.PersonId == first.PersonId));
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        if (group.AddPageSelectionCommand.CanExecute(null))
+            ExecuteBoundButton(presenter, group.AddPageSelectionCommand);
+        Require(group.SelectedCount == 2 && group.SelectedPeople.Select(row => row.PersonId).SequenceEqual(ids),
+            "paging repeated approval across refreshed page cannot duplicate identity");
+        await RecordProbeOperatorActionAsync(vm, "multi-page exact report and preview");
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 2, AttendanceTotal: 0, MovementTotal: 0 } &&
+            group.Report.PersonIds.SequenceEqual(ids) &&
+            group.Report.Persons.Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(ids),
+            "paging canonical report excludes all 99 nonselected people");
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Preview is { PersonCount: 2, AttendanceTotal: 0, MovementTotal: 0 } &&
+            excel.Preview.PersonIds.SequenceEqual(ids) && excel.CanConfirm,
+            "paging fresh Excel preview uses exactly the two approved page identities");
+        await WaitForAsync(() => FindVisible<Button>(presenter, button =>
+            ReferenceEquals(button.Command, group.RemoveSelectedPersonCommand) &&
+            ReferenceEquals(button.CommandParameter, second)) is { IsEnabled: true });
+        var remove = FindVisible<Button>(presenter, button =>
+            ReferenceEquals(button.Command, group.RemoveSelectedPersonCommand) &&
+            ReferenceEquals(button.CommandParameter, second))!;
+        group.RemoveSelectedPersonCommand.Execute(remove.CommandParameter);
+        Require(group.SelectedPeople.Single().PersonId == first.PersonId &&
+            group.Report is null && excel.Preview is null && !excel.ConfirmCommand.CanExecute(null),
+            "paging removal of off-page identity invalidates prior export");
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 1, AttendanceTotal: 0, MovementTotal: 0 } &&
+            group.Report.PersonIds.SequenceEqual(new[] { first.PersonId }),
+            "paging fresh report after off-page removal excludes removed identity");
+        ExecuteBoundButton(presenter, group.CloseCommand);
+        Require(!group.IsOpen && group.SelectedCount == 0 && group.Report is null && !excel.IsOpen &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 101 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            Directory.GetFiles(outputFolder).Length == priorFiles.Count &&
+            priorFiles.All(entry => File.Exists(entry.Key) &&
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(entry.Key))) == entry.Value),
+            "paging report preview and close preserve all existing durable records and workbook hashes");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified");
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes
