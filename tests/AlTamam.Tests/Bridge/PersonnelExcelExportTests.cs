@@ -588,6 +588,89 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
         Assert.Equal(0L,Convert.ToInt64(await q.ExecuteScalarAsync()));
     }
 
+    [Fact]
+    public async Task NativeRecoveryReadbackClassifiesPendingEvidenceWithoutMutatingFilesOrLedger()
+    {
+        var expected = new Dictionary<string,ExportRecoveryObservation>();
+        var raw = new Dictionary<string,string>();
+        byte[] bytes = [10,20,30,40];
+        string hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        using var connection = _db.CreateOpenConnection();
+        using var insert = connection.CreateCommand();
+        insert.CommandText = "INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc) VALUES($key,$value,'2026-11-01T00:00:00Z');";
+        var key = insert.Parameters.AddWithValue("$key","");
+        var value = insert.Parameters.AddWithValue("$value","");
+        async Task Seed(ExportRecoveryObservation observation, string state="prepared",
+            bool final=false, bool part=false, bool different=false, bool outside=false, bool malformed=false)
+        {
+            string id=Guid.NewGuid().ToString("N");
+            string filename="تقرير_فردي_20261101_120000_"+id+".xlsx";
+            string path=Path.Combine(outside?Path.GetDirectoryName(_dbPath)!:_folder,filename);
+            if(final) await System.IO.File.WriteAllBytesAsync(path,different?new byte[]{9}:bytes);
+            if(part) await System.IO.File.WriteAllBytesAsync(path+".part",bytes);
+            string record = malformed ? "{}" : new JsonObject
+            {
+                ["version"]=1,["id"]=id,["mode"]="nativeIndividual",
+                ["destination"]=path,["fingerprint"]=new string('a',64),
+                ["state"]=state,["sha256"]=state=="prepared"?hash:null
+            }.ToJsonString();
+            key.Value="NativeExportIntent:"+id;
+            value.Value=record;
+            Assert.Equal(1,await insert.ExecuteNonQueryAsync());
+            expected[id]=observation;
+            raw[id]=record;
+        }
+        await Seed(ExportRecoveryObservation.MatchingPublication,final:true);
+        await Seed(ExportRecoveryObservation.MatchingTemporary,part:true);
+        await Seed(ExportRecoveryObservation.DifferentBytes,final:true,different:true);
+        await Seed(ExportRecoveryObservation.AmbiguousFiles,final:true,part:true);
+        await Seed(ExportRecoveryObservation.NoFileObserved);
+        await Seed(ExportRecoveryObservation.WritingEvidence,state:"writing",part:true);
+        await Seed(ExportRecoveryObservation.OutsideApprovedDirectory,outside:true);
+        await Seed(ExportRecoveryObservation.InvalidEvidence,malformed:true);
+        var before=Directory.GetFiles(_folder).ToDictionary(p=>p,
+            p=>Convert.ToHexString(SHA256.HashData(System.IO.File.ReadAllBytes(p))));
+        using var read=connection.CreateCommand();
+        read.CommandText="SELECT COUNT(*) FROM AuditEvents;";
+        long audits=Convert.ToInt64(await read.ExecuteScalarAsync());
+        var service=new ExportPublicationRecoveryReader(_db);
+        var snapshot=await service.ReadAsync(_=>Task.FromResult(Actor),CancellationToken.None);
+        Assert.False(snapshot.MoreAvailable);
+        Assert.Equal(expected.Count,snapshot.Items.Count);
+        foreach(var item in snapshot.Items)
+        {
+            Assert.Equal(expected[item.OperationId],item.Observation);
+            Assert.False(Path.IsPathFullyQualified(item.FileName));
+        }
+        Assert.Equal(before.Count,Directory.GetFiles(_folder).Length);
+        foreach(var entry in before)
+            Assert.Equal(entry.Value,Convert.ToHexString(SHA256.HashData(System.IO.File.ReadAllBytes(entry.Key))));
+        Assert.Equal(audits,Convert.ToInt64(await read.ExecuteScalarAsync()));
+        read.CommandText="SELECT SettingValue FROM AppSettings WHERE SettingKey=$key;";
+        var parameter=read.Parameters.AddWithValue("$key","");
+        foreach(var entry in raw)
+        {
+            parameter.Value="NativeExportIntent:"+entry.Key;
+            Assert.Equal(entry.Value,await read.ExecuteScalarAsync());
+        }
+    }
+
+    [Fact]
+    public async Task NativeRecoveryReadbackRejectsRevokedSessionAndNonGeneralAdministrator()
+    {
+        var service=new ExportPublicationRecoveryReader(_db);
+        var denied=new BridgePrincipal(Actor.UserId,Actor.Username,(UserRole)999,Actor.SessionNonce);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>
+            service.ReadAsync(_=>Task.FromResult(denied),CancellationToken.None));
+        int calls=0;
+        Task<BridgePrincipal> Resolve(CancellationToken _) => Task.FromResult(++calls==1
+            ? Actor : new BridgePrincipal(Actor.UserId,Actor.Username,Actor.Role,"replaced-session"));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>
+            service.ReadAsync(Resolve,CancellationToken.None));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>
+            service.ReadAsync(_=>Task.FromResult(Actor),new CancellationToken(true)));
+    }
+
     public Task DisposeAsync()=>Task.CompletedTask;
     public void Dispose()
     {
