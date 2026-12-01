@@ -10,6 +10,7 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parent.parent
 FILES = {
     "source": "src/AlTamam.Application/Bridge/PersonnelGroupExcelExportService.cs",
+    "journal": "src/AlTamam.Application/Bridge/ExportPublicationJournal.cs",
     "individual": "src/AlTamam.Application/Bridge/PersonnelIndividualExcelExportService.cs",
     "personnel": "src/AlTamam.Application/Bridge/PersonnelExcelExportService.cs",
     "monthly": "src/AlTamam.Application/Bridge/MonthlyExcelExportService.cs",
@@ -31,7 +32,23 @@ FILES = {
 TEXT = {k:(ROOT/p).read_text(encoding="utf-8") for k,p in FILES.items()}
 COMMAND = "python build/test-native-phase9-group-excel-contract.py"
 NEEDED = {
+    "journal": (
+        "internal const string Prefix = \"NativeExportIntent:\";",
+        "INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc)",
+        "UPDATE AppSettings SET SettingValue=$record,UpdatedAtUtc=$now",
+        "WHERE SettingKey=$key AND SettingValue=$previous;",
+        "DELETE FROM AppSettings WHERE SettingKey=$key AND SettingValue=$record;",
+        "next[\"state\"] = \"prepared\";",
+        "CryptographicOperations.FixedTimeEquals(_preparedHash, digest)",
+        "command.Transaction = tx;",
+        "if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)",
+    ),
     "individual": (
+        "await journal.BeginAsync(destination, fingerprint, ct)",
+        "await journal.PrepareAsync(temporary, ct)",
+        "journal?.VerifyPreparedHash(destination, publicationHash);",
+        "string exportId = journal.Id;",
+        "await journal.CompleteAsync(connection, tx, path, actualHash, token)",
         "publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(temporary, destination, ct);",
         "CryptographicOperations.FixedTimeEquals(publicationHash, actualHash)",
         "await auditPublication((JsonObject)receipt.DeepClone(), publicationHash, ct)",
@@ -67,6 +84,8 @@ NEEDED = {
         "ReportWorkbookCommit.TryDeleteMatchingFile(publication.Path,publication.Hash)",
     ),
     "personneltests": (
+        "Assert.Equal(\"prepared\", retained[\"state\"]!.GetValue<string>());",
+        "Assert.Equal(originalHash, retained[\"sha256\"]!.GetValue<string>());",
         "InterruptedPersonnelPartial_IsNotDeletedByAConflictingRetry",
         "NativeIndividualChangedPublishedBytesArePreservedAndNeverAudited",
     ),
@@ -81,6 +100,11 @@ NEEDED = {
         "if (!IsSafeDirectory(folder,_db.DatabasePath,out _))",
     ),
     "source": (
+        "await journal.BeginAsync(file, expectedFingerprint, ct)",
+        "await journal.PrepareAsync(partial, ct)",
+        "journal.VerifyPreparedHash(file, publicationHash);",
+        "string exportId = journal.Id;",
+        "await journal.CompleteAsync(connection, tx, path, actualHash, token)",
         "publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(partial, file, ct);",
         "CryptographicOperations.FixedTimeEquals(publicationHash, actualHash)",
         "OutputDirectorySettings.IsSafeDirectory(folder, database.DatabasePath, out _)",
@@ -252,6 +276,19 @@ def check(data):
         errors.append("Require destination checks before write, before move and after move")
     if data["source"].find("await auditPublication(receipt, publicationHash, ct)") > data["source"].find("completed = true;"):
         errors.append("Audit must commit before success")
+    for key, begin, prepare, move, verify in (
+        ("source", "await journal.BeginAsync(file,", "await journal.PrepareAsync(partial,", "publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(partial,", "journal.VerifyPreparedHash(file,"),
+        ("individual", "await journal.BeginAsync(destination,", "await journal.PrepareAsync(temporary,", "publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(temporary,", "journal?.VerifyPreparedHash(destination,"),
+    ):
+        body=data[key]
+        order=[body.find(term) for term in (begin, "FileMode.CreateNew", prepare, move, verify)]
+        if min(order)<0 or order!=sorted(set(order)):
+            errors.append(key+": persist intent before create and prepared digest before move")
+        audit=body.find("await BridgeAuditWriter.WriteAsync(")
+        close=body.find("await journal.CompleteAsync(connection, tx, path, actualHash, token)")
+        end=body.find("}, token).ConfigureAwait(false);",audit)
+        if not 0<=audit<close<end:
+            errors.append(key+": audit and intent closure must share the same transaction")
     commit=data["commit"]
     order=[commit.find(term) for term in ("ValidateWorkbook(file,cancellation);",
         "file.Flush(flushToDisk:true);", "expectedHash=SHA256.HashData(file);",
@@ -316,6 +353,27 @@ if __name__ == "__main__":
         ("individual","(File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0"),
         ("individual","or System.Security.SecurityException or SqliteException"),
         ("personneltests","NativeIndividualChangedPublishedBytesArePreservedAndNeverAudited"),
+        ("journal","internal const string Prefix = \"NativeExportIntent:\";"),
+        ("journal","INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc)"),
+        ("journal","UPDATE AppSettings SET SettingValue=$record,UpdatedAtUtc=$now"),
+        ("journal","WHERE SettingKey=$key AND SettingValue=$previous;"),
+        ("journal","DELETE FROM AppSettings WHERE SettingKey=$key AND SettingValue=$record;"),
+        ("journal","next[\"state\"] = \"prepared\";"),
+        ("journal","CryptographicOperations.FixedTimeEquals(_preparedHash, digest)"),
+        ("journal","command.Transaction = tx;"),
+        ("journal","if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)"),
+        ("source","await journal.BeginAsync(file, expectedFingerprint, ct)"),
+        ("source","await journal.PrepareAsync(partial, ct)"),
+        ("source","journal.VerifyPreparedHash(file, publicationHash);"),
+        ("source","string exportId = journal.Id;"),
+        ("source","await journal.CompleteAsync(connection, tx, path, actualHash, token)"),
+        ("individual","await journal.BeginAsync(destination, fingerprint, ct)"),
+        ("individual","await journal.PrepareAsync(temporary, ct)"),
+        ("individual","journal?.VerifyPreparedHash(destination, publicationHash);"),
+        ("individual","string exportId = journal.Id;"),
+        ("individual","await journal.CompleteAsync(connection, tx, path, actualHash, token)"),
+        ("personneltests","Assert.Equal(\"prepared\", retained[\"state\"]!.GetValue<string>());"),
+        ("personneltests","Assert.Equal(originalHash, retained[\"sha256\"]!.GetValue<string>());"),
         ("commit","public static byte[] VerifyFlushAndMove("),
         ("commit","return expectedHash;"),
         ("commit","if (!TryDeleteMatchingFile(destination, expectedHash))"),

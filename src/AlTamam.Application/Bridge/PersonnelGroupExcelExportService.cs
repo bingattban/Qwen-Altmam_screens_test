@@ -265,12 +265,13 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
                 throw new UnauthorizedAccessException("Group Excel principal changed.");
         }
 
+        var journal = new ExportPublicationJournal(database, "nativeGroup");
         return await ExportAsync(input, expectedFingerprint, Authorize, ct,
             async (receipt, publicationHash, token) =>
             {
                 await Authorize(token).ConfigureAwait(false);
                 string path = Text(receipt, "filePath");
-                string exportId = Guid.NewGuid().ToString("N");
+                string exportId = journal.Id;
                 using var stream = File.OpenRead(path);
                 byte[] actualHash = await SHA256.HashDataAsync(stream, token).ConfigureAwait(false);
                 if (!CryptographicOperations.FixedTimeEquals(publicationHash, actualHash))
@@ -295,15 +296,16 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
                         "تصدير تقرير جماعي إلى Excel دون محتوى السجلات.", null,
                         DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                         exportId, token).ConfigureAwait(false);
+                    await journal.CompleteAsync(connection, tx, path, actualHash, token).ConfigureAwait(false);
                     return 0;
                 }, token).ConfigureAwait(false);
-            }).ConfigureAwait(false);
+            }, journal).ConfigureAwait(false);
     }
 
     private async Task<BridgeResponse> ExportAsync(
         JsonObject? input, string expectedFingerprint,
         Func<CancellationToken, Task> authorize, CancellationToken ct,
-        Func<JsonObject, byte[], CancellationToken, Task> auditPublication)
+        Func<JsonObject, byte[], CancellationToken, Task> auditPublication, ExportPublicationJournal journal)
     {
         if (!ValidRequest(input) ||
             expectedFingerprint is not { Length: 64 } ||
@@ -396,6 +398,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
         try
         {
             ct.ThrowIfCancellationRequested();
+            await journal.BeginAsync(file, expectedFingerprint, ct).ConfigureAwait(false);
             using(var stream = new FileStream(partial, FileMode.CreateNew,
                 FileAccess.Write, FileShare.None))
             {
@@ -405,9 +408,11 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
             await authorize(ct).ConfigureAwait(false);
             await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+            await journal.PrepareAsync(partial, ct).ConfigureAwait(false);
             publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(partial, file, ct);
             published = true;
             ownsPartial = false;
+            journal.VerifyPreparedHash(file, publicationHash);
             await authorize(ct).ConfigureAwait(false);
             await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();

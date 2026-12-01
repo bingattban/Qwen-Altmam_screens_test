@@ -512,6 +512,8 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
         Assert.Equal(Convert.ToHexString(SHA256.HashData(await System.IO.File.ReadAllBytesAsync(File(receipt)))).ToLowerInvariant(),
             meta["sha256"]!.GetValue<string>());
         Assert.False(meta.ContainsKey("filePath"));
+        q.CommandText = "SELECT COUNT(*) FROM AppSettings WHERE SettingKey LIKE 'NativeExportIntent:%';";
+        Assert.Equal(0L,Convert.ToInt64(await q.ExecuteScalarAsync()));
         Assert.DoesNotContain("الموظف السابق",audit);
         Assert.DoesNotContain(Actor.SessionNonce,audit);
         Assert.True(_db.HasValidIntegrity());
@@ -527,12 +529,22 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
         var fingerprint = Assert.IsType<JsonObject>(preview.Data)["fingerprint"]!.GetValue<string>();
         byte[] replacement = [3, 14, 15, 92];
         string? replaced = null;
+        string? originalHash = null;
         Task<BridgePrincipal> Resolve(CancellationToken ct)
         {
             var files = Directory.GetFiles(_folder, "*.xlsx");
             if (files.Length == 1 && replaced is null)
             {
                 replaced = files[0];
+                originalHash = Convert.ToHexString(SHA256.HashData(System.IO.File.ReadAllBytes(replaced))).ToLowerInvariant();
+                // Inspect through a separate encrypted connection before audit.
+                using var conn = _db.CreateOpenConnection();
+                using var check = conn.CreateCommand();
+                check.CommandText = "SELECT SettingValue FROM AppSettings WHERE SettingKey LIKE 'NativeExportIntent:%';";
+                var pending = JsonNode.Parse(Assert.IsType<string>(check.ExecuteScalar()))!.AsObject();
+                Assert.Equal("prepared", pending["state"]!.GetValue<string>());
+                Assert.Equal(replaced, pending["destination"]!.GetValue<string>());
+                Assert.Equal(originalHash, pending["sha256"]!.GetValue<string>());
                 System.IO.File.WriteAllBytes(replaced, replacement);
             }
             return Task.FromResult(Actor);
@@ -546,6 +558,14 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
         using var q = c.CreateCommand();
         q.CommandText = "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_EXCEL_EXPORT';";
         Assert.Equal(0L,Convert.ToInt64(await q.ExecuteScalarAsync()));
+        q.CommandText = "SELECT SettingValue FROM AppSettings WHERE SettingKey LIKE 'NativeExportIntent:%';";
+        var retained = JsonNode.Parse(Assert.IsType<string>(await q.ExecuteScalarAsync()))!.AsObject();
+        Assert.Equal("prepared", retained["state"]!.GetValue<string>());
+        Assert.Equal(originalHash, retained["sha256"]!.GetValue<string>());
+        Assert.Equal(replaced, retained["destination"]!.GetValue<string>());
+        Assert.Equal(fingerprint, retained["fingerprint"]!.GetValue<string>());
+        Assert.False(retained.ContainsKey("personId"));
+        Assert.DoesNotContain(Actor.SessionNonce, retained.ToJsonString());
     }
 
     [Fact]
