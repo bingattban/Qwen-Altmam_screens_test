@@ -718,11 +718,12 @@ def check(files: dict[str, str]) -> list[str]:
     package = release.split("  package:\n", 1)[-1].split("  package-acceptance:\n", 1)[0]
     for token in (
         "  native-acceptance:\n",
-        "scenario: [primary, bulk, return]",
+        "scenario: [primary, bulk, movements, return]",
         "NATIVE_SCENARIO: ${{ matrix.scenario }}",
         "runtime: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '[\"win-x86\",\"win-x64\"]' || '[\"win-x86\"]') }}",
         "if ($env:NATIVE_SCENARIO -eq 'primary') {",
         "elseif ($env:NATIVE_SCENARIO -eq 'bulk') {",
+        "elseif ($env:NATIVE_SCENARIO -eq 'movements') {",
         "elseif ($env:NATIVE_SCENARIO -eq 'return') {",
         "else { throw 'Unknown native acceptance scenario' }",
         "needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]",
@@ -764,11 +765,70 @@ def check(files: dict[str, str]) -> list[str]:
         problems.append("Native acceptance must not be duplicated in package job")
     for left, right, expected in (
         ("if ($env:NATIVE_SCENARIO -eq 'primary') {", "elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", "NATIVE WINDOWS PROBE PASS:"),
-        ("elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", "elseif ($env:NATIVE_SCENARIO -eq 'return') {", "NATIVE BULK PROBE PASS:"),
+        ("elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", "elseif ($env:NATIVE_SCENARIO -eq 'movements') {", "NATIVE BULK PROBE PASS:"),
+        ("elseif ($env:NATIVE_SCENARIO -eq 'movements') {", "elseif ($env:NATIVE_SCENARIO -eq 'return') {", "NATIVE MOVEMENTS PROBE PASS:"),
         ("elseif ($env:NATIVE_SCENARIO -eq 'return') {", "else { throw 'Unknown native acceptance scenario' }", "NATIVE RETURN PROBE PASS:"),
     ):
         if left not in native or right not in native or expected not in native.split(left,1)[1].split(right,1)[0]:
             problems.append("Missing scenario-specific runtime gate: "+expected)
+    # Each mandatory scenario must independently require its own evidence.
+    for term in (
+        "startup.Args.SequenceEqual(new[] { \"--movements\" }, StringComparer.Ordinal)",
+        "await RunBulkAsync(app, movementsOnly: true);",
+        "startup.Args.SequenceEqual(new[] { \"--bulk-all\" }, StringComparer.Ordinal)",
+        "await RunBulkAsync(app, combined: true);",
+        "if (!movementsOnly)",
+        "if (movementsOnly || combined)",
+        "await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder, movementFixtureOnly: true);",
+        "if (movementFixtureOnly)",
+        "movement fixture real group receipt and consumed approval",
+        "movement fixture preserves real individual workbook and adds exactly one group audit",
+        "movement fixture clears group selection and export review before movements",
+        "NATIVE PROBE CHECKPOINT: movement fixture published real prior individual and group workbooks",
+        "NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout",
+    ):
+        require("windows_probe", term, "Missing split scenario evidence: "+term)
+    for term in (
+        "-ArgumentList '--movements'",
+        "Native movements probe timed out after 1200 seconds",
+        "Native movements probe failed: $errors",
+        "NATIVE PROBE CHECKPOINT: movement fixture published real prior individual and group workbooks",
+        "NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout",
+    ):
+        require("release", term, "Missing movements scenario gate: "+term)
+    for left, right, markers in (
+        ("elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", "elseif ($env:NATIVE_SCENARIO -eq 'movements') {", (
+            "NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout",
+            "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified",
+            "NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified",
+            "NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified",
+            "NATIVE PROBE CHECKPOINT: group historical site filter verified",
+            "NATIVE PROBE CHECKPOINT: group historical status and movement filters verified",
+            "NATIVE PROBE CHECKPOINT: output junction and ancestor redirection rejected",
+            "NATIVE PROBE CHECKPOINT: group Excel destination-bound approval and stale-path rejection verified",
+            "NATIVE PROBE CHECKPOINT: group Excel durable audit and rollback on audit failure verified",
+            "NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified",
+        )),
+        ("elseif ($env:NATIVE_SCENARIO -eq 'movements') {", "elseif ($env:NATIVE_SCENARIO -eq 'return') {", (
+            "NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout",
+            "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified",
+            "NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified",
+            "NATIVE PROBE CHECKPOINT: movement fixture published real prior individual and group workbooks",
+            "NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified",
+            "NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified",
+            "NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified",
+            "NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified",
+            "NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified",
+        )),
+    ):
+        leg = native.split(left,1)[-1].split(right,1)[0]
+        if left not in native or right not in native or "$process.WaitForExit(1200000)" not in leg:
+            problems.append("Missing bounded native split scenario: "+left)
+        for marker in markers:
+            if ("$output.Contains('" + marker + "')") not in leg:
+                problems.append("Missing required scenario checkpoint: "+marker)
+    if "-ArgumentList '--movements'" in package:
+        problems.append("Movements acceptance belongs before package job")
     require("windows_probe", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified", "Missing empty period workbook checkpoint")
     require("release", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified", "Release must require empty period workbook checkpoint")
     require("windows_probe", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified", "Missing multi-page group selection checkpoint")
@@ -929,7 +989,26 @@ if __name__ == "__main__":
         ("windows_probe", "if (actual != check.Expected)"),
         ("windows_probe", "matched = false;"),
         ("windows_probe", "return matched;"),
-        ("release", "scenario: [primary, bulk, return]"),
+        ("release", "scenario: [primary, bulk, movements, return]"),
+        ("windows_probe", "startup.Args.SequenceEqual(new[] { \"--movements\" }, StringComparer.Ordinal)"),
+        ("windows_probe", "await RunBulkAsync(app, movementsOnly: true);"),
+        ("windows_probe", "startup.Args.SequenceEqual(new[] { \"--bulk-all\" }, StringComparer.Ordinal)"),
+        ("windows_probe", "await RunBulkAsync(app, combined: true);"),
+        ("windows_probe", "if (!movementsOnly)"),
+        ("windows_probe", "if (movementsOnly || combined)"),
+        ("windows_probe", "await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder, movementFixtureOnly: true);"),
+        ("windows_probe", "if (movementFixtureOnly)"),
+        ("windows_probe", "movement fixture real group receipt and consumed approval"),
+        ("windows_probe", "movement fixture preserves real individual workbook and adds exactly one group audit"),
+        ("windows_probe", "movement fixture clears group selection and export review before movements"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: movement fixture published real prior individual and group workbooks"),
+        ("windows_probe", "NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout"),
+        ("release", "-ArgumentList '--movements'"),
+        ("release", "Native movements probe timed out after 1200 seconds"),
+        ("release", "Native movements probe failed: $errors"),
+        ("release", "NATIVE PROBE CHECKPOINT: movement fixture published real prior individual and group workbooks"),
+        ("release", "NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout"),
+        ("release", "elseif ($env:NATIVE_SCENARIO -eq 'movements') {"),
         ("release", "NATIVE_SCENARIO: ${{ matrix.scenario }}"),
         ("release", "needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'bulk') {"),

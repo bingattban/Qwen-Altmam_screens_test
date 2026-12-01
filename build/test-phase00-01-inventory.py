@@ -134,7 +134,7 @@ class Phase01Foundation(unittest.TestCase):
         package = release.split("  package:\n", 1)[1].split("  package-acceptance:\n", 1)[0]
         native = release.split("  native-acceptance:\n", 1)[1].split("  package:\n", 1)[0]
         self.assertIn("needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]", package)
-        self.assertIn("scenario: [primary, bulk, return]", native)
+        self.assertIn("scenario: [primary, bulk, movements, return]", native)
         self.assertNotIn("    needs:", native)
         self.assertNotIn("continue-on-error:", native)
         self.assertNotIn("dotnet publish tests/AlTamam.NativeWindowsProbe/", package)
