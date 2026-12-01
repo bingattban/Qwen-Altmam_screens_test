@@ -37,6 +37,18 @@ internal static class Program
                     await RunBulkAsync(app);
                     Console.WriteLine("NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--movements" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, movementsOnly: true);
+                    Console.WriteLine("NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout");
+                }
+                else if (startup.Args.SequenceEqual(new[] { "--bulk-all" }, StringComparer.Ordinal))
+                {
+                    // Optional connected end-to-end regression, never a substitute
+                    // for either mandatory CI partition.
+                    await RunBulkAsync(app, combined: true);
+                    Console.WriteLine("NATIVE COMBINED BULK PROBE PASS: reports and movements in one fixture");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--return" }, StringComparer.Ordinal))
                 {
                     await RunArchivedReturnAsync(app);
@@ -1033,7 +1045,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1188,16 +1200,27 @@ internal static class Program
                     daily.Rows.Count == 3 && daily.Rows.Count(row => row.IsUnprepared) == 1);
                 Require(daily.Rows.Where(row => !row.IsUnprepared).Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(selectedIds),
                     "group roster readback retains exact selected identities");
-                await RecordProbeOperatorActionAsync(bulkVm, "monthly Excel export");
-                await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);
+                if (!movementsOnly)
+                {
+                    await RecordProbeOperatorActionAsync(bulkVm, "monthly Excel export");
+                    await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);
+                }
+                // Both mandatory partitions use real UI-created persons and
+                // attendance revisions and publish a real individual workbook.
                 await RecordProbeOperatorActionAsync(bulkVm, "individual historical report");
                 await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);
                 await RecordProbeOperatorActionAsync(bulkVm, "group historical report");
-                await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);
-                await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);
-                await ProbeGroupMovementAsync(presenter, bulkVm, db, outputFolder);
-                await ProbeGroupExternalMovementAsync(presenter, bulkVm, db, outputFolder);
-                await ProbeGroupSeparationAsync(presenter, bulkVm, db, outputFolder);
+                if (movementsOnly)
+                    await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder, movementFixtureOnly: true);
+                else
+                    await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);
+                if (movementsOnly || combined)
+                {
+                    await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);
+                    await ProbeGroupMovementAsync(presenter, bulkVm, db, outputFolder);
+                    await ProbeGroupExternalMovementAsync(presenter, bulkVm, db, outputFolder);
+                    await ProbeGroupSeparationAsync(presenter, bulkVm, db, outputFolder);
+                }
                 await bulkVm.LogoutAsync();
                 Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                     daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
@@ -1443,7 +1466,7 @@ internal static class Program
     }
 
     private static async Task ProbeGroupExcelAsync(ContentControl presenter, NativeShellViewModel vm,
-        AlTamamDbContext db, string outputFolder)
+        AlTamamDbContext db, string outputFolder, bool movementFixtureOnly = false)
     {
         TraceStage("group historical report selection");
         string folder = Path.Combine(outputFolder, "individual");
@@ -1498,6 +1521,38 @@ internal static class Program
         Require(excel.Preview is { PersonCount: 2, AttendanceTotal: 1 } &&
             ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm,
             "group preview verifies approved identities and totals: " + excel.Error);
+        if (movementFixtureOnly)
+        {
+            // The movement partition needs genuine prior report files to protect
+            // during later read-only filters. Publish the same selected identities
+            // through the actual bound controls, not fabricated workbook bytes.
+            // The full filter/invalidation/failure suite runs in the bulk leg.
+            await RecordProbeOperatorActionAsync(vm, "movement fixture confirm prior group Excel");
+            long fixtureAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+            ExecuteBoundButton(presenter, excel.ConfirmCommand);
+            await WaitForAsync(() => !excel.IsBusy);
+            Require(excel.Receipt is { SheetCount: 4, PersonCount: 2, AttendanceTotal: 1, MovementTotal: 0, DailyRows: 1 } &&
+                excel.Preview is null && !excel.ConfirmCommand.CanExecute(null),
+                "movement fixture real group receipt and consumed approval: " + excel.Error);
+            string fixtureFile = excel.Receipt!.FilePath;
+            Require(string.Equals(Path.GetDirectoryName(fixtureFile), folder, StringComparison.OrdinalIgnoreCase) &&
+                !prior.ContainsKey(fixtureFile) && File.Exists(fixtureFile) &&
+                Directory.GetFiles(folder).Length == prior.Count + 1 &&
+                Directory.GetFiles(folder, "*.xlsx").Length == 2 &&
+                Directory.GetFiles(folder, "*.part").Length == 0 &&
+                prior.All(pair => File.Exists(pair.Key) &&
+                    Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(pair.Key))) == pair.Value) &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == fixtureAudits + 1,
+                "movement fixture preserves real individual workbook and adds exactly one group audit");
+            await VerifyGroupExportAuditAsync(db, vm.Username, fixtureFile, excel.Receipt!.Fingerprint, 2, 1, 0);
+            ExecuteBoundButton(presenter, excel.CloseCommand);
+            ExecuteBoundButton(presenter, group.CloseCommand);
+            Require(!group.IsOpen && group.Report is null && group.SelectedCount == 0 &&
+                !excel.IsOpen && excel.Preview is null && excel.Receipt is null,
+                "movement fixture clears group selection and export review before movements");
+            Console.WriteLine("NATIVE PROBE CHECKPOINT: movement fixture published real prior individual and group workbooks");
+            return;
+        }
         // Changing approved membership must revoke the already-open export review.
         var removed = chosen.Single(row => row.ServiceNumberA == "923453");
         await WaitForAsync(() => FindVisible<Button>(presenter, button =>
