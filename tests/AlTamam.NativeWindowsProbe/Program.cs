@@ -300,6 +300,28 @@ internal static class Program
         Console.WriteLine("NATIVE PROBE CHECKPOINT: settings template, canonical overview and encrypted integrity verified");
     }
 
+    // Test-only independent readback. Open one fresh encrypted connection per
+    // logical assertion instead of repeating SQLCipher key setup for each count.
+    // No pooling, cached results, application changes, or skipped SQL checks.
+    private static async Task<bool> CountsMatchAsync(AlTamamDbContext db,
+        params (string Sql, long Expected)[] checks)
+    {
+        using var connection = db.CreateOpenConnection();
+        using var command = connection.CreateCommand();
+        bool matched = true;
+        foreach (var check in checks)
+        {
+            command.CommandText = check.Sql;
+            long actual = Convert.ToInt64(await command.ExecuteScalarAsync());
+            if (actual != check.Expected)
+            {
+                Console.Error.WriteLine($"NATIVE PROBE COUNT MISMATCH: expected {check.Expected}, actual {actual}; {check.Sql}");
+                matched = false;
+            }
+        }
+        return matched;
+    }
+
     private static async Task<long> CountAsync(AlTamamDbContext db, string sql)
     {
         using var connection = db.CreateOpenConnection();
@@ -2401,11 +2423,12 @@ internal static class Program
             }, actor, CancellationToken.None);
             Require(separationReceipt.Success, "return fixture canonical prior separation committed: " + separationReceipt.MessageAr);
             await historicalServices.RevokeSessionAsync(actor.SessionNonce);
-            Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE ActiveFlag=0 AND OrganizationalStatus=3;") == 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=3;") == 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT';") == 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NOT NULL;") == 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
+            Require(await CountsMatchAsync(db,
+                    ("SELECT COUNT(*) FROM Persons WHERE ActiveFlag=0 AND OrganizationalStatus=3;", 1),
+                    ("SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=3;", 1),
+                    ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT';", 1),
+                    ("SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NOT NULL;", 1),
+                    ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0)),
                 "return fixture independent prior movement attendance and closed assignment readback");
             TraceStage("return fixture prior day verified; real current-day native login");
             var services = new BridgeSharedServices(db);
@@ -2471,16 +2494,17 @@ internal static class Program
                 await WaitForAsync(() => !returned.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
                     admin.Rows.Count == 1 && admin.Rows.Single().Active);
                 Require(admin.Rows.Single().PersonId == originalId &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE ActiveFlag=1 AND OrganizationalStatus=1;") == 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory;") == 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NULL AND SiteId='SITE-UNSPECIFIED';") == 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NOT NULL;") == 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=3;") == 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=4;") == 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE PersonId=(SELECT PersonId FROM Persons WHERE CurrentServiceNumberA='923461');") == 2 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT';") == 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_RETURN';") == 1,
+                    await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM Persons;", 1),
+                        ("SELECT COUNT(*) FROM Persons WHERE ActiveFlag=1 AND OrganizationalStatus=1;", 1),
+                        ("SELECT COUNT(*) FROM PersonIdentityHistory;", 1),
+                        ("SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NULL AND SiteId='SITE-UNSPECIFIED';", 1),
+                        ("SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NOT NULL;", 1),
+                        ("SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=3;", 1),
+                        ("SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=4;", 1),
+                        ("SELECT COUNT(*) FROM PersonnelMovements WHERE PersonId=(SELECT PersonId FROM Persons WHERE CurrentServiceNumberA='923461');", 2),
+                        ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT';", 1),
+                        ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_RETURN';", 1)),
                     "return independent SQLCipher readback verifies same person assignments movements attendance and one audit");
                 // Keep any unexpected export strictly inside this disposable fixture.
                 Require(OutputDirectorySettings.IsSafeDirectory(outputFolder, db.DatabasePath, out var safe) &&
@@ -2540,9 +2564,10 @@ internal static class Program
                 ExecuteBoundButton(presenter, excel.CloseCommand);
                 ExecuteBoundButton(presenter, group.CloseCommand);
                 Require(!group.IsOpen && group.SelectedCount == 0 && !excel.IsOpen &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+                    await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", audits),
+                        ("SELECT COUNT(*) FROM PersonnelMovements;", 2),
+                        ("SELECT COUNT(*) FROM AttendanceRecords;", 1)) &&
                     !Directory.EnumerateFiles(outputFolder, "*", SearchOption.AllDirectories).Any(),
                     "return group reads and previews preserve durable records and audit");
                 await ProbeEmptyGroupWorkbookAsync(presenter, vm, db, outputFolder, originalId, priorDate);
@@ -2660,10 +2685,11 @@ internal static class Program
                 }
             }
         }
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons;", 1),
+                ("SELECT COUNT(*) FROM PersonnelMovements;", 2),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", 1),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits + 1)),
             "empty period export preserves SQLCipher person attendance movement and adds one audit");
         await VerifyGroupExportAuditAsync(db, vm.Username, file, excel.Receipt!.Fingerprint, 1, 0, 0);
         ExecuteBoundButton(presenter, excel.CloseCommand);
@@ -2716,9 +2742,10 @@ internal static class Program
             }
             transaction.Commit();
         }
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 102 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId LIKE 'PER-PAGING-%';") == 101 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE PersonId LIKE 'PER-PAGING-%' AND ValidToLocalDate IS NULL;") == 101,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons;", 102),
+                ("SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId LIKE 'PER-PAGING-%';", 101),
+                ("SELECT COUNT(*) FROM PersonAssignments WHERE PersonId LIKE 'PER-PAGING-%' AND ValidToLocalDate IS NULL;", 101)),
             "paging fixture has 102 genuine encrypted roster records with 101 synthetic identities");
         await RecordProbeOperatorActionAsync(vm, "multi-page native group selection");
         var admin = vm.Administration;
@@ -2830,10 +2857,11 @@ internal static class Program
             "paging fresh report after off-page removal excludes removed identity");
         ExecuteBoundButton(presenter, group.CloseCommand);
         Require(!group.IsOpen && group.SelectedCount == 0 && group.Report is null && !excel.IsOpen &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 102 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons;", 102),
+                ("SELECT COUNT(*) FROM PersonnelMovements;", 2),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", 1),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits)) &&
             Directory.GetFiles(outputFolder).Length == priorFiles.Count &&
             priorFiles.All(entry => File.Exists(entry.Key) &&
                 Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(entry.Key))) == entry.Value),

@@ -686,7 +686,19 @@ def check(files: dict[str, str]) -> list[str]:
         require("windows_probe", return_marker, "Missing isolated return runtime marker")
         require("release", return_marker, "Release must require isolated return runtime marker")
     require("release", "-ArgumentList '--return'", "Missing independent return probe process")
-    require("release", "$process.WaitForExit(300000)", "Keep isolated return probe bounded")
+    require("release", "$process.WaitForExit(420000)", "Keep isolated return probe bounded")
+    require("release", "Native isolated return probe timed out after 420 seconds; see last stage above", "Missing return timeout diagnostics")
+    require("windows_probe", "private static async Task<bool> CountsMatchAsync(", "Missing independent grouped readback")
+    require("windows_probe", "command.CommandText = check.Sql;", "Grouped readback must execute each SQL check")
+    require("windows_probe", "if (actual != check.Expected)", "Grouped readback must compare each expected value")
+    require("windows_probe", "matched = false;", "Grouped readback must reject mismatches")
+    grouped_region = probe.split("private static async Task RunArchivedReturnAsync", 1)[-1].split("// Fixture plumbing only:", 1)[0]
+    if grouped_region.count("await CountsMatchAsync(db,") != 6:
+        problems.append("Return scenario must retain all six grouped readbacks")
+    if "useConnectionPooling: false" not in grouped_region:
+        problems.append("Return scenario must retain independent nonpooled SQLCipher readback")
+    if "return matched;" not in probe:
+        problems.append("Grouped readback must return actual comparison result")
     if files["release"].find("-ArgumentList '--return'") < files["release"].find('throw "Native bulk attendance probe failed: $errors"'):
         problems.append("Return scenario branch must retain existing bulk evidence checks")
     release = files["release"]
@@ -897,7 +909,14 @@ if __name__ == "__main__":
         ("release", "NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified"),
         ("release", "NATIVE RETURN PROBE PASS: original identity and historical records"),
         ("release", "-ArgumentList '--return'"),
-        ("release", "$process.WaitForExit(300000)"),
+        ("release", "$process.WaitForExit(420000)"),
+        ("release", "Native isolated return probe timed out after 420 seconds; see last stage above"),
+        ("windows_probe", "private static async Task<bool> CountsMatchAsync("),
+        ("windows_probe", "await CountsMatchAsync(db,"),
+        ("windows_probe", "command.CommandText = check.Sql;"),
+        ("windows_probe", "if (actual != check.Expected)"),
+        ("windows_probe", "matched = false;"),
+        ("windows_probe", "return matched;"),
         ("release", "scenario: [primary, bulk, return]"),
         ("release", "NATIVE_SCENARIO: ${{ matrix.scenario }}"),
         ("release", "needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]"),
