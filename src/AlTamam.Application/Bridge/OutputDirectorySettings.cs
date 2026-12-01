@@ -60,6 +60,10 @@ public sealed class OutputDirectorySettings
             DriveType driveType=new DriveInfo(root).DriveType;
             if(driveType is DriveType.Network or DriveType.NoRootDirectory
                 or DriveType.CDRom or DriveType.Unknown)return false;
+            // A local drive letter and a lexical path are not sufficient:
+            // a junction/symbolic link at ANY existing ancestor can redirect
+            // output to another directory, including the live database.
+            if (HasReparseDirectoryAncestor(folder)) return false;
             var dbFolder=Path.TrimEndingDirectorySeparator(
                 Path.GetDirectoryName(Path.GetFullPath(databasePath)) ?? "");
             // Keep exports out of the live SQLCipher database directory and its descendants.
@@ -75,6 +79,19 @@ public sealed class OutputDirectorySettings
         catch(System.Security.SecurityException){return false;}
     }
 
+    private static bool HasReparseDirectoryAncestor(string folder)
+    {
+        for (DirectoryInfo? directory = new DirectoryInfo(folder);
+             directory is not null; directory = directory.Parent)
+        {
+            var attributes = File.GetAttributes(directory.FullName);
+            if ((attributes & FileAttributes.Directory) == 0 ||
+                (attributes & FileAttributes.ReparsePoint) != 0)
+                return true;
+        }
+        return false;
+    }
+
     public async Task<BridgeResponse> SaveAsync(string? requested,BridgePrincipal actor,CancellationToken ct)
     {
         if(!IsSafeDirectory(requested,_db.DatabasePath,out string folder))
@@ -82,6 +99,10 @@ public sealed class OutputDirectorySettings
                 "هذا المسار غير صالح أو غير متاح، يُرجى تحديد مسار سليم وصحيح. يجب اختيار مجلد محلي موجود خارج مجلد قاعدة البيانات، وليس مسار شبكة.");
         try
         {
+            // Recheck before the first filesystem write; never probe a rejected path.
+            if (!IsSafeDirectory(folder,_db.DatabasePath,out _))
+                return BridgeHelpers.Error(BridgeErrorCodes.ValidationError,
+                    "لا يمكن استخدام مجلد يعيد توجيه مسار الحفظ.");
             // A real create-and-delete probe detects a disconnected, read-only or full drive.
             string probe=Path.Combine(folder,".altamam-write-check-"+Guid.NewGuid().ToString("N"));
             using(var file=new FileStream(probe,FileMode.CreateNew,FileAccess.Write,FileShare.None,

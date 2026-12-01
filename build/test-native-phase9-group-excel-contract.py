@@ -10,6 +10,7 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parent.parent
 FILES = {
     "source": "src/AlTamam.Application/Bridge/PersonnelGroupExcelExportService.cs",
+    "output": "src/AlTamam.Application/Bridge/OutputDirectorySettings.cs",
     "workbook": "src/AlTamam.Application/Bridge/PersonnelGroupExcelWorkbook.cs",
     "contracts": "src/AlTamam.NativePresentation/NativePersonnelGroupExcelContracts.cs",
     "vm": "src/AlTamam.NativePresentation/NativePersonnelGroupExcelViewModel.cs",
@@ -24,6 +25,13 @@ FILES = {
 TEXT = {k:(ROOT/p).read_text(encoding="utf-8") for k,p in FILES.items()}
 COMMAND = "python build/test-native-phase9-group-excel-contract.py"
 NEEDED = {
+    "output": (
+        "if (HasReparseDirectoryAncestor(folder)) return false;",
+        "directory = directory.Parent",
+        "File.GetAttributes(directory.FullName)",
+        "(attributes & FileAttributes.ReparsePoint) != 0",
+        "if (!IsSafeDirectory(folder,_db.DatabasePath,out _))",
+    ),
     "source": (
         "private readonly PersonnelReportService _canonical = new(database);", # Canonical original source only
         ".ReportAsync(Page(input, page), ct)",
@@ -194,6 +202,11 @@ if __name__ == "__main__":
         ("source","await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);"),
         ("source","await RequireSameFolderAsync(Path.GetDirectoryName(path)!, token).ConfigureAwait(false);"),
         ("source","Group export destination changed after approval."),
+        ("output","if (HasReparseDirectoryAncestor(folder)) return false;"),
+        ("output","directory = directory.Parent"),
+        ("output","File.GetAttributes(directory.FullName)"),
+        ("output","(attributes & FileAttributes.ReparsePoint) != 0"),
+        ("output","if (!IsSafeDirectory(folder,_db.DatabasePath,out _))"),
         ("source","Fingerprint(current)"),
         ("workbook",'"inlineStr"'),
         ("workbook",'"rightToLeft","1"'),
