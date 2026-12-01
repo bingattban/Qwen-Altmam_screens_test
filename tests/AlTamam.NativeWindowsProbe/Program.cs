@@ -37,6 +37,11 @@ internal static class Program
                     await RunBulkAsync(app);
                     Console.WriteLine("NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--return" }, StringComparer.Ordinal))
+                {
+                    await RunArchivedReturnAsync(app);
+                    Console.WriteLine("NATIVE RETURN PROBE PASS: original identity and historical records");
+                }
                 else if (startup.Args.Length == 0)
                 {
                     await RunAsync(app);
@@ -2301,6 +2306,253 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
             "separation report preserves durable movements attendance audits and prior files");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified");
+    }
+
+    // A previous business day exists only in this isolated encrypted fixture.
+    // The production adapter and the UI below still use the actual system date.
+    private sealed class PriorReturnFixtureClock : TimeProvider
+    {
+        private readonly TimeSpan _offset =
+            new DateTimeOffset(DateTime.Today.AddDays(-1).AddHours(10)).ToUniversalTime() - DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + _offset;
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Local;
+    }
+
+    private static string RequiredReturnFixtureText(BridgeResponse response, string key, string stage)
+    {
+        if (!response.Success || response.Data is not System.Text.Json.Nodes.JsonObject data ||
+            data[key] is not System.Text.Json.Nodes.JsonValue value ||
+            !value.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text))
+            throw new InvalidDataException(stage + ": missing canonical response field " + key);
+        return text;
+    }
+
+    private static async Task RunArchivedReturnAsync(System.Windows.Application app)
+    {
+        foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri("/AlTamam.NativeDesktop.Pilot;component/" + dictionary, UriKind.Relative)
+            });
+        string folder = Path.Combine(Path.GetTempPath(), "altamam-native-return-probe-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string dataFolder = Directory.CreateDirectory(Path.Combine(folder, "data")).FullName;
+            string outputFolder = Directory.CreateDirectory(Path.Combine(folder, "reports")).FullName;
+            using var db = new AlTamamDbContext(Path.Combine(dataFolder, "fixture.db"),
+                Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), useConnectionPooling: false);
+            await db.InitializeAsync();
+            var historicalClock = new PriorReturnFixtureClock();
+            var historicalServices = new BridgeSharedServices(db, historicalClock);
+            const string username = "return-founder", number = "923461", name = "فرد العودة الاختباري";
+            const string site = "SITE-UNSPECIFIED";
+            string secret = "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+            string priorDate = historicalClock.GetLocalNow().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string today = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            Require(string.CompareOrdinal(priorDate, today) < 0, "return fixture business day is strictly historical");
+            TraceStage("return fixture canonical historical provisioning");
+            Require((await historicalServices.ProvisionFirstAdministratorAsync(username, secret, CancellationToken.None)).Success,
+                "return fixture historical founder provisioned");
+            var (principal, failure) = await historicalServices.AuthenticateAsync(username, secret, CancellationToken.None);
+            Require(principal is not null && failure is null && principal.Role == UserRole.GeneralAdministration,
+                "return fixture real historical administrator authenticated");
+            var actor = principal!;
+            var roster = new PersonRosterService(db, historicalClock);
+            var created = await roster.CreatePersonAsync(actor.UserId, actor.Username, new System.Text.Json.Nodes.JsonObject
+            {
+                ["visibleName"] = name, ["serviceNumberA"] = number, ["siteId"] = site,
+                ["firstRecordedLocalDate"] = priorDate, ["operationId"] = Guid.NewGuid().ToString("N")
+            }, CancellationToken.None);
+            Require(created.Success && created.Data is System.Text.Json.Nodes.JsonObject,
+                "return fixture canonical historical person creation: " + created.MessageAr);
+            string originalId = RequiredReturnFixtureText(created, "personId", "historical person creation");
+            var attendance = new AttendanceCommitService(db, historicalClock);
+            var attendancePreview = await attendance.PreviewAsync(new System.Text.Json.Nodes.JsonObject
+            {
+                ["businessDate"] = priorDate, ["siteId"] = site, ["statusId"] = "STS-ABSENT",
+                ["mode"] = "initial", ["personIds"] = new System.Text.Json.Nodes.JsonArray(System.Text.Json.Nodes.JsonValue.Create(originalId))
+            }, actor, CancellationToken.None);
+            Require(attendancePreview.Success && attendancePreview.Data is System.Text.Json.Nodes.JsonObject,
+                "return fixture canonical prior attendance preview: " + attendancePreview.MessageAr);
+            var attendanceReceipt = await attendance.CommitAsync(new System.Text.Json.Nodes.JsonObject
+            {
+                ["previewToken"] = RequiredReturnFixtureText(attendancePreview, "previewToken", "historical attendance preview"),
+                ["operationId"] = Guid.NewGuid().ToString("N")
+            }, actor, revise: false, CancellationToken.None);
+            Require(attendanceReceipt.Success, "return fixture canonical prior attendance committed: " + attendanceReceipt.MessageAr);
+            var separation = new PersonnelSeparationService(db, historicalClock);
+            var separationPreview = await separation.PreviewAsync(new System.Text.Json.Nodes.JsonObject
+            {
+                ["personId"] = originalId, ["reason"] = "فصل تاريخي اختباري موثق", ["businessDate"] = priorDate
+            }, actor, CancellationToken.None);
+            Require(separationPreview.Success && separationPreview.Data is System.Text.Json.Nodes.JsonObject,
+                "return fixture canonical prior separation preview: " + separationPreview.MessageAr);
+            await Task.Delay(TimeSpan.FromSeconds(6));
+            var separationReceipt = await separation.CommitAsync(new System.Text.Json.Nodes.JsonObject
+            {
+                ["previewToken"] = RequiredReturnFixtureText(separationPreview, "previewToken", "historical separation preview"),
+                ["operationId"] = Guid.NewGuid().ToString("N")
+            }, actor, CancellationToken.None);
+            Require(separationReceipt.Success, "return fixture canonical prior separation committed: " + separationReceipt.MessageAr);
+            await historicalServices.RevokeSessionAsync(actor.SessionNonce);
+            Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE ActiveFlag=0 AND OrganizationalStatus=3;") == 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=3;") == 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT';") == 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NOT NULL;") == 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
+                "return fixture independent prior movement attendance and closed assignment readback");
+            TraceStage("return fixture prior day verified; real current-day native login");
+            var services = new BridgeSharedServices(db);
+            var vm = new NativeShellViewModel();
+            await vm.InitializeAuthenticationAsync(new FixtureBackend(services));
+            var operations = new NativeOperationDrainGate();
+            vm.AttachDashboardReader(new NativeSqlCipherDashboardReader(services, db, operations));
+            var presenter = new ContentControl { DataContext = vm };
+            presenter.SetBinding(ContentControl.ContentProperty, new Binding(nameof(NativeShellViewModel.CurrentPage))
+            { Mode = BindingMode.OneWay });
+            var window = new Window { Width = 1200, Height = 760, Content = presenter,
+                FlowDirection = FlowDirection.RightToLeft, DataContext = vm };
+            try
+            {
+                Require(await vm.LoginAsync(username, secret) && vm.IsAuthenticated &&
+                    vm.ActiveRole == UserRole.GeneralAdministration, "return fixture actual native current-day login");
+                window.Show();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                await RecordProbeOperatorActionAsync(vm, "return archived identity directory");
+                vm.NavigateCommand.Execute(NativeScreen.Administration);
+                var admin = vm.Administration;
+                await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading &&
+                    FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+                await admin.SelectStatusAsync(0);
+                await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 1);
+                var archived = admin.Rows.Single();
+                Require(archived.PersonId == originalId && archived.ServiceNumberA == number &&
+                    !archived.Active && archived.StatusName == "مفصول", "return native roster displays original historical identity");
+                var grid = (DataGrid)FindVisual<NativePersonnelDirectoryView>(presenter)!.FindName("PersonnelGrid");
+                grid.SelectedItem = archived;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                ExecuteBoundButton(presenter, admin.OpenArchivedReturnCommand);
+                var returned = admin.Return;
+                await WaitForAsync(() => returned.IsOpen &&
+                    FindVisible<ComboBox>(presenter, field => System.Windows.Automation.AutomationProperties.GetName(field) ==
+                        "الموقع الذي سيعاد إليه الفرد") is not null);
+                var target = FindVisible<ComboBox>(presenter, field =>
+                    System.Windows.Automation.AutomationProperties.GetName(field) == "الموقع الذي سيعاد إليه الفرد")!;
+                target.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, site);
+                target.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+                ExecuteBoundButton(presenter, returned.PreviewCommand);
+                await WaitForAsync(() => !returned.IsBusy);
+                Require(returned.Preview is { } preview && !returned.HasNumberConflict &&
+                    preview.Draft.PersonId == originalId && preview.BusinessDate == today &&
+                    preview.Candidates.Count == 1 && preview.Candidates.Single().ExitDate == priorDate &&
+                    preview.Candidates.Single().PersonId == originalId && !returned.ConfirmCommand.CanExecute(null) &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 1,
+                    "return preview matches earlier exit and cannot write before identity acknowledgement: " + returned.Error);
+                var identity = FindVisible<CheckBox>(presenter, field =>
+                    System.Windows.Automation.AutomationProperties.GetName(field) == "إقرار صريح بمطابقة هوية الفرد المؤرشف")!;
+                Require(identity is { IsEnabled: true }, "return explicit acknowledgement control enabled");
+                identity.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+                identity.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+                Require(returned.IdentityConfirmed && returned.CanConfirm, "return explicit same-human acknowledgement required");
+                ExecuteBoundButton(presenter, returned.ConfirmCommand);
+                await WaitForAsync(() => !returned.IsBusy);
+                Require(returned.Receipt is { Returned: true } && returned.Receipt.PersonId == originalId &&
+                    returned.Receipt.SiteId == site && returned.Receipt.BusinessDate == today &&
+                    returned.Receipt.Revision == archived.Revision + 1 && !returned.HasUnverifiedCommit &&
+                    !returned.ConfirmCommand.CanExecute(null),
+                    "return canonical current-day receipt preserves original identity and is single-use: " + returned.Error);
+                ExecuteBoundButton(presenter, returned.CloseCommand);
+                await WaitForAsync(() => !returned.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
+                    admin.Rows.Count == 1 && admin.Rows.Single().Active);
+                Require(admin.Rows.Single().PersonId == originalId &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE ActiveFlag=1 AND OrganizationalStatus=1;") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory;") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NULL AND SiteId='SITE-UNSPECIFIED';") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NOT NULL;") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=3;") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=4;") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE PersonId=(SELECT PersonId FROM Persons WHERE CurrentServiceNumberA='923461');") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT';") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_RETURN';") == 1,
+                    "return independent SQLCipher readback verifies same person assignments movements attendance and one audit");
+                // Keep any unexpected export strictly inside this disposable fixture.
+                Require(OutputDirectorySettings.IsSafeDirectory(outputFolder, db.DatabasePath, out var safe) &&
+                    string.Equals(safe, outputFolder, StringComparison.OrdinalIgnoreCase), "return isolated output destination");
+                using (var connection = db.CreateOpenConnection())
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = """
+                        INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc)
+                        VALUES('PreferredBackupDirectory',$folder,$now)
+                        ON CONFLICT(SettingKey) DO UPDATE SET SettingValue=excluded.SettingValue,UpdatedAtUtc=excluded.UpdatedAtUtc;
+                        """;
+                    command.Parameters.AddWithValue("$folder", outputFolder);
+                    command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+                    await command.ExecuteNonQueryAsync();
+                }
+                Require(string.Equals(await new OutputDirectorySettings(db).GetAsync(), outputFolder, StringComparison.OrdinalIgnoreCase),
+                    "return report preview uses isolated destination");
+                await RecordProbeOperatorActionAsync(vm, "return historical group report");
+                ExecuteBoundButton(presenter, admin.OpenGroupReportCommand);
+                var group = admin.GroupReport;
+                var excel = group.Excel;
+                await WaitForAsync(() => group.IsOpen && !group.IsLoading &&
+                    FindVisible<NativePersonnelGroupReportView>(presenter, _ => true) is not null);
+                var picker = (ListBox)FindVisible<NativePersonnelGroupReportView>(presenter, _ => true)!.FindName("GroupPeopleSelector");
+                picker.SelectedItems.Add(group.CandidateRows.Single(person => person.PersonId == originalId));
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                ExecuteBoundButton(presenter, group.AddPageSelectionCommand);
+                ExecuteBoundButton(presenter, group.RunCommand);
+                await WaitForAsync(() => !group.IsLoading);
+                Require(group.Report is { PersonCount: 1, AttendanceTotal: 1, MovementTotal: 2 } &&
+                    group.Report.PersonIds.SequenceEqual(new[] { originalId }) &&
+                    group.Report.Persons.Single() is { Active: true, OrganizationalStatus: 1, AttendanceTotal: 1, MovementTotal: 2 },
+                    "return historical report reconciles prior separation and successful return on same identity: " + group.ErrorMessage);
+                long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                var filter = FindVisible<ComboBox>(presenter, field =>
+                    System.Windows.Automation.AutomationProperties.GetName(field) == "تصفية حركات التقرير الجماعي")!;
+                foreach (int type in new[] { 3, 4 })
+                {
+                    TraceStage($"return historical filter {type}");
+                    filter.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, type);
+                    filter.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+                    Require(group.Report is null && excel.Preview is null && !excel.ConfirmCommand.CanExecute(null),
+                        "return filter invalidates stale report and export");
+                    ExecuteBoundButton(presenter, group.RunCommand);
+                    await WaitForAsync(() => !group.IsLoading);
+                    Require(group.Report is { PersonCount: 1, AttendanceTotal: 1, MovementTotal: 1 } &&
+                        group.Report.MovementType == type && group.Report.PersonIds.SequenceEqual(new[] { originalId }),
+                        "return and separation filters each include one real movement: " + group.ErrorMessage);
+                    ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+                    await WaitForAsync(() => !excel.IsBusy);
+                    Require(excel.Preview is { PersonCount: 1, AttendanceTotal: 1, MovementTotal: 1 } &&
+                        excel.Preview.MovementType == type && excel.Preview.PersonIds.SequenceEqual(new[] { originalId }) &&
+                        excel.CanConfirm && !Directory.EnumerateFiles(outputFolder, "*", SearchOption.AllDirectories).Any(),
+                        "return positive Excel previews reconcile both movement types without writing");
+                }
+                ExecuteBoundButton(presenter, excel.CloseCommand);
+                ExecuteBoundButton(presenter, group.CloseCommand);
+                Require(!group.IsOpen && group.SelectedCount == 0 && !excel.IsOpen &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+                    !Directory.EnumerateFiles(outputFolder, "*", SearchOption.AllDirectories).Any(),
+                    "return group reads and previews preserve durable records and audit");
+                await vm.LogoutAsync();
+                Require(!vm.IsAuthenticated && !admin.IsDataConnected && admin.Rows.Count == 0 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
+                    "return isolated probe verifies durable logout");
+                Console.WriteLine("NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified");
+            }
+            finally
+            {
+                window.Close();
+                await operations.StopAndDrainAsync();
+            }
+        }
+        finally { Directory.Delete(folder, recursive: true); }
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes

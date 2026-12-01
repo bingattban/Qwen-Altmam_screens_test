@@ -560,6 +560,23 @@ def check(files: dict[str, str]) -> list[str]:
         "separation and absent return type filters reconcile actual historical movement",
         "separation Excel preview reconciles actual separation and rejected return",
         "separation report preserves durable movements attendance audits and prior files",
+        "await RunArchivedReturnAsync(app);",
+        "response.Data is not System.Text.Json.Nodes.JsonObject data",
+        "!value.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text)",
+        "RequiredReturnFixtureText(created, \"personId\", \"historical person creation\")",
+        "RequiredReturnFixtureText(attendancePreview, \"previewToken\", \"historical attendance preview\")",
+        "RequiredReturnFixtureText(separationPreview, \"previewToken\", \"historical separation preview\")",
+        "return fixture canonical prior attendance committed",
+        "return fixture canonical prior separation committed",
+        "return fixture independent prior movement attendance and closed assignment readback",
+        "return preview matches earlier exit and cannot write before identity acknowledgement",
+        "return canonical current-day receipt preserves original identity and is single-use",
+        "return independent SQLCipher readback verifies same person assignments movements attendance and one audit",
+        "return historical report reconciles prior separation and successful return on same identity",
+        "return and separation filters each include one real movement",
+        "return positive Excel previews reconcile both movement types without writing",
+        "return group reads and previews preserve durable records and audit",
+        "return isolated probe verifies durable logout",
         "fresh filtered group preview creates no files",
         "group Excel verified four-sheet receipt and single-use review",
         "group Excel preserves every prior file and publishes no partial",
@@ -624,6 +641,13 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified"
     require("windows_probe", marker, "Missing populated separation runtime marker")
     require("release", marker, "Release must require populated separation runtime marker")
+    for return_marker in ("NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified", "NATIVE RETURN PROBE PASS: original identity and historical records"):
+        require("windows_probe", return_marker, "Missing isolated return runtime marker")
+        require("release", return_marker, "Release must require isolated return runtime marker")
+    require("release", "-ArgumentList '--return'", "Missing independent return probe process")
+    require("release", "$process.WaitForExit(300000)", "Keep isolated return probe bounded")
+    if files["release"].find("-ArgumentList '--return'") < files["release"].find('throw "Native bulk attendance probe failed: $errors"'):
+        problems.append("Return gate must follow the existing bulk gate")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -745,6 +769,28 @@ if __name__ == "__main__":
         ("windows_probe", "separation report preserves durable movements attendance audits and prior files"),
         ("windows_probe", "NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified"),
         ("release", "NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified"),
+        ("windows_probe", "await RunArchivedReturnAsync(app);"),
+        ("windows_probe", "response.Data is not System.Text.Json.Nodes.JsonObject data"),
+        ("windows_probe", "!value.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text)"),
+        ("windows_probe", "RequiredReturnFixtureText(created, \"personId\", \"historical person creation\")"),
+        ("windows_probe", "RequiredReturnFixtureText(attendancePreview, \"previewToken\", \"historical attendance preview\")"),
+        ("windows_probe", "RequiredReturnFixtureText(separationPreview, \"previewToken\", \"historical separation preview\")"),
+        ("windows_probe", "return fixture canonical prior attendance committed"),
+        ("windows_probe", "return fixture canonical prior separation committed"),
+        ("windows_probe", "return fixture independent prior movement attendance and closed assignment readback"),
+        ("windows_probe", "return preview matches earlier exit and cannot write before identity acknowledgement"),
+        ("windows_probe", "return canonical current-day receipt preserves original identity and is single-use"),
+        ("windows_probe", "return independent SQLCipher readback verifies same person assignments movements attendance and one audit"),
+        ("windows_probe", "return historical report reconciles prior separation and successful return on same identity"),
+        ("windows_probe", "return and separation filters each include one real movement"),
+        ("windows_probe", "return positive Excel previews reconcile both movement types without writing"),
+        ("windows_probe", "return group reads and previews preserve durable records and audit"),
+        ("windows_probe", "return isolated probe verifies durable logout"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified"),
+        ("release", "NATIVE RETURN PROBE PASS: original identity and historical records"),
+        ("release", "-ArgumentList '--return'"),
+        ("release", "$process.WaitForExit(300000)"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),
         ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),
