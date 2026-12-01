@@ -58,6 +58,23 @@ def validate(core: str, release: str) -> list[str]:
         issues.append("Release full tests must run in parallel with preflight")
     if 'shard: [r01-config, r01-excel, r01-ops, r01-other, bridge-heavy, bridge-light, performance, security, other]' not in build_test or '--filter "$filter"' not in build_test:
         issues.append("Release must execute nine exhaustive, disjoint FQN shards")
+    # Scope the build to its own shard job, not the independent UI job.
+    shard_job = build_test.split("  webview-e2e:\n", 1)[0]
+    expected_build = "      - name: Restore / Build\n        shell: pwsh\n        run: |\n          # Only 'other' runs the additional integration and unit projects.\n          # All remaining shards compile their exact test project and its\n          # transitive project references on a fresh runner, never cached binaries.\n          if ('${{ matrix.shard }}' -eq 'other') {\n            $target = 'AlTamam.slnx'\n          }\n          else {\n            $target = 'tests/AlTamam.Tests/AlTamam.Tests.csproj'\n          }\n          dotnet restore $target\n          if ($LASTEXITCODE -ne 0) { throw \"Release shard restore failed: $target\" }\n          dotnet build $target -c $env:CONFIGURATION --no-restore\n          if ($LASTEXITCODE -ne 0) { throw \"Release shard build failed: $target\" }"
+    if shard_job.count(expected_build) != 1:
+        issues.append("Release shard must build its exact test target, retain the full other build and fail immediately on restore/build errors")
+    if shard_job.count("dotnet restore ") != 1 or shard_job.count("dotnet build ") != 1:
+        issues.append("Release shard must restore and build exactly once")
+    if "--no-dependencies" in shard_job or "--no-project-references" in shard_job:
+        issues.append("Release shard must compile transitive project dependencies")
+    ui_job = release.split("  webview-e2e:\n", 1)[-1].split("  verify-full-test-shards:\n", 1)[0]
+    if "dotnet restore AlTamam.slnx" not in ui_job or "dotnet build AlTamam.slnx -c Release --no-restore" not in ui_job:
+        issues.append("Independent UI acceptance must retain the full solution build")
+    for project in ("AlTamam.IntegrationTests", "AlTamam.UnitTests"):
+        command = f"dotnet test tests/{project}/{project}.csproj -c $env:CONFIGURATION --no-build --no-restore"
+        suite = re.findall(r"(?m)^      - name: [^\n]+\n        if: matrix\.shard == 'other'\n        run: >\n          " + re.escape(command) + r"$", shard_job)
+        if len(suite) != 1:
+            issues.append("Independent extra suite must run exactly once on full-build other shard: " + project)
     if "  package:\n" not in release:
         issues.append("Release x86/x64 packaging matrix is missing")
     else:
@@ -119,6 +136,18 @@ def self_test(core: str, release: str) -> None:
                for x in validate(broken_phase02, release))
     broken_release = release.replace("    needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]", "    needs: build-test", 1)
     assert any("MUST depend on green preflight" in x for x in validate(core, broken_release))
+    for old, new, diagnostic in (
+        ("$target = 'AlTamam.slnx'", "$target = 'tests/AlTamam.Tests/AlTamam.Tests.csproj'", "Release shard must build its exact test target"),
+        ("$target = 'tests/AlTamam.Tests/AlTamam.Tests.csproj'", "$target = 'AlTamam.slnx'", "Release shard must build its exact test target"),
+        ("if ($LASTEXITCODE -ne 0) { throw \"Release shard restore failed: $target\" }", "# ignored restore failure", "Release shard must build its exact test target"),
+        ("if ($LASTEXITCODE -ne 0) { throw \"Release shard build failed: $target\" }", "# ignored build failure", "Release shard must build its exact test target"),
+        ("dotnet build $target -c $env:CONFIGURATION --no-restore", "dotnet build $target -c $env:CONFIGURATION --no-restore --no-dependencies", "compile transitive project dependencies"),
+        ("dotnet build AlTamam.slnx -c Release --no-restore", "dotnet build tests/AlTamam.Tests/AlTamam.Tests.csproj -c Release --no-restore", "Independent UI acceptance must retain"),
+        ("dotnet test tests/AlTamam.UnitTests/AlTamam.UnitTests.csproj -c $env:CONFIGURATION --no-build --no-restore", "dotnet test tests/AlTamam.UnitTests/AlTamam.UnitTests.csproj -c $env:CONFIGURATION", "Independent extra suite must run exactly once"),
+    ):
+        broken = release.replace(old, new, 1)
+        assert broken != release, "Missing targeted-build mutation anchor: " + old
+        assert any(diagnostic in issue for issue in validate(core, broken)), diagnostic
     unsafe = release.replace("compression-level: 0", "compression-level: 6", 1)
     assert any("redundant compression" in x for x in validate(core, unsafe))
 
