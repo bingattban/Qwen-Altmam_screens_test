@@ -39,6 +39,6 @@ workflow=(ROOT/".github/workflows/windows-release.yml").read_text(encoding="utf-
 assert "shard: [r01-config, r01-excel, r01-ops, r01-other, bridge-heavy, bridge-light, performance, security, other]" in workflow
 assert "python3 build/verify-release-test-shards.py ShardedResults" in workflow
 assert "python3 build/check-r01-native-contract-evidence.py ShardedResults/test-results-windows-r01-config/full-suite.trx" in workflow
-assert "needs: [preflight, build-test, verify-full-test-shards, webview-e2e]" in workflow
+assert "needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]" in workflow
 assert "needs: [package, package-acceptance]" in workflow
 print("NINE-SHARD CONTRACT PASS: 1,162 distinct cases, 22 full native R01 shapes, full four-package gates")

@@ -75,7 +75,7 @@ def collect(root: Path) -> dict:
             "needs: manifest-contract", "dotnet build AlTamam.slnx",
             "dotnet test tests/AlTamam.Tests/AlTamam.Tests.csproj")),
         "release_test_gate": all(x in release for x in (
-            "needs: [preflight, build-test, verify-full-test-shards, webview-e2e]",
+            "needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]",
             "Full deterministic test suite", "Independent package SHA256 audit (development or full release)",
             "python build/verify-phase15-handover.py", "python build/development-artifact.py verify")),
         "four_package_matrix": all(x in release for x in (

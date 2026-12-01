@@ -34,10 +34,10 @@ class BuildModes(unittest.TestCase):
         self.assertIn("BUILD_MODE: ${{ ("+FULL+") && 'full' || 'development' }}",release)
         self.assertIn(matrix_expression(ARCHS,ARCHS[:1]),job(release,"package"))
         self.assertIn(matrix_expression(ACCEPTANCE,ACCEPTANCE[:1]),job(release,"package-acceptance"))
-        self.assertIn("needs: [preflight, build-test, verify-full-test-shards, webview-e2e]",job(release,"package"))
+        self.assertIn("needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]",job(release,"package"))
         self.assertIn("needs: package",job(release,"package-acceptance"))
         self.assertIn("needs: [package, package-acceptance]",job(release,"handover-evidence"))
-        for name in ("preflight","build-test","webview-e2e","verify-full-test-shards","package","package-acceptance","handover-evidence"):
+        for name in ("preflight","build-test","webview-e2e","verify-full-test-shards","native-acceptance","package","package-acceptance","handover-evidence"):
             self.assertNotIn("\n    if:",job(release,name),name+" cannot skip a mandatory job")
             self.assertNotIn("continue-on-error: true",job(release,name))
         for wf in (core,release):

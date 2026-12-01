@@ -420,7 +420,7 @@ def check(files: dict[str, str]) -> list[str]:
         require("windows_probe", marker, "Missing bulk runtime marker")
         require("release", marker, "Release must require bulk runtime marker")
     if files["release"].find("-ArgumentList '--bulk'") < files["release"].find("Missing native attendance runtime evidence:"):
-        problems.append("Bulk gate must follow all existing native runtime gates")
+        problems.append("Bulk scenario branch must retain existing primary evidence checks")
     bulk_tokens = (
         "group initial preview writes no attendance or audit",
         "group initial exactly two records and audits",
@@ -659,7 +659,33 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "-ArgumentList '--return'", "Missing independent return probe process")
     require("release", "$process.WaitForExit(300000)", "Keep isolated return probe bounded")
     if files["release"].find("-ArgumentList '--return'") < files["release"].find('throw "Native bulk attendance probe failed: $errors"'):
-        problems.append("Return gate must follow the existing bulk gate")
+        problems.append("Return scenario branch must retain existing bulk evidence checks")
+    release = files["release"]
+    native = release.split("  native-acceptance:\n", 1)[-1].split("  package:\n", 1)[0]
+    package = release.split("  package:\n", 1)[-1].split("  package-acceptance:\n", 1)[0]
+    for token in (
+        "  native-acceptance:\n",
+        "scenario: [primary, bulk, return]",
+        "NATIVE_SCENARIO: ${{ matrix.scenario }}",
+        "runtime: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '[\"win-x86\",\"win-x64\"]' || '[\"win-x86\"]') }}",
+        "if ($env:NATIVE_SCENARIO -eq 'primary') {",
+        "elseif ($env:NATIVE_SCENARIO -eq 'bulk') {",
+        "elseif ($env:NATIVE_SCENARIO -eq 'return') {",
+        "else { throw 'Unknown native acceptance scenario' }",
+        "needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]",
+    ):
+        require("release", token, "Parallel native acceptance gate missing: "+token)
+    if "    needs:" in native or "continue-on-error:" in native or "    if:" in native or "if: always()" in package:
+        problems.append("Native acceptance must run independently and fail closed")
+    if "dotnet publish tests/AlTamam.NativeWindowsProbe/" in package or "-ArgumentList '--bulk'" in package:
+        problems.append("Native acceptance must not be duplicated in package job")
+    for left, right, expected in (
+        ("if ($env:NATIVE_SCENARIO -eq 'primary') {", "elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", "NATIVE WINDOWS PROBE PASS:"),
+        ("elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", "elseif ($env:NATIVE_SCENARIO -eq 'return') {", "NATIVE BULK PROBE PASS:"),
+        ("elseif ($env:NATIVE_SCENARIO -eq 'return') {", "else { throw 'Unknown native acceptance scenario' }", "NATIVE RETURN PROBE PASS:"),
+    ):
+        if left not in native or right not in native or expected not in native.split(left,1)[1].split(right,1)[0]:
+            problems.append("Missing scenario-specific runtime gate: "+expected)
     require("windows_probe", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified", "Missing empty period workbook checkpoint")
     require("release", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified", "Release must require empty period workbook checkpoint")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
@@ -805,6 +831,11 @@ if __name__ == "__main__":
         ("release", "NATIVE RETURN PROBE PASS: original identity and historical records"),
         ("release", "-ArgumentList '--return'"),
         ("release", "$process.WaitForExit(300000)"),
+        ("release", "scenario: [primary, bulk, return]"),
+        ("release", "NATIVE_SCENARIO: ${{ matrix.scenario }}"),
+        ("release", "needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]"),
+        ("release", "elseif ($env:NATIVE_SCENARIO -eq 'bulk') {"),
+        ("release", "elseif ($env:NATIVE_SCENARIO -eq 'return') {"),
         ("windows_probe", "await ProbeEmptyGroupWorkbookAsync(presenter, vm, db, outputFolder, originalId, priorDate);"),
         ("windows_probe", "empty period begins with real prior populated approval"),
         ("windows_probe", "empty period edit revokes populated approval and preserves original identity"),

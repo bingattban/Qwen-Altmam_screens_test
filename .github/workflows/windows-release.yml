@@ -484,10 +484,142 @@ jobs:
             ShardedResults/test-results-windows-r01-excel/full-suite.trx \
             ShardedResults/test-results-windows-r01-ops/full-suite.trx \
             ShardedResults/test-results-windows-r01-other/full-suite.trx
+  native-acceptance:
+    # Independent temporary SQLCipher fixtures; all matrix legs must pass before packaging.
+    name: Native WPF acceptance (${{ matrix.runtime }} / ${{ matrix.scenario }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '["win-x86","win-x64"]' || '["win-x86"]') }}
+        scenario: [primary, bulk, return]
+    env:
+      RUNTIME: ${{ matrix.runtime }}
+      NATIVE_SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+          cache: true
+          cache-dependency-path: Directory.Packages.props
+      - name: Real native Windows WPF login and encrypted dashboard acceptance probe
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:RUNNER_TEMP ("altamam-native-probe-" + [Guid]::NewGuid().ToString("N"))
+          $process = $null
+          try {
+            dotnet publish tests/AlTamam.NativeWindowsProbe/AlTamam.NativeWindowsProbe.csproj -c $env:CONFIGURATION -r $env:RUNTIME --self-contained true -p:PublishSingleFile=false -o $probe
+            if ($LASTEXITCODE -ne 0) { throw 'Native WPF probe publish failed' }
+            if ($env:NATIVE_SCENARIO -eq 'primary') {
+              $stdout = Join-Path $probe 'probe.stdout.txt'
+              $stderr = Join-Path $probe 'probe.stderr.txt'
+              $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              # The expanded probe includes actual writes and multiple template
+              # transitions. Retain a hard outer bound as well as per-condition waits.
+              if (-not $process.WaitForExit(720000)) {
+                try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+                finally {
+                  foreach ($log in @($stdout, $stderr)) {
+                    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
+                  }
+                }
+                throw 'Real native WPF probe timed out after 720 seconds; see last stage above'
+              }
+              $output = Get-Content -LiteralPath $stdout -Raw
+              $errors = Get-Content -LiteralPath $stderr -Raw
+              Write-Host $output
+              if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('NATIVE WINDOWS PROBE PASS: real WPF login, canonical SQLCipher dashboard and durable logout')) {
+                throw "Real native WPF probe failed: $errors"
+              }
+              foreach ($checkpoint in @(
+                'NATIVE PROBE CHECKPOINT: daily attendance navigation, template and SQLCipher roster verified',
+                'NATIVE PROBE CHECKPOINT: monthly attendance navigation, template and calendar verified',
+                'NATIVE PROBE CHECKPOINT: administration personnel directory verified',
+                'NATIVE PROBE CHECKPOINT: founder accounts template and canonical row verified',
+                'NATIVE PROBE CHECKPOINT: audit template and canonical login event verified',
+                'NATIVE PROBE CHECKPOINT: reports template and both authorized destinations verified',
+                'NATIVE PROBE CHECKPOINT: settings template, canonical overview and encrypted integrity verified',
+                'NATIVE PROBE CHECKPOINT: personnel create and identity correction durable readback verified',
+                'NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified',
+                'NATIVE PROBE CHECKPOINT: bounded leave and permission, invalidation and durable range history verified',
+                'NATIVE PROBE CHECKPOINT: scheduled permission propagation, expiry, replay and fallback verified'
+              )) {
+                if (-not $output.Contains($checkpoint)) { throw "Missing native attendance runtime evidence: $checkpoint" }
+              }
+            }
+            elseif ($env:NATIVE_SCENARIO -eq 'bulk') {
+              # A separate process/fixture avoids extending the interactive
+              # session or sharing any state with the scheduler scenario.
+              $stdout = Join-Path $probe 'bulk.stdout.txt'
+              $stderr = Join-Path $probe 'bulk.stderr.txt'
+              $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--bulk' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              # Cumulative canonical SQLCipher/WPF scenarios reached the old 840s
+              # ceiling while progressing normally (run 46597859892). Keep a hard
+              # 20-minute bulk ceiling; per-condition waits remain unchanged.
+              if (-not $process.WaitForExit(1200000)) {
+                try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+                finally {
+                  foreach ($log in @($stdout, $stderr)) {
+                    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
+                  }
+                }
+                throw 'Native bulk probe timed out after 1200 seconds'
+              }
+              $output = Get-Content -LiteralPath $stdout -Raw
+              $errors = Get-Content -LiteralPath $stderr -Raw
+              Write-Host $output
+              if ($process.ExitCode -ne 0 -or -not $output -or
+                  -not $output.Contains('NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical site filter verified') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical status and movement filters verified') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified')) {
+                throw "Native bulk attendance probe failed: $errors"
+              }
+            }
+            elseif ($env:NATIVE_SCENARIO -eq 'return') {
+              # Separate encrypted prior-day fixture; do not lengthen the bulk process.
+              $stdout = Join-Path $probe 'return.stdout.txt'
+              $stderr = Join-Path $probe 'return.stderr.txt'
+              $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--return' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (-not $process.WaitForExit(300000)) {
+                try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+                finally {
+                  foreach ($log in @($stdout, $stderr)) {
+                    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
+                  }
+                }
+                throw 'Native isolated return probe timed out after 300 seconds'
+              }
+              $output = Get-Content -LiteralPath $stdout -Raw
+              $errors = Get-Content -LiteralPath $stderr -Raw
+              Write-Host $output
+              if ($process.ExitCode -ne 0 -or -not $output -or
+                  -not $output.Contains('NATIVE RETURN PROBE PASS: original identity and historical records') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified')) {
+                throw "Native isolated return probe failed: $errors"
+              }
+            }
+            else { throw 'Unknown native acceptance scenario' }
+          }
+          finally {
+            if ($null -ne $process -and -not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
+            if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -Recurse -Force }
+          }
   package:
     # HARD DEPENDENCY: no test success => no Portable/Installer output.
     name: Publish and package (${{ matrix.arch }}) after tests
-    needs: [preflight, build-test, verify-full-test-shards, webview-e2e]
+    needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]
     runs-on: windows-latest
     # Packaging only; separate artifact acceptance jobs test the genuine uploads.
     timeout-minutes: 45
@@ -524,111 +656,6 @@ jobs:
           }
           finally {
             if (Test-Path -LiteralPath $native) { Remove-Item -LiteralPath $native -Recurse -Force }
-          }
-      - name: Real native Windows WPF login and encrypted dashboard acceptance probe
-        shell: pwsh
-        run: |
-          $probe = Join-Path $env:RUNNER_TEMP ("altamam-native-probe-" + [Guid]::NewGuid().ToString("N"))
-          $process = $null
-          try {
-            dotnet publish tests/AlTamam.NativeWindowsProbe/AlTamam.NativeWindowsProbe.csproj -c $env:CONFIGURATION -r $env:RUNTIME --self-contained true -p:PublishSingleFile=false -o $probe
-            if ($LASTEXITCODE -ne 0) { throw 'Native WPF probe publish failed' }
-            $stdout = Join-Path $probe 'probe.stdout.txt'
-            $stderr = Join-Path $probe 'probe.stderr.txt'
-            $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-            # The expanded probe includes actual writes and multiple template
-            # transitions. Retain a hard outer bound as well as per-condition waits.
-            if (-not $process.WaitForExit(720000)) {
-              try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
-              finally {
-                foreach ($log in @($stdout, $stderr)) {
-                  if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
-                }
-              }
-              throw 'Real native WPF probe timed out after 720 seconds; see last stage above'
-            }
-            $output = Get-Content -LiteralPath $stdout -Raw
-            $errors = Get-Content -LiteralPath $stderr -Raw
-            Write-Host $output
-            if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('NATIVE WINDOWS PROBE PASS: real WPF login, canonical SQLCipher dashboard and durable logout')) {
-              throw "Real native WPF probe failed: $errors"
-            }
-            foreach ($checkpoint in @(
-              'NATIVE PROBE CHECKPOINT: daily attendance navigation, template and SQLCipher roster verified',
-              'NATIVE PROBE CHECKPOINT: monthly attendance navigation, template and calendar verified',
-              'NATIVE PROBE CHECKPOINT: administration personnel directory verified',
-              'NATIVE PROBE CHECKPOINT: founder accounts template and canonical row verified',
-              'NATIVE PROBE CHECKPOINT: audit template and canonical login event verified',
-              'NATIVE PROBE CHECKPOINT: reports template and both authorized destinations verified',
-              'NATIVE PROBE CHECKPOINT: settings template, canonical overview and encrypted integrity verified',
-              'NATIVE PROBE CHECKPOINT: personnel create and identity correction durable readback verified',
-              'NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified',
-              'NATIVE PROBE CHECKPOINT: bounded leave and permission, invalidation and durable range history verified',
-              'NATIVE PROBE CHECKPOINT: scheduled permission propagation, expiry, replay and fallback verified'
-            )) {
-              if (-not $output.Contains($checkpoint)) { throw "Missing native attendance runtime evidence: $checkpoint" }
-            }
-            # A separate process/fixture avoids extending the interactive
-            # session or sharing any state with the scheduler scenario.
-            $stdout = Join-Path $probe 'bulk.stdout.txt'
-            $stderr = Join-Path $probe 'bulk.stderr.txt'
-            $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--bulk' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-            # Cumulative canonical SQLCipher/WPF scenarios reached the old 840s
-            # ceiling while progressing normally (run 46597859892). Keep a hard
-            # 20-minute bulk ceiling; per-condition waits remain unchanged.
-            if (-not $process.WaitForExit(1200000)) {
-              try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
-              finally {
-                foreach ($log in @($stdout, $stderr)) {
-                  if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
-                }
-              }
-              throw 'Native bulk probe timed out after 1200 seconds'
-            }
-            $output = Get-Content -LiteralPath $stdout -Raw
-            $errors = Get-Content -LiteralPath $stderr -Raw
-            Write-Host $output
-            if ($process.ExitCode -ne 0 -or -not $output -or
-                -not $output.Contains('NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical site filter verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical status and movement filters verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified')) {
-              throw "Native bulk attendance probe failed: $errors"
-            }
-            # Separate encrypted prior-day fixture; do not lengthen the bulk process.
-            $stdout = Join-Path $probe 'return.stdout.txt'
-            $stderr = Join-Path $probe 'return.stderr.txt'
-            $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--return' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-            if (-not $process.WaitForExit(300000)) {
-              try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
-              finally {
-                foreach ($log in @($stdout, $stderr)) {
-                  if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
-                }
-              }
-              throw 'Native isolated return probe timed out after 300 seconds'
-            }
-            $output = Get-Content -LiteralPath $stdout -Raw
-            $errors = Get-Content -LiteralPath $stderr -Raw
-            Write-Host $output
-            if ($process.ExitCode -ne 0 -or -not $output -or
-                -not $output.Contains('NATIVE RETURN PROBE PASS: original identity and historical records') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified') -or
-                -not $output.Contains('NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified')) {
-              throw "Native isolated return probe failed: $errors"
-            }
-          }
-          finally {
-            if ($null -ne $process -and -not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
-            if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -Recurse -Force }
           }
       - name: Stage and verify offline Cairo and Tajawal fonts
         shell: pwsh

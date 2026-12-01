@@ -131,7 +131,13 @@ class Phase01Foundation(unittest.TestCase):
             self.assertIn("push:", content)
             self.assertIn("main", content)
             self.assertIn("test-phase00-01-inventory.py", content)
-        self.assertIn("needs: [preflight, build-test, verify-full-test-shards, webview-e2e]", release)
+        package = release.split("  package:\n", 1)[1].split("  package-acceptance:\n", 1)[0]
+        native = release.split("  native-acceptance:\n", 1)[1].split("  package:\n", 1)[0]
+        self.assertIn("needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]", package)
+        self.assertIn("scenario: [primary, bulk, return]", native)
+        self.assertNotIn("    needs:", native)
+        self.assertNotIn("continue-on-error:", native)
+        self.assertNotIn("dotnet publish tests/AlTamam.NativeWindowsProbe/", package)
         self.assertIn("win-x86", release)
         self.assertIn("win-x64", release)
         self.assertIn("SHA256", release)
