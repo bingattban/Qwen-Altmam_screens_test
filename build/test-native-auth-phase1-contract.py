@@ -588,7 +588,7 @@ def check(files: dict[str, str]) -> list[str]:
         "empty period independent workbook declares exact four sheets",
         "empty period independent sheet readback proves date metadata RTL and no fabricated detail rows",
         "empty period independent person sheet preserves identity with explicit zero totals",
-        "empty period export preserves SQLCipher person attendance movement and existing audit evidence",
+        "empty period export preserves SQLCipher person attendance movement and adds one audit",
         "empty period close clears report approval and receipt",
         "await ProbeMultiPageGroupAsync(presenter, vm, db, outputFolder, actor.UserId);",
         "paging fixture has 102 genuine encrypted roster records with 101 synthetic identities",
@@ -605,13 +605,18 @@ def check(files: dict[str, str]) -> list[str]:
         "paging fresh Excel preview uses exactly the two approved page identities",
         "paging removal of off-page identity invalidates prior export",
         "paging report preview and close preserve all existing durable records and workbook hashes",
+        "group audit verifies real actor and immutable previous event hash",
+        "group audit reconciles actual workbook hash and approved counters without personal contents",
+        "group audit preview writes neither file nor audit",
+        "group failed audit removes new workbook preserves prior files and consumes approval",
+        "CREATE TRIGGER ProbeRejectGroupExportAudit BEFORE INSERT ON AuditEvents",
         "fresh filtered group preview creates no files",
         "group Excel verified four-sheet receipt and single-use review",
         "group Excel preserves every prior file and publishes no partial",
         "independent group workbook has four declared sheets",
         "independent group workbook has four worksheet parts",
         "group XLSX includes selected identities and excludes unrelated person",
-        "group export preserves attendance and existing audit history",
+        "group export preserves attendance and records exactly one new audit",
         "closing group report scrubs selected identities and export evidence",
     ):
         require("windows_probe", token, "Group Excel evidence removed: "+token)
@@ -736,6 +741,8 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified", "Release must require empty period workbook checkpoint")
     require("windows_probe", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified", "Missing multi-page group selection checkpoint")
     require("release", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified", "Release must require multi-page group selection checkpoint")
+    require("windows_probe", "NATIVE PROBE CHECKPOINT: group Excel durable audit and rollback on audit failure verified", "Missing group audit runtime checkpoint")
+    require("release", "NATIVE PROBE CHECKPOINT: group Excel durable audit and rollback on audit failure verified", "Release must require group audit runtime checkpoint")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -894,7 +901,7 @@ if __name__ == "__main__":
         ("windows_probe", "empty period independent workbook declares exact four sheets"),
         ("windows_probe", "empty period independent sheet readback proves date metadata RTL and no fabricated detail rows"),
         ("windows_probe", "empty period independent person sheet preserves identity with explicit zero totals"),
-        ("windows_probe", "empty period export preserves SQLCipher person attendance movement and existing audit evidence"),
+        ("windows_probe", "empty period export preserves SQLCipher person attendance movement and adds one audit"),
         ("windows_probe", "empty period close clears report approval and receipt"),
         ("windows_probe", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified"),
         ("release", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified"),
@@ -915,10 +922,17 @@ if __name__ == "__main__":
         ("windows_probe", "paging report preview and close preserve all existing durable records and workbook hashes"),
         ("windows_probe", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified"),
         ("release", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified"),
+        ("windows_probe", "group audit verifies real actor and immutable previous event hash"),
+        ("windows_probe", "group audit reconciles actual workbook hash and approved counters without personal contents"),
+        ("windows_probe", "group audit preview writes neither file nor audit"),
+        ("windows_probe", "group failed audit removes new workbook preserves prior files and consumes approval"),
+        ("windows_probe", "CREATE TRIGGER ProbeRejectGroupExportAudit BEFORE INSERT ON AuditEvents"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: group Excel durable audit and rollback on audit failure verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: group Excel durable audit and rollback on audit failure verified"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),
         ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),
-        ("windows_probe", "group export preserves attendance and existing audit history"),
+        ("windows_probe", "group export preserves attendance and records exactly one new audit"),
         ("release", "NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified"),
         ("windows_probe", "individual preview writes no workbook or export audit"),
         ("windows_probe", "individual Excel verified nine-sheet receipt and single-use approval"),
