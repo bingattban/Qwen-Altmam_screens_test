@@ -603,6 +603,27 @@ jobs:
                 -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified')) {
               throw "Native bulk attendance probe failed: $errors"
             }
+            # Separate encrypted prior-day fixture; do not lengthen the bulk process.
+            $stdout = Join-Path $probe 'return.stdout.txt'
+            $stderr = Join-Path $probe 'return.stderr.txt'
+            $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--return' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            if (-not $process.WaitForExit(300000)) {
+              try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+              finally {
+                foreach ($log in @($stdout, $stderr)) {
+                  if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
+                }
+              }
+              throw 'Native isolated return probe timed out after 300 seconds'
+            }
+            $output = Get-Content -LiteralPath $stdout -Raw
+            $errors = Get-Content -LiteralPath $stderr -Raw
+            Write-Host $output
+            if ($process.ExitCode -ne 0 -or -not $output -or
+                -not $output.Contains('NATIVE RETURN PROBE PASS: original identity and historical records') -or
+                -not $output.Contains('NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified')) {
+              throw "Native isolated return probe failed: $errors"
+            }
           }
           finally {
             if ($null -ne $process -and -not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
