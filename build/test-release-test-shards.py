@@ -11,15 +11,18 @@ NS = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"
 
 
 def write_report(root: Path, shard: str, names: list[str], outcome="Passed",
-                 summary=None, filename="full-suite.trx"):
+                 summary=None, filename="full-suite.trx", durations=None):
     folder = root / ("test-results-windows-" + shard)
     folder.mkdir(parents=True, exist_ok=True)
     test_run = ET.Element("TestRun", xmlns=NS)
     results = ET.SubElement(test_run, "Results")
     for idx, name in enumerate(names):
-        ET.SubElement(results, "UnitTestResult", {
+        attributes = {
             "testId": shard + "-" + str(idx), "testName": name, "outcome": outcome
-        })
+        }
+        if durations is not None and durations[idx] is not None:
+            attributes["duration"] = durations[idx]
+        ET.SubElement(results, "UnitTestResult", attributes)
     s = ET.SubElement(test_run, "ResultSummary", outcome="Completed")
     ET.SubElement(s, "Counters", {
         "total": str(len(names) if summary is None else summary),
@@ -63,6 +66,51 @@ class ShardContract(unittest.TestCase):
 
     def test_all_nine_disjoint_shards_and_independent_suites_pass(self):
         self.assertEqual([], self.run_fixture())
+
+    def test_timing_exact_ticks_and_invalid_values(self):
+        self.assertEqual(1, self.mod.duration_ticks("00:00:00.0000001"))
+        self.assertEqual(37234567890, self.mod.duration_ticks("01:02:03.4567890"))
+        self.assertEqual(1200000000, self.mod.duration_ticks("00:02:00"))
+        self.assertEqual(0, self.mod.duration_ticks("00:00:00"))
+        for value in (None, "", "-00:00:01", "00:60:00", "00:00:60",
+                      "00:00:01.12345678", "NaN", "1.2"):
+            self.assertIsNone(self.mod.duration_ticks(value), value)
+
+    def test_timing_reports_every_suite_and_ranks_without_theory_values(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            baseline(root)
+            write_report(root, "bridge-light", [
+                'AlTamam.Tests.Bridge.SlowFixture.One(secret: "not-for-summary")',
+                "AlTamam.Tests.Bridge.SlowFixture.Two",
+                "AlTamam.Tests.Bridge.FastFixture.One",
+                "AlTamam.Tests.Bridge.UnknownFixture.One",
+            ], durations=["00:00:02.2500000", "00:00:01.7500000",
+                          "00:00:00.125", None])
+            report = self.mod.timing_summary(root)
+            self.assertIn("| bridge-light | 4 | 3 | 4.125 |", report)
+            self.assertIn("| bridge-light | AlTamam.Tests.Bridge.SlowFixture | 2/2 | 4.000 |", report)
+            self.assertIn("| bridge-light | AlTamam.Tests.Bridge.FastFixture | 1/1 | 0.125 |", report)
+            self.assertLess(report.index("SlowFixture"), report.index("FastFixture"))
+            self.assertNotIn("not-for-summary", report)
+            self.assertNotIn("UnknownFixture", report)
+            self.assertIn("| phase02-integration | 1 | 0 | n/a |", report)
+            self.assertIn("| phase03-unit | 1 | 0 | n/a |", report)
+            for shard in self.mod.SHARDS:
+                self.assertIn("| " + shard + " |", report)
+
+    def test_timing_refuses_failed_trx_and_does_not_replace_coverage(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            baseline(root)
+            write_report(root, "r01-other", [
+                "AlTamam.Tests.Bridge.R01NativeRecoveryLifecycleTests.Real"
+            ], outcome="Failed", durations=["00:00:01"])
+            with self.assertRaises(ValueError):
+                self.mod.timing_summary(root)
+        self.assertTrue(self.run_fixture(lambda root: write_report(
+            root, "bridge-light", ["AlTamam.Tests.Security.BridgeFuzzPayloadTests.Fuzz"],
+            durations=["00:00:01"])))
 
     def test_missing_shard_is_fatal(self):
         self.assertTrue(self.run_fixture(lambda root: (

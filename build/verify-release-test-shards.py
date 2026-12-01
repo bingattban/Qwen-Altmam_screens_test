@@ -6,7 +6,10 @@ mutually exclusive set of VSTest FullyQualifiedName predicates. The baseline
 minimum counts were measured from the full 1,162-test successful Windows run
 44937400797. Adding tests is allowed; silently omitting old coverage is not.
 """
+import os
+import re
 import sys
+from collections import defaultdict
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -125,9 +128,90 @@ def validate(root: Path, minimums: dict[str, int] | None = None,
     return problems
 
 
+# Timing is diagnostic, never an alternative to the mandatory coverage gate.
+# VSTest duration is a .NET TimeSpan (HH:MM:SS[.fffffff]); use integer ticks
+# so that theory cases and sub-millisecond durations aggregate exactly.
+def duration_ticks(value: str | None) -> int | None:
+    match = re.fullmatch(r"(\d{1,6}):([0-5]\d):([0-5]\d)(?:\.(\d{1,7}))?", value or "")
+    if not match:
+        return None
+    hours, minutes, seconds, fraction = match.groups()
+    return ((int(hours) * 3600 + int(minutes) * 60 + int(seconds)) * 10_000_000
+            + int((fraction or "").ljust(7, "0")))
+
+
+def timing_summary(root: Path) -> str:
+    # Read only the eleven existing verified TRX files. No extra test execution,
+    # network request, executable cache, or change to shard membership.
+    sources = [(shard, root / ("test-results-windows-" + shard) / "full-suite.trx")
+               for shard in SHARDS]
+    sources += [(filename.removesuffix(".trx"),
+                 root / "test-results-windows-other" / filename)
+                for filename in PHASE_MINIMUMS]
+    rows = []
+    classes = defaultdict(lambda: [0, 0, 0])
+    for label, path in sources:
+        tests, failures = read_trx(path)
+        if failures:
+            raise ValueError("Timing source no longer validates: " + label)
+        total_ticks = timed = 0
+        for row in tests:
+            # Never echo theory arguments, which may contain fixture data.
+            method = row.get("testName", "").split("(", 1)[0]
+            owner = method.rsplit(".", 1)[0] if "." in method else "(unclassified)"
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.+]*", owner):
+                owner = "(unclassified)"
+            key = (label, owner)
+            classes[key][0] += 1
+            ticks = duration_ticks(row.get("duration"))
+            if ticks is not None:
+                timed += 1
+                total_ticks += ticks
+                classes[key][1] += 1
+                classes[key][2] += ticks
+        rows.append((label, len(tests), timed, total_ticks))
+    def seconds(ticks: int, timed: int) -> str:
+        return f"{ticks / 10_000_000:.3f}" if timed else "n/a"
+    lines = [
+        "## Release test timing diagnostics",
+        "",
+        "Measured from attested TRX results. Cumulative case seconds are not job wall time; parallel cases can overlap. Missing/invalid durations are unknown, not zero. This report does not replace coverage verification.",
+        "",
+        "| Suite | Cases | Timed | Cumulative case seconds |",
+        "|---|---:|---:|---:|",
+    ]
+    for label, total, timed, ticks in rows:
+        lines.append(f"| {label} | {total} | {timed} | {seconds(ticks, timed)} |")
+    lines += ["", "### Slowest measured classes (up to three per suite)", "",
+              "| Suite | Class | Timed / total | Cumulative case seconds |",
+              "|---|---|---:|---:|"]
+    for label, _, _, _ in rows:
+        candidates = [(name, values) for (suite, name), values in classes.items()
+                      if suite == label and values[1] > 0]
+        candidates.sort(key=lambda item: (-item[1][2], item[0]))
+        for name, (total, timed, ticks) in candidates[:3]:
+            lines.append(f"| {label} | {name} | {timed}/{total} | {seconds(ticks, timed)} |")
+    return "\n".join(lines) + "\n"
+
+
+def publish_timing_summary(root: Path) -> None:
+    try:
+        report = timing_summary(root)
+        print(report, end="")
+        summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary_path:
+            with Path(summary_path).open("a", encoding="utf-8") as stream:
+                stream.write(report)
+    except (OSError, ValueError) as exc:
+        # Preserve the already completed authoritative coverage gate; diagnostics
+        # can be recovered from the retained original TRX artifacts.
+        print(f"WARNING: Release timing diagnostics unavailable: {exc}", file=sys.stderr)
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("Usage: verify-release-test-shards.py <downloaded-artifact-parent>")
     issues = validate(Path(sys.argv[1]))
     if issues:
         raise SystemExit("RELEASE SHARDED TEST ATTESTATION FAIL:\n" + "\n".join(issues))
+    publish_timing_summary(Path(sys.argv[1]))
