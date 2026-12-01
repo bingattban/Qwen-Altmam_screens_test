@@ -1638,6 +1638,7 @@ internal static class Program
         await ProbeGroupExportAuditFailureAsync(presenter, vm, db, group, folder);
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group Excel durable audit and rollback on audit failure verified");
         await ProbeGroupExportDestinationDriftAsync(presenter, vm, db, group, folder);
+        await ProbeGroupExportReparseAsync(presenter, vm, db, group, folder);
         ExecuteBoundButton(presenter, group.CloseCommand);
         Require(!group.IsOpen && group.Report is null && group.SelectedCount == 0 &&
             !excel.IsOpen && excel.Preview is null && excel.Receipt is null,
@@ -2975,6 +2976,96 @@ internal static class Program
                 Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(entry.Key))) == entry.Value),
             "group destination regression preserves prior workbook hashes and audit ledger");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group Excel destination-bound approval and stale-path rejection verified");
+    }
+
+    private static async Task ProbeGroupExportReparseAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, NativePersonnelGroupReportViewModel group, string folder)
+    {
+        TraceStage("group export junction safety");
+        await RecordProbeOperatorActionAsync(vm, "group export junction safety");
+        string databaseDirectory = Path.GetDirectoryName(db.DatabasePath)!;
+        string target = Directory.CreateDirectory(Path.Combine(databaseDirectory, "probe-reparse-target")).FullName;
+        string child = Directory.CreateDirectory(Path.Combine(target, "child")).FullName;
+        string link = Path.Combine(folder, "probe-reparse-junction");
+        string nested = Path.Combine(link, "child");
+        string sentinel = Path.Combine(child, "sentinel.txt");
+        File.WriteAllText(sentinel, "immutable fixture sentinel");
+        string digest = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(sentinel)));
+        var prior = Directory.GetFiles(folder).ToDictionary(path => path,
+            path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.Ordinal);
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        async Task SetFixtureFolderAsync(string path)
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE AppSettings SET SettingValue=$folder WHERE SettingKey='PreferredBackupDirectory';";
+            command.Parameters.AddWithValue("$folder", path);
+            Require(await command.ExecuteNonQueryAsync() == 1, "junction fixture updated exactly one setting");
+        }
+        try
+        {
+            // A directory junction needs no symbolic-link developer mode.
+            // All paths are generated inside this isolated fixture.
+            var start = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                Arguments = $"/d /c mklink /J \"{link}\" \"{target}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using (var process = System.Diagnostics.Process.Start(start) ??
+                throw new InvalidOperationException("Cannot start junction fixture command"))
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                try { await process.WaitForExitAsync(timeout.Token); }
+                catch (OperationCanceledException)
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    throw new InvalidOperationException("Junction fixture creation timed out");
+                }
+                Require(process.ExitCode == 0, "junction fixture creation succeeds");
+            }
+            Require(Directory.Exists(nested) &&
+                (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0 &&
+                File.Exists(Path.Combine(nested, "sentinel.txt")),
+                "junction fixture proves actual Windows reparse redirection");
+            Require(OutputDirectorySettings.IsSafeDirectory(folder, db.DatabasePath, out _) &&
+                !OutputDirectorySettings.IsSafeDirectory(target, db.DatabasePath, out _) &&
+                !OutputDirectorySettings.IsSafeDirectory(link, db.DatabasePath, out _) &&
+                !OutputDirectorySettings.IsSafeDirectory(nested, db.DatabasePath, out _) &&
+                !OutputDirectorySettings.IsUsableDirectory(nested, db.DatabasePath),
+                "output policy rejects direct junction and junction ancestor before probing writes");
+            await SetFixtureFolderAsync(nested);
+            var excel = group.Excel;
+            ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+            await WaitForAsync(() => !excel.IsBusy);
+            Require(excel.Preview is null && excel.Receipt is null &&
+                !excel.CanConfirm && !excel.ConfirmCommand.CanExecute(null) &&
+                !string.IsNullOrWhiteSpace(excel.Error) &&
+                Directory.GetFiles(child).SequenceEqual(new[] { sentinel }) &&
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(sentinel))) == digest &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+                "group junction preview refuses redirected destination without file or audit");
+            ExecuteBoundButton(presenter, excel.CloseCommand);
+        }
+        finally
+        {
+            await SetFixtureFolderAsync(folder);
+            if (Directory.Exists(link)) Directory.Delete(link, recursive: false);
+            Require(File.Exists(sentinel) &&
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(sentinel))) == digest,
+                "junction cleanup preserves target sentinel");
+            File.Delete(sentinel);
+            Directory.Delete(child, recursive: false);
+            Directory.Delete(target, recursive: false);
+        }
+        Require(!Directory.Exists(link) &&
+            Directory.GetFiles(folder).Length == prior.Count &&
+            prior.All(entry => File.Exists(entry.Key) &&
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(entry.Key))) == entry.Value) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "junction regression preserves prior exports and audit ledger");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: output junction and ancestor redirection rejected");
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes
