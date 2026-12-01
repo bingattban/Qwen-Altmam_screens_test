@@ -1146,6 +1146,7 @@ internal static class Program
                 await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);
                 await ProbeGroupMovementAsync(presenter, bulkVm, db, outputFolder);
                 await ProbeGroupExternalMovementAsync(presenter, bulkVm, db, outputFolder);
+                await ProbeGroupSeparationAsync(presenter, bulkVm, db, outputFolder);
                 await bulkVm.LogoutAsync();
                 Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                     daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
@@ -2139,6 +2140,167 @@ internal static class Program
             "external movement reports preserve durable history audits and prior files");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified");
+    }
+
+    private static async Task ProbeGroupSeparationAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, string outputFolder)
+    {
+        TraceStage("populated separation and same-day return guard");
+        var admin = vm.Administration;
+        const string originalSite = "SITE-UNSPECIFIED";
+        const string reason = "سبب الفصل الاختباري المعتمد";
+        await RecordProbeOperatorActionAsync(vm, "separation explicit source and active roster");
+        await admin.SelectStatusAsync(1);
+        await admin.SelectSiteAsync(originalSite);
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading &&
+            admin.SelectedStatus == 1 && admin.SelectedSiteId == originalSite && admin.Rows.Count == 1);
+        var row = admin.Rows.Single(person => person.ServiceNumberA == "923451");
+        var grid = (DataGrid)FindVisual<NativePersonnelDirectoryView>(presenter)!.FindName("PersonnelGrid");
+        grid.SelectedItem = row;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(admin.OpenSeparationCommand.CanExecute(row) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2,
+            "separation fixture uses active identity with two unrelated movements");
+        ExecuteBoundButton(presenter, admin.OpenSeparationCommand);
+        var separation = admin.Separation;
+        await WaitForAsync(() => separation.IsOpen &&
+            FindVisible<TextBox>(presenter, field => System.Windows.Automation.AutomationProperties.GetName(field) ==
+                "السبب الرسمي للفصل") is not null);
+        EnterText(presenter, "السبب الرسمي للفصل", reason);
+        Require(separation.FormReason == reason && !separation.ConfirmCommand.CanExecute(null),
+            "separation requires explicit review of official reason");
+        ExecuteBoundButton(presenter, separation.PreviewCommand);
+        await WaitForAsync(() => !separation.IsBusy);
+        Require(separation.Preview is { MinimumConfirmationSeconds: 5 } preview &&
+            preview.Draft.PersonId == row.PersonId && preview.Draft.SourceSiteId == originalSite &&
+            preview.Draft.Reason == reason &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2,
+            "separation preview verifies exact identity reason and no movement before confirmation: " + separation.Error);
+        // Wait for the actual UI safety delay, independently enforced by the service.
+        await WaitForAsync(() => separation.CanConfirm);
+        ExecuteBoundButton(presenter, separation.ConfirmCommand);
+        await WaitForAsync(() => !separation.IsBusy);
+        Require(separation.Receipt is { Separated: true } &&
+            separation.Receipt.PersonId == row.PersonId && !separation.HasUnverifiedCommit &&
+            !separation.ConfirmCommand.CanExecute(null),
+            "separation canonical receipt confirms one non-deleting transition: " + separation.Error);
+        string separationDate = separation.Receipt!.BusinessDate;
+        ExecuteBoundButton(presenter, separation.CloseCommand);
+        await WaitForAsync(() => !separation.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
+            admin.Rows.Count == 0);
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA='923451' AND ActiveFlag=0 AND OrganizationalStatus=3;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements m JOIN Persons p ON m.PersonId=p.PersonId WHERE p.CurrentServiceNumberA='923451' AND m.MovementType=3 AND m.SourceSiteId='SITE-UNSPECIFIED' AND m.SeparationReason='سبب الفصل الاختباري المعتمد';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON a.PersonId=p.PersonId WHERE p.CurrentServiceNumberA='923451' AND a.ValidToLocalDate IS NULL;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents a JOIN Persons p ON a.TargetEntityId=p.PersonId WHERE p.CurrentServiceNumberA='923451' AND a.OperationCode='PERSON_SEPARATE';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2,
+            "separation SQLCipher readback confirms movement inactive person closed assignment and audit");
+        await RecordProbeOperatorActionAsync(vm, "separation same-day return identity review");
+        await admin.SelectSiteAsync("");
+        await admin.SelectStatusAsync(0);
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 4);
+        var archived = admin.Rows.Single(person => person.PersonId == row.PersonId);
+        Require(!archived.Active && archived.StatusName == "مفصول",
+            "separation all-status roster retains original immutable identity");
+        grid = (DataGrid)FindVisual<NativePersonnelDirectoryView>(presenter)!.FindName("PersonnelGrid");
+        grid.SelectedItem = archived;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(presenter, admin.OpenArchivedReturnCommand);
+        var returned = admin.Return;
+        await WaitForAsync(() => returned.IsOpen &&
+            FindVisible<ComboBox>(presenter, field => System.Windows.Automation.AutomationProperties.GetName(field) ==
+                "الموقع الذي سيعاد إليه الفرد") is not null);
+        var target = FindVisible<ComboBox>(presenter, field =>
+            System.Windows.Automation.AutomationProperties.GetName(field) == "الموقع الذي سيعاد إليه الفرد")!;
+        target.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, originalSite);
+        target.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+        ExecuteBoundButton(presenter, returned.PreviewCommand);
+        await WaitForAsync(() => !returned.IsBusy);
+        Require(returned.Preview is { } returnPreview && !returned.HasNumberConflict &&
+            returnPreview.Draft.PersonId == archived.PersonId && returnPreview.BusinessDate == separationDate &&
+            returnPreview.Candidates.Any(candidate => candidate.PersonId == archived.PersonId &&
+                candidate.OrganizationalStatus == 3 && candidate.ExitDate == separationDate) &&
+            !returned.ConfirmCommand.CanExecute(null),
+            "return preview identifies separated same-day person and requires identity acknowledgement: " + returned.Error);
+        var identity = FindVisible<CheckBox>(presenter, field =>
+            System.Windows.Automation.AutomationProperties.GetName(field) == "إقرار صريح بمطابقة هوية الفرد المؤرشف")!;
+        Require(identity is { IsEnabled: true }, "return identity checkbox is visible and enabled");
+        identity.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        identity.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        Require(returned.IdentityConfirmed && returned.CanConfirm,
+            "return identity acknowledgement explicitly authorizes canonical request");
+        ExecuteBoundButton(presenter, returned.ConfirmCommand);
+        await WaitForAsync(() => !returned.IsBusy);
+        Require(returned.Receipt is null && returned.HasUnverifiedCommit &&
+            !returned.ConfirmCommand.CanExecute(null) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=4;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA='923451' AND ActiveFlag=0 AND OrganizationalStatus=3;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 3,
+            "return same-day request cannot reactivate identity or create movement");
+        ExecuteBoundButton(presenter, returned.CloseCommand);
+        await RecordProbeOperatorActionAsync(vm, "group report includes separated person");
+        ExecuteBoundButton(presenter, admin.OpenGroupReportCommand);
+        var group = admin.GroupReport;
+        var excel = group.Excel;
+        await WaitForAsync(() => group.IsOpen && !group.IsLoading &&
+            FindVisible<NativePersonnelGroupReportView>(presenter, _ => true) is not null);
+        var picker = (ListBox)FindVisible<NativePersonnelGroupReportView>(presenter, _ => true)!.FindName("GroupPeopleSelector");
+        var chosen = group.CandidateRows.Where(person => person.ServiceNumberA is "923451" or "923452" or "923453").ToArray();
+        Require(chosen.Length == 3, "separation report explicitly selects three distinct movement identities");
+        foreach (var person in chosen) picker.SelectedItems.Add(person);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(presenter, group.AddPageSelectionCommand);
+        var ids = chosen.Select(person => person.PersonId).ToHashSet(StringComparer.Ordinal);
+        ExecuteBoundButton(presenter, group.RunCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 3, AttendanceTotal: 2, MovementTotal: 3 } &&
+            ids.SetEquals(group.Report.PersonIds) &&
+            group.Report.Persons.Single(person => person.PersonId == row.PersonId) is
+                { Active: false, OrganizationalStatus: 3, AttendanceTotal: 1, MovementTotal: 1 },
+            "separation group unfiltered totals retain separated historical person: " + group.ErrorMessage);
+        string folder = Path.Combine(outputFolder, "individual");
+        var prior = Directory.GetFiles(folder).ToDictionary(path => path,
+            path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.OrdinalIgnoreCase);
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        var filter = FindVisible<ComboBox>(presenter, field =>
+            System.Windows.Automation.AutomationProperties.GetName(field) == "تصفية حركات التقرير الجماعي")!;
+        foreach (int type in new[] { 3, 4 })
+        {
+            TraceStage($"separation historical movement filter {type}");
+            filter.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, type);
+            filter.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+            Require(group.MovementTypeDraft == type && group.Report is null && excel.Preview is null &&
+                !excel.OpenPreviewCommand.CanExecute(null) && !excel.ConfirmCommand.CanExecute(null),
+                "separation filter change invalidates report and export approval");
+            ExecuteBoundButton(presenter, group.RunCommand);
+            await WaitForAsync(() => !group.IsLoading);
+            long expected = type == 3 ? 1 : 0;
+            Require(group.Report is { PersonCount: 3, AttendanceTotal: 2 } &&
+                group.Report.MovementType == type && group.Report.MovementTotal == expected &&
+                ids.SetEquals(group.Report.PersonIds) &&
+                group.Report.Persons.Single(person => person.PersonId == row.PersonId).MovementTotal == expected &&
+                group.Report.Persons.Where(person => person.PersonId != row.PersonId).All(person => person.MovementTotal == 0),
+                "separation and absent return type filters reconcile actual historical movement: " + group.ErrorMessage);
+            ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+            await WaitForAsync(() => !excel.IsBusy);
+            Require(excel.Preview is { PersonCount: 3, AttendanceTotal: 2 } &&
+                excel.Preview.MovementType == type && excel.Preview.MovementTotal == expected &&
+                ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm && Directory.GetFiles(folder).Length == prior.Count,
+                "separation Excel preview reconciles actual separation and rejected return");
+        }
+        ExecuteBoundButton(presenter, excel.CloseCommand);
+        ExecuteBoundButton(presenter, group.CloseCommand);
+        Require(!group.IsOpen && group.SelectedCount == 0 && group.Report is null &&
+            !excel.IsOpen && excel.Preview is null && excel.Receipt is null &&
+            Directory.GetFiles(folder).Length == prior.Count &&
+            prior.All(pair => File.Exists(pair.Key) &&
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(pair.Key))) == pair.Value) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "separation report preserves durable movements attendance audits and prior files");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified");
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes
