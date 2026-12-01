@@ -354,8 +354,17 @@ def problems(contents):
     # The centralized review gate must block navigation while monthly export is open.
     need("settings_shell","(screen == NativeScreen.Settings || !Settings.IsReviewOpen) &&")
     review_gate=re.search(r"public\s+bool\s+IsReviewOpen\s*=>\s*([^;]+);",contents["settings_vm"])
-    if not review_gate or "MonthlyExportSchedule.IsOpen" not in [part.strip() for part in review_gate.group(1).split("||")]:
-        errors.append("Settings.IsReviewOpen must include the monthly export review")
+    required_review_terms = {
+        "_closingReviewForReload", "Overview.IsSavingTheme", "Diagnostics.IsBusy",
+        "Inspection.IsOpen", "Schedule.IsOpen", "Backup.IsOpen", "CatchUp.IsOpen",
+        "Policy.IsOpen", "Historical.IsOpen", "HistoricalRange.IsOpen",
+        "HistoricalSingle.IsOpen", "DefaultStatus.IsOpen", "AttendanceClock.IsOpen",
+        "MonthlyExportSchedule.IsOpen", "ExportRecovery.IsBusy",
+    }
+    actual_review_terms = {part.strip() for part in review_gate.group(1).split("||")} if review_gate else set()
+    missing_review_terms = required_review_terms - actual_review_terms
+    if missing_review_terms:
+        errors.append("Settings.IsReviewOpen missing review gates: " + ", ".join(sorted(missing_review_terms)))
     need("settings_templates","<views:NativeMonthlyExportScheduleView/>")
     if "هذه البيانات لا تثبت تشغيل مجدول التصدير في الواجهة الأصلية" in contents["settings_templates"]:
         errors.append("Native settings overview retains obsolete pre-scheduler warning")
@@ -1046,6 +1055,7 @@ if __name__=="__main__":
         ("theme_vm","_pending=pending; _loading=true;"),
         ("overview_tests","Overview_publishes_loading_before_observers_can_reenter_or_open_review"),
         ("settings_vm","public bool IsReviewOpen => _closingReviewForReload ||"),
+        ("settings_vm","ExportRecovery.IsBusy || "),
         ("settings_vm","Overview.InvalidateSnapshotBeforeReviewClose();"),
         ("settings_vm","if(closed && generation==_selectionGeneration)"),
         ("theme_vm","internal void InvalidateSnapshotBeforeReviewClose()\n    {\n        _snapshot=null; _bound=null;\n    }"),

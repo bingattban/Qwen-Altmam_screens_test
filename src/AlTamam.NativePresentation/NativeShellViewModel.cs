@@ -101,6 +101,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
                     if (screen != NativeScreen.Settings)
                     {
                         Settings.Diagnostics.Clear();
+                        Settings.ExportRecovery.Clear();
                         Settings.Overview.Clear();
                     }
                     CurrentPage = _pages[screen];
@@ -191,6 +192,9 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
             Settings.Diagnostics.Attach(diagnosticsBackend, () => _active,
                 () => !Settings.IsReviewOpen && !Settings.Overview.IsLoading &&
                     ReferenceEquals(CurrentPage,Settings));
+        if (reader is INativeExportRecoveryReader recoveryReader)
+            Settings.ExportRecovery.Attach(recoveryReader, () => _active,
+                () => !Settings.IsReviewOpen && !Settings.Overview.IsLoading && ReferenceEquals(CurrentPage,Settings));
         if (reader is INativeBackupInspectionBackend inspectionBackend)
             Settings.AttachBackupInspection(inspectionBackend, () => _active);
         if (reader is INativeBackupScheduleBackend scheduleBackend)
