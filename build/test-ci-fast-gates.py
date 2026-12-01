@@ -41,7 +41,7 @@ def check(core: str, release: str) -> list[str]:
         problems.append('real Core WPF/WebView2 E2E is mandatory')
     if '    needs: preflight' in full:
         problems.append('Release preflight and test jobs must start independently')
-    if '    needs: [preflight, build-test, verify-full-test-shards, webview-e2e]' not in package:
+    if '    needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]' not in package:
         problems.append('package must wait for preflight, all Release tests, and independent attestation')
     if re.search(r'(?m)^    if:\s*(?:always\(\)|true)\s*$', package):
         problems.append('package must never bypass failure')
@@ -75,7 +75,7 @@ def check(core: str, release: str) -> list[str]:
 
 def self_test(core: str, release: str) -> None:
     assert not check(core, release)
-    assert any('wait for preflight' in p for p in check(core, release.replace('needs: [preflight, build-test, verify-full-test-shards, webview-e2e]', 'needs: build-test', 1)))
+    assert any('wait for preflight' in p for p in check(core, release.replace('needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]', 'needs: build-test', 1)))
     assert any('full coverage missing' in p for p in check(core, release.replace(
         'dotnet test tests/AlTamam.Tests/AlTamam.Tests.csproj', 'dotnet test tests/Unknown.csproj', 1)))
     assert any('nine exhaustive shards' in p for p in check(core, release.replace(
