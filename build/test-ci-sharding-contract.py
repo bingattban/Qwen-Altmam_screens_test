@@ -43,7 +43,7 @@ def validate(content: str) -> list[str]:
         problems.append("Independent full-test shard verifier missing")
     if "check-r01-native-contract-evidence.py ShardedResults/test-results-windows-r01-config/full-suite.trx" not in verify or "test-r01-native-contract-evidence.py" not in verify:
         problems.append("Independent real 22-case R01 native evidence verification missing")
-    if "    needs: [preflight, build-test, verify-full-test-shards, webview-e2e]" not in package:
+    if "    needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]" not in package:
         problems.append("Packaging must wait for both static and all validated test shards")
     for arch in ("win-x86","win-x64"):
         if arch not in package:
@@ -59,7 +59,7 @@ def validate(content: str) -> list[str]:
 def self_test(content: str) -> None:
     assert not validate(content)
     for before, after in (
-        ("    needs: [preflight, build-test, verify-full-test-shards, webview-e2e]", "    needs: [preflight, build-test]"),
+        ("    needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]", "    needs: [preflight, build-test]"),
         (EXPECTED["performance"], "FullyQualifiedName~NoTests"),
         ("verify-release-test-shards.py", "fake-pass.py"),
         ("check-r01-native-contract-evidence.py ShardedResults/test-results-windows-r01-config/full-suite.trx", "echo no-tests"),
