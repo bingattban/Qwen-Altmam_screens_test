@@ -24,7 +24,7 @@ public sealed class NativeSqlCipherDashboardReader(
       INativePersonnelMutationBackend, INativeCustomFieldValueReader, INativeCustomFieldValueWriter, INativePersonnelMovementBackend, INativeMovementArchiveBackend,
       INativeRosterRemovalBackend, INativePersonnelSeparationBackend, INativeSeparationArchiveBackend, INativeArchivedReturnBackend, INativeSiteCatalogBackend, INativeStatusCatalogBackend, INativeSiteRetirementBackend, INativeBulkInternalTransferBackend, INativeBulkExternalTransferBackend, INativeExcelPersonnelImportBackend,
       INativeImportOutcomeHistoryBackend, INativePersonnelReportReader, INativeHistoricalPeriodReader,
-      INativePersonnelGroupReportReader, INativePersonnelGroupExcelBackend, INativeIndividualExcelBackend, INativeAuditReader, INativeAuditDetailReader, INativeAuditEditBackend, INativeAuditHistoryReader, INativeAccountReader, INativeAccountCreateBackend, INativeAccountLifecycleBackend, INativeSettingsOverviewReader, INativeManualBackupBackend, INativeBackupScheduleBackend, INativeMonthlyExportScheduleBackend, INativeAttendanceClockBackend, INativeDefaultStatusBackend, INativeBackupInspectionBackend, INativeProgramDiagnosticsBackend, INativeThemeBackend, INativeRosterLayoutReader, INativeRosterColumnMutationBackend, INativeAttendanceDraftReader, INativeAttendanceDraftWriter, INativeAttendanceDraftDeleter
+      INativePersonnelGroupReportReader, INativePersonnelGroupExcelBackend, INativeIndividualExcelBackend, INativeAuditReader, INativeAuditDetailReader, INativeAuditEditBackend, INativeAuditHistoryReader, INativeAccountReader, INativeAccountCreateBackend, INativeAccountLifecycleBackend, INativeSettingsOverviewReader, INativeManualBackupBackend, INativeBackupScheduleBackend, INativeMonthlyExportScheduleBackend, INativeAttendanceClockBackend, INativeDefaultStatusBackend, INativeBackupInspectionBackend, INativeProgramDiagnosticsBackend, INativeExportRecoveryReader, INativeThemeBackend, INativeRosterLayoutReader, INativeRosterColumnMutationBackend, INativeAttendanceDraftReader, INativeAttendanceDraftWriter, INativeAttendanceDraftDeleter
 {
     // Screen_064 has the same read-only SearchPersons authority for all
     // authenticated standard roles; no administrative write path is exposed.
@@ -495,6 +495,23 @@ public sealed class NativeSqlCipherDashboardReader(
         if(RequiredText(data,"integrity")!="ok" || !RequiredBoolean(data,"encrypted"))
             throw new InvalidDataException("Invalid canonical integrity receipt.");
         return NativeIntegrityStatus.Passed;
+    }
+
+    public async Task<NativeExportObservationPage> ReadExportRecoveryAsync(NativeIdentity actor,
+        CancellationToken ct=default)
+    {
+        using var nativeOperation = operations.Enter();
+        if(actor.Role!=AlTamam.Domain.Enums.UserRole.GeneralAdministration)
+            throw new UnauthorizedAccessException("Export recovery requires general administration.");
+        var principal=await ResolveBackupPrincipalAsync(actor,ct).ConfigureAwait(false);
+        using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct,principal.SessionRevocation);
+        var snapshot=await new ExportPublicationRecoveryReader(database)
+            .ReadAsync(token=>ResolveBackupPrincipalAsync(actor,token),lifetime.Token).ConfigureAwait(false);
+        await VerifyContinuationIdentityAsync(actor,lifetime.Token).ConfigureAwait(false);
+        lifetime.Token.ThrowIfCancellationRequested();
+        var rows=snapshot.Items.Select(item=>new NativeExportObservationRow(item.OperationId,item.FileName,
+            Enum.Parse<NativeExportObservation>(item.Observation.ToString()))).ToArray();
+        return new NativeExportObservationPage(Array.AsReadOnly(rows),snapshot.MoreAvailable);
     }
 
     public async Task<NativeSettingsOverview> ReadSettingsOverviewAsync(NativeIdentity actor,

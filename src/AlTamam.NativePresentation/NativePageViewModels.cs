@@ -104,6 +104,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
         Backup.PropertyChanged+=(_,_)=>NotifySessionChanged();
         Overview.PropertyChanged+=(_,_)=>NotifySettingsAvailability();
         Diagnostics.PropertyChanged+=(_,_)=>NotifySessionChanged();
+        ExportRecovery.PropertyChanged+=(_,_)=>NotifySessionChanged();
         CatchUp = new NativeAdministrativeCatchUpReview();
         Policy = new NativeClosedDayPolicyReview();
         Historical = new NativeHistoricalPeriodReview();
@@ -129,6 +130,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     }
     public NativeSettingsOverviewViewModel Overview { get; }=new();
     public NativeProgramDiagnosticsViewModel Diagnostics { get; }=new();
+    public NativeExportRecoveryViewModel ExportRecovery { get; }=new();
     public NativeManualBackupReview Backup { get; }=new();
     public NativeBackupScheduleReview Schedule { get; }=new();
     public NativeDefaultStatusReview DefaultStatus {get;}=new();
@@ -336,6 +338,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     private void NotifyBackupCommands()
     {
         Diagnostics.NotifyAvailability();
+        ExportRecovery.NotifyAvailability();
         PropertyChanged?.Invoke(this,new System.ComponentModel.PropertyChangedEventArgs(nameof(CanOpenBackup)));
         PropertyChanged?.Invoke(this,new System.ComponentModel.PropertyChangedEventArgs(nameof(IsDataConnected)));
         if(!FolderDraftIsCurrent)ClearFolderDraft();
@@ -365,7 +368,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
     public System.Windows.Input.ICommand OpenHistoricalCommand { get; }
     public System.Windows.Input.ICommand OpenHistoricalRangeCommand { get; }
     public System.Windows.Input.ICommand CloseHistoricalRangeCommand { get; }
-    public bool IsReviewOpen => _closingReviewForReload || Overview.IsSavingTheme || Diagnostics.IsBusy || Inspection.IsOpen || Schedule.IsOpen || Backup.IsOpen || CatchUp.IsOpen || Policy.IsOpen || Historical.IsOpen || HistoricalRange.IsOpen || HistoricalSingle.IsOpen || DefaultStatus.IsOpen || AttendanceClock.IsOpen || MonthlyExportSchedule.IsOpen;
+    public bool IsReviewOpen => _closingReviewForReload || Overview.IsSavingTheme || Diagnostics.IsBusy || ExportRecovery.IsBusy || Inspection.IsOpen || Schedule.IsOpen || Backup.IsOpen || CatchUp.IsOpen || Policy.IsOpen || Historical.IsOpen || HistoricalRange.IsOpen || HistoricalSingle.IsOpen || DefaultStatus.IsOpen || AttendanceClock.IsOpen || MonthlyExportSchedule.IsOpen;
     private static bool Authorized(NativeIdentity? actor) => actor is not null &&
         AlTamam.Domain.Policies.RoleAuthorizationPolicy.CanExecuteClosedDayEmergencyOverride(actor.Role);
     private bool HasCatchUpAccess => _backend is not null && Authorized(_liveActor?.Invoke());
@@ -522,6 +525,7 @@ public sealed class SettingsPageViewModel : NativePageViewModel, System.Componen
         DefaultStatus.ForceClear();
         Backup.ForceClear();
         Diagnostics.Clear();
+        ExportRecovery.Clear();
         Overview.Clear();
         CatchUp.ForceClear();
         Policy.ForceClear();
