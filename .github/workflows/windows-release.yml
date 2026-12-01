@@ -350,9 +350,21 @@ jobs:
           cache: true
           cache-dependency-path: Directory.Packages.props
       - name: Restore / Build
+        shell: pwsh
         run: |
-          dotnet restore AlTamam.slnx
-          dotnet build AlTamam.slnx -c $env:CONFIGURATION --no-restore
+          # Only 'other' runs the additional integration and unit projects.
+          # All remaining shards compile their exact test project and its
+          # transitive project references on a fresh runner, never cached binaries.
+          if ('${{ matrix.shard }}' -eq 'other') {
+            $target = 'AlTamam.slnx'
+          }
+          else {
+            $target = 'tests/AlTamam.Tests/AlTamam.Tests.csproj'
+          }
+          dotnet restore $target
+          if ($LASTEXITCODE -ne 0) { throw "Release shard restore failed: $target" }
+          dotnet build $target -c $env:CONFIGURATION --no-restore
+          if ($LASTEXITCODE -ne 0) { throw "Release shard build failed: $target" }
       # Test-first: exact exclusive FQN predicates across nine independent Windows
       # runners. A post-shard verifier requires all 1,162 baseline cases, no overlap,
       # nonzero TRX and Phase02/Phase03/R01/Phase15/E2E on the tested exact SHA.
