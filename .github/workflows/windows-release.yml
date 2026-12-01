@@ -598,6 +598,7 @@ jobs:
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical site filter verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical status and movement filters verified') -or
+                  -not $output.Contains('NATIVE PROBE CHECKPOINT: group Excel destination-bound approval and stale-path rejection verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: group Excel durable audit and rollback on audit failure verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified')) {
                 throw "Native bulk attendance probe failed: $errors"

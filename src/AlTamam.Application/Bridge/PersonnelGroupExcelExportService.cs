@@ -168,6 +168,34 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
             canonical.ToJsonString()))).ToLowerInvariant();
     }
 
+    // Match the existing individual export policy: an approval authorizes
+    // both the canonical report snapshot and the configured local destination.
+    public static string ApprovalFingerprint(JsonObject report, string folder)
+    {
+        var scope = new JsonObject
+        {
+            ["source"] = Fingerprint(report),
+            ["directory"] = folder
+        };
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            scope.ToJsonString()))).ToLowerInvariant();
+    }
+
+    private async Task<string> ReadFolderAsync(CancellationToken ct)
+    {
+        string chosen = await new OutputDirectorySettings(database).GetAsync(ct).ConfigureAwait(false);
+        if (!OutputDirectorySettings.IsSafeDirectory(chosen, database.DatabasePath, out string folder))
+            throw new InvalidDataException("Unsafe or missing configured group export directory.");
+        return folder;
+    }
+
+    private async Task RequireSameFolderAsync(string approvedFolder, CancellationToken ct)
+    {
+        string currentFolder = await ReadFolderAsync(ct).ConfigureAwait(false);
+        if (!string.Equals(approvedFolder, currentFolder, StringComparison.Ordinal))
+            throw new InvalidDataException("Group export destination changed after approval.");
+    }
+
     private async Task<BridgeResponse> ReadAsync(
         JsonObject input, int page, CancellationToken ct) =>
         await _canonical.ReportAsync(Page(input, page), ct).ConfigureAwait(false);
@@ -183,6 +211,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
         {
             JsonObject data = Obj(response.Data);
             Verify(data, input!, 1);
+            string folder = await ReadFolderAsync(ct).ConfigureAwait(false);
             return BridgeHelpers.Ok(new JsonObject
             {
                 ["personIds"] = data["persons"] is JsonArray people ?
@@ -197,7 +226,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
                 ["siteId"] = Text(data, "siteId"),
                 ["statusId"] = Text(data, "statusId"),
                 ["movementType"] = Number(data, "movementType"),
-                ["fingerprint"] = Fingerprint(data),
+                ["fingerprint"] = ApprovalFingerprint(data, folder),
                 ["suggestedFileName"] = "تقرير_جماعي_" +
                     DateTimeOffset.UtcNow.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) +
                     ".xlsx",
@@ -254,6 +283,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
                     "sheetCount", "dailyRows", "fingerprint", "dateFrom", "dateTo", "siteId", "statusId", "movementType" })
                     meta[key] = receipt[key]!.DeepClone();
                 await Authorize(token).ConfigureAwait(false);
+                await RequireSameFolderAsync(Path.GetDirectoryName(path)!, token).ConfigureAwait(false);
                 await database.ExecuteInWriteTransactionAsync(async (connection, tx) =>
                 {
                     await BridgeAuditWriter.WriteAsync(connection, tx, TimeProvider.System,
@@ -285,15 +315,18 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
         if (!firstResponse.Success) return firstResponse;
 
         JsonObject first;
+        string folder;
         var allDaily = new List<JsonObject>();
         try
         {
             first = Obj(firstResponse.Data);
             string normalizedExpected = expectedFingerprint.ToLowerInvariant();
             Verify(first, input!, 1);
-            if (!string.Equals(Fingerprint(first), normalizedExpected,
+            folder = await ReadFolderAsync(ct).ConfigureAwait(false);
+            string approvedSource = Fingerprint(first);
+            if (!string.Equals(ApprovalFingerprint(first, folder), normalizedExpected,
                 StringComparison.Ordinal))
-                throw new InvalidDataException("Historical report changed after operator approval.");
+                throw new InvalidDataException("Historical report or destination changed after operator approval.");
 
             int page = 1;
             JsonObject current = first;
@@ -301,7 +334,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
             {
                 ct.ThrowIfCancellationRequested();
                 Verify(current, input!, page);
-                if (Fingerprint(current) != normalizedExpected)
+                if (Fingerprint(current) != approvedSource)
                     throw new InvalidDataException("Historical data changed during Excel export.");
                 foreach (var item in Array(current, "dailyStatusTotals"))
                 {
@@ -328,7 +361,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
             var verifyResponse = await ReadAsync(input!, 1, ct).ConfigureAwait(false);
             await authorize(ct).ConfigureAwait(false);
             if (!verifyResponse.Success ||
-                Fingerprint(Obj(verifyResponse.Data)) != normalizedExpected ||
+                Fingerprint(Obj(verifyResponse.Data)) != approvedSource ||
                 Array(Obj(verifyResponse.Data), "dailyStatusTotals").ToJsonString() !=
                     Array(first, "dailyStatusTotals").ToJsonString())
                 throw new InvalidDataException("Historical source changed during export.");
@@ -339,15 +372,13 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
                 "تغيرت بيانات التقرير أو تجاوزت حد Excel الآمن؛ لم يتم نشر ملف ناقص.");
         }
 
-        string chosen;
-        try { chosen = await new OutputDirectorySettings(database).GetAsync(ct).ConfigureAwait(false); }
-        catch (InvalidOperationException)
+        try { await RequireSameFolderAsync(folder, ct).ConfigureAwait(false); }
+        catch (InvalidDataException)
         {
             return BridgeHelpers.Error(BridgeErrorCodes.ExcelExportFailed,
-                "لم يتم تحديد مجلد التقارير المعتمد.");
+                "تغير مجلد التقارير؛ يجب إعادة المعاينة.");
         }
-        if (!OutputDirectorySettings.IsSafeDirectory(chosen, database.DatabasePath, out string folder) ||
-            !OutputDirectorySettings.IsUsableDirectory(chosen, database.DatabasePath))
+        if (!OutputDirectorySettings.IsUsableDirectory(folder, database.DatabasePath))
             return BridgeHelpers.Error(BridgeErrorCodes.ExcelExportFailed,
                 "مجلد التقارير المحلي غير متاح أو غير قابل للكتابة.");
 
@@ -369,11 +400,13 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
                 PersonnelGroupExcelWorkbook.Write(stream, first, allDaily);
             }
             await authorize(ct).ConfigureAwait(false);
+            await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             ReportWorkbookCommit.VerifyFlushAndMove(partial, file, ct);
             published = true;
             ownsPartial = false;
             await authorize(ct).ConfigureAwait(false);
+            await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             var receipt = new JsonObject
             {

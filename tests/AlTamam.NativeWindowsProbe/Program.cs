@@ -1637,6 +1637,7 @@ internal static class Program
         ExecuteBoundButton(presenter, excel.CloseCommand);
         await ProbeGroupExportAuditFailureAsync(presenter, vm, db, group, folder);
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group Excel durable audit and rollback on audit failure verified");
+        await ProbeGroupExportDestinationDriftAsync(presenter, vm, db, group, folder);
         ExecuteBoundButton(presenter, group.CloseCommand);
         Require(!group.IsOpen && group.Report is null && group.SelectedCount == 0 &&
             !excel.IsOpen && excel.Preview is null && excel.Receipt is null,
@@ -2915,6 +2916,65 @@ internal static class Program
             await command.ExecuteNonQueryAsync();
         }
         ExecuteBoundButton(presenter, excel.CloseCommand);
+    }
+
+    private static async Task ProbeGroupExportDestinationDriftAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, NativePersonnelGroupReportViewModel group, string folder)
+    {
+        var excel = group.Excel;
+        await RecordProbeOperatorActionAsync(vm, "group Excel destination drift");
+        string alternate = Directory.CreateDirectory(Path.Combine(folder, "destination-drift-fixture")).FullName;
+        var prior = Directory.GetFiles(folder).ToDictionary(path => path,
+            path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.Ordinal);
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        async Task SetFixtureFolderAsync(string path)
+        {
+            // Simulate an independent settings change without inventing a user
+            // operation or enabling the backup scheduler in this disposable DB.
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE AppSettings SET SettingValue=$folder WHERE SettingKey='PreferredBackupDirectory';";
+            command.Parameters.AddWithValue("$folder", path);
+            Require(await command.ExecuteNonQueryAsync() == 1, "group destination fixture updated exactly one setting");
+        }
+        try
+        {
+            ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+            await WaitForAsync(() => !excel.IsBusy);
+            Require(excel.CanConfirm && excel.Preview is not null, "group destination initial preview approved");
+            string oldFingerprint = excel.Preview!.Fingerprint;
+            await SetFixtureFolderAsync(alternate);
+            Require(string.Equals(await new OutputDirectorySettings(db).GetAsync(), alternate, StringComparison.Ordinal),
+                "group destination fixture changed after approval");
+            ExecuteBoundButton(presenter, excel.ConfirmCommand);
+            await WaitForAsync(() => !excel.IsBusy);
+            Require(excel.Receipt is null && excel.Preview is null &&
+                !excel.ConfirmCommand.CanExecute(null) && !string.IsNullOrWhiteSpace(excel.Error) &&
+                Directory.GetFiles(alternate).Length == 0 &&
+                Directory.GetFiles(folder).Length == prior.Count &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+                "group destination drift rejects stale confirmation before any new file or audit");
+            ExecuteBoundButton(presenter, excel.CloseCommand);
+            ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+            await WaitForAsync(() => !excel.IsBusy);
+            Require(excel.CanConfirm && excel.Preview is not null &&
+                excel.Preview.Fingerprint != oldFingerprint &&
+                Directory.GetFiles(alternate).Length == 0,
+                "group destination changed folder requires a distinct fresh approval fingerprint");
+            ExecuteBoundButton(presenter, excel.CloseCommand);
+        }
+        finally
+        {
+            await SetFixtureFolderAsync(folder);
+            Directory.Delete(alternate, recursive: false);
+        }
+        Require(string.Equals(await new OutputDirectorySettings(db).GetAsync(), folder, StringComparison.Ordinal) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            Directory.GetFiles(folder).Length == prior.Count &&
+            prior.All(entry => File.Exists(entry.Key) &&
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(entry.Key))) == entry.Value),
+            "group destination regression preserves prior workbook hashes and audit ledger");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: group Excel destination-bound approval and stale-path rejection verified");
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes

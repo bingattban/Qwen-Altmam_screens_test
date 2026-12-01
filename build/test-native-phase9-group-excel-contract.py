@@ -49,6 +49,13 @@ NEEDED = {
         "SHA256.HashDataAsync(stream, token)",
         "if (ownsPartial && File.Exists(partial))",
         "[\"mode\"] = \"nativeGroup\"",
+        "ApprovalFingerprint(data, folder)",
+        "ApprovalFingerprint(first, folder)",
+        "Fingerprint(current) != approvedSource",
+        "Fingerprint(Obj(verifyResponse.Data)) != approvedSource",
+        "await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);",
+        "await RequireSameFolderAsync(Path.GetDirectoryName(path)!, token).ConfigureAwait(false);",
+        "Group export destination changed after approval.",
         "FileMode.CreateNew",
     ),
     "workbook": (
@@ -121,6 +128,7 @@ NEEDED = {
         "Late_preview_after_close_cannot_repopulate_sensitive_export",
     ),
     "ziptests": (
+        "Group_export_approval_binds_destination_without_changing_canonical_source_hash",
         "Workbook_is_four_real_RTL_worksheets_and_no_cell_contains_a_formula",
         "Unsafe_excel_xml_characters_are_rejected_before_any_zip_part_is_written",
         'Assert.Empty(doc.Descendants(ns + "f"))',
@@ -144,6 +152,8 @@ def check(data):
         for term in terms:
             if term in data[key]:
                 errors.append(f"{key}: forbidden UI writer/second SQL writer: {term}")
+    if data["source"].count("await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);") != 3:
+        errors.append("Require destination checks before write, before move and after move")
     if data["source"].find("await auditPublication(receipt, ct)") > data["source"].find("completed = true;"):
         errors.append("Audit must commit before success")
     try:
@@ -177,6 +187,13 @@ if __name__ == "__main__":
         ("source","SHA256.HashDataAsync(stream, token)"),
         ("source","if (ownsPartial && File.Exists(partial))"),
         ("source","[\"mode\"] = \"nativeGroup\""),
+        ("source","ApprovalFingerprint(data, folder)"),
+        ("source","ApprovalFingerprint(first, folder)"),
+        ("source","Fingerprint(current) != approvedSource"),
+        ("source","Fingerprint(Obj(verifyResponse.Data)) != approvedSource"),
+        ("source","await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);"),
+        ("source","await RequireSameFolderAsync(Path.GetDirectoryName(path)!, token).ConfigureAwait(false);"),
+        ("source","Group export destination changed after approval."),
         ("source","Fingerprint(current)"),
         ("workbook",'"inlineStr"'),
         ("workbook",'"rightToLeft","1"'),
