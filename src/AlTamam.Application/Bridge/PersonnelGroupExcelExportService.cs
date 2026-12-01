@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using AlTamam.Contracts.Bridge;
+using AlTamam.Domain.Policies;
+using Microsoft.Data.Sqlite;
 using AlTamam.Infrastructure.Persistence;
 using AlTamam.Infrastructure.Excel.Reports;
 
@@ -11,7 +13,8 @@ namespace AlTamam.Application.Bridge;
 /// <summary>
 /// Original immutable PersonId history is the ONLY source of this group XLSX.
 /// Reuses the existing offline output-directory policy and atomic OpenXML commit;
-/// no new reporting SQL, no writes to SQLCipher, no browser-selected path.
+/// no new reporting SQL or browser-selected path; only confirmed publication
+/// writes a canonical immutable audit event.
 /// </summary>
 public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
 {
@@ -213,9 +216,62 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
     /// A cancellation or changed original source prevents publishing a partial
     /// spreadsheet. All generated filenames are server-generated and unique.
     /// </summary>
-    public async Task<BridgeResponse> ExportAsync(
+    public async Task<BridgeResponse> ExportAuditedAsync(
         JsonObject? input, string expectedFingerprint,
-        Func<CancellationToken, Task> authorize, CancellationToken ct)
+        Func<CancellationToken, Task<BridgePrincipal>> resolvePrincipal, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(resolvePrincipal);
+        ct.ThrowIfCancellationRequested();
+        var initial = await resolvePrincipal(ct).ConfigureAwait(false);
+        if (!RoleAuthorizationPolicy.CanAccessUsersManagement(initial.Role))
+            throw new UnauthorizedAccessException("Group Excel requires personnel administration.");
+
+        async Task Authorize(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var live = await resolvePrincipal(token).ConfigureAwait(false);
+            if (live.UserId != initial.UserId || live.Username != initial.Username ||
+                live.Role != initial.Role || live.SessionNonce != initial.SessionNonce ||
+                !RoleAuthorizationPolicy.CanAccessUsersManagement(live.Role))
+                throw new UnauthorizedAccessException("Group Excel principal changed.");
+        }
+
+        return await ExportAsync(input, expectedFingerprint, Authorize, ct,
+            async (receipt, token) =>
+            {
+                await Authorize(token).ConfigureAwait(false);
+                string path = Text(receipt, "filePath");
+                string exportId = Guid.NewGuid().ToString("N");
+                using var stream = File.OpenRead(path);
+                string hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, token)
+                    .ConfigureAwait(false)).ToLowerInvariant();
+                var meta = new JsonObject
+                {
+                    ["mode"] = "nativeGroup", ["fileName"] = Path.GetFileName(path),
+                    ["sha256"] = hash
+                };
+                foreach (string key in new[] { "personCount", "attendanceTotal", "movementTotal",
+                    "sheetCount", "dailyRows", "fingerprint", "dateFrom", "dateTo", "siteId", "statusId", "movementType" })
+                    meta[key] = receipt[key]!.DeepClone();
+                await Authorize(token).ConfigureAwait(false);
+                await database.ExecuteInWriteTransactionAsync(async (connection, tx) =>
+                {
+                    await BridgeAuditWriter.WriteAsync(connection, tx, TimeProvider.System,
+                        "PERSONNEL_EXCEL_EXPORT", "تصدير Excel",
+                        initial.UserId, initial.Username, null, "ExcelExport", exportId,
+                        "تقرير جماعي", null, meta.ToJsonString(),
+                        "تصدير تقرير جماعي إلى Excel دون محتوى السجلات.", null,
+                        DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                        exportId, token).ConfigureAwait(false);
+                    return 0;
+                }, token).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+    }
+
+    private async Task<BridgeResponse> ExportAsync(
+        JsonObject? input, string expectedFingerprint,
+        Func<CancellationToken, Task> authorize, CancellationToken ct,
+        Func<JsonObject, CancellationToken, Task> auditPublication)
     {
         if (!ValidRequest(input) ||
             expectedFingerprint is not { Length: 64 } ||
@@ -300,6 +356,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
             "_" + Guid.NewGuid().ToString("N")[..10] + ".xlsx";
         string file = Path.Combine(folder, name);
         string partial = file + ".part";
+        bool ownsPartial = false;
         bool published = false;
         bool completed = false;
         try
@@ -308,16 +365,17 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
             using(var stream = new FileStream(partial, FileMode.CreateNew,
                 FileAccess.Write, FileShare.None))
             {
+                ownsPartial = true;
                 PersonnelGroupExcelWorkbook.Write(stream, first, allDaily);
             }
             await authorize(ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             ReportWorkbookCommit.VerifyFlushAndMove(partial, file, ct);
             published = true;
+            ownsPartial = false;
             await authorize(ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            completed = true;
-            return BridgeHelpers.Ok(new JsonObject
+            var receipt = new JsonObject
             {
                 ["filePath"] = file,
                 ["format"] = "xlsx",
@@ -326,13 +384,23 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
                 ["attendanceTotal"] = Number(first, "attendanceTotal"),
                 ["movementTotal"] = Number(first, "movementTotal"),
                 ["sheetCount"] = 4,
-                ["dailyRows"] = allDaily.Count
-            });
+                ["dailyRows"] = allDaily.Count,
+                ["dateFrom"] = Text(first, "dateFrom"),
+                ["dateTo"] = Text(first, "dateTo"),
+                ["siteId"] = Text(first, "siteId"),
+                ["statusId"] = Text(first, "statusId"),
+                ["movementType"] = Number(first, "movementType")
+            };
+            // Success is committed only after durable audit. A failed audit
+            // leaves completed false, so the newly published file is removed.
+            await auditPublication(receipt, ct).ConfigureAwait(false);
+            completed = true;
+            return BridgeHelpers.Ok(receipt);
         }
         catch (OperationCanceledException) { throw; }
         catch (UnauthorizedAccessException) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException
-            or System.Security.SecurityException)
+            or System.Security.SecurityException or SqliteException or InvalidOperationException)
         {
             return BridgeHelpers.Error(BridgeErrorCodes.ExcelExportFailed,
                 "لم يكتمل ملف Excel أو لم يجتز تحقق السلامة؛ لم يُنشر ملف ناقص.");
@@ -347,7 +415,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
-            try { if (File.Exists(partial)) File.Delete(partial); }
+            try { if (ownsPartial && File.Exists(partial)) File.Delete(partial); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
