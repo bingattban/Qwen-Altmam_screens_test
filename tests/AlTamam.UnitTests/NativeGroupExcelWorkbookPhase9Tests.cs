@@ -156,6 +156,21 @@ public sealed class NativeGroupExcelWorkbookPhase9Tests
     }
 
     [Fact]
+    public void Group_export_approval_binds_destination_without_changing_canonical_source_hash()
+    {
+        var report = WithCustomColumns();
+        string source = PersonnelGroupExcelExportService.Fingerprint(report);
+        string first = PersonnelGroupExcelExportService.ApprovalFingerprint(report, "fixture-directory-a");
+        Assert.Equal(64, first.Length);
+        Assert.Equal(first, PersonnelGroupExcelExportService.ApprovalFingerprint(report, "fixture-directory-a"));
+        Assert.NotEqual(first, PersonnelGroupExcelExportService.ApprovalFingerprint(report, "fixture-directory-b"));
+        Assert.Equal(source, PersonnelGroupExcelExportService.Fingerprint(report));
+        var changed = (JsonObject)report.DeepClone();
+        changed["dateTo"] = "2026-11-30";
+        Assert.NotEqual(first, PersonnelGroupExcelExportService.ApprovalFingerprint(changed, "fixture-directory-a"));
+    }
+
+    [Fact]
     public void Unsafe_excel_xml_characters_are_rejected_before_any_zip_part_is_written()
     {
         using var buffer = new MemoryStream();
