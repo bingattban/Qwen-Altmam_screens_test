@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using AlTamam.Application.Bridge;
+using AlTamam.Infrastructure.Excel.Reports;
 using Xunit;
 
 namespace AlTamam.UnitTests;
@@ -87,6 +88,110 @@ public sealed class NativeGroupExcelWorkbookPhase9Tests
             .Select(element => element.Value));
         Assert.Contains("PER-KEY-01", text.Descendants(ns + "t")
             .Select(element => element.Value));
+    }
+
+    [Fact]
+    public void Publication_verifies_real_workbook_and_preserves_existing_destination()
+    {
+        string folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
+            "altamam-workbook-commit-"+Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            string part=Path.Combine(folder,"report.xlsx.part");
+            string final=Path.Combine(folder,"report.xlsx");
+            using(var stream=File.Create(part))
+                PersonnelGroupExcelWorkbook.Write(stream,Canonical(),[]);
+            byte[] expected=File.ReadAllBytes(part);
+            ReportWorkbookCommit.VerifyFlushAndMove(part,final,CancellationToken.None);
+            Assert.False(File.Exists(part));
+            Assert.Equal(expected,File.ReadAllBytes(final));
+
+            // A collision must not replace or delete a previously published file.
+            File.WriteAllBytes(part,expected);
+            Assert.ThrowsAny<IOException>(() =>
+                ReportWorkbookCommit.VerifyFlushAndMove(part,final,CancellationToken.None));
+            Assert.Equal(expected,File.ReadAllBytes(final));
+            Assert.True(File.Exists(part));
+        }
+        finally { Directory.Delete(folder,true); }
+    }
+
+    [Fact]
+    public void Publication_rejects_malformed_duplicate_and_unsafe_XML_parts_before_move()
+    {
+        string folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
+            "altamam-workbook-invalid-"+Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            foreach(string fault in new[] {"truncated-sheet","wrong-root","missing-rel",
+                "duplicate-part","DTD","malformed-extra"})
+            {
+                string part=Path.Combine(folder,fault+".xlsx.part");
+                string final=Path.Combine(folder,fault+".xlsx");
+                using(var stream=File.Create(part))
+                    PersonnelGroupExcelWorkbook.Write(stream,Canonical(),[]);
+                using(var zip=ZipFile.Open(part,ZipArchiveMode.Update))
+                {
+                    void Add(string path,string xml)
+                    {
+                        using var writer=new StreamWriter(zip.CreateEntry(path).Open());
+                        writer.Write(xml);
+                    }
+                    void Replace(string path,string xml)
+                    {
+                        zip.GetEntry(path)!.Delete();
+                        Add(path,xml);
+                    }
+                    const string ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                    switch(fault)
+                    {
+                        case "truncated-sheet":
+                            Replace("xl/worksheets/sheet1.xml","<worksheet xmlns='"+ns+"'><sheetData>");
+                            break;
+                        case "wrong-root":
+                            Replace("xl/workbook.xml","<worksheet xmlns='"+ns+"'/>");
+                            break;
+                        case "missing-rel":
+                            zip.GetEntry("xl/_rels/workbook.xml.rels")!.Delete();
+                            break;
+                        case "duplicate-part":
+                            Add("XL/WORKBOOK.XML","<workbook xmlns='"+ns+"'/>");
+                            break;
+                        case "DTD":
+                            Replace("xl/worksheets/sheet1.xml",
+                                "<!DOCTYPE worksheet [<!ENTITY unsafe 'synthetic'>]><worksheet xmlns='"+ns+"'>&unsafe;</worksheet>");
+                            break;
+                        case "malformed-extra":
+                            Replace("xl/styles.xml","<styleSheet xmlns='"+ns+"'><broken>");
+                            break;
+                    }
+                }
+                Assert.Throws<InvalidDataException>(() =>
+                    ReportWorkbookCommit.VerifyFlushAndMove(part,final,CancellationToken.None));
+                Assert.False(File.Exists(final));
+                Assert.True(File.Exists(part)); // Caller retains ownership of its temporary file.
+            }
+        }
+        finally { Directory.Delete(folder,true); }
+    }
+
+    [Fact]
+    public void Publication_cancellation_before_move_never_creates_final_file()
+    {
+        string folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
+            "altamam-workbook-cancel-"+Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            string part=Path.Combine(folder,"report.xlsx.part");
+            string final=Path.Combine(folder,"report.xlsx");
+            using(var stream=File.Create(part))
+                PersonnelGroupExcelWorkbook.Write(stream,Canonical(),[]);
+            Assert.ThrowsAny<OperationCanceledException>(() =>
+                ReportWorkbookCommit.VerifyFlushAndMove(part,final,new CancellationToken(true)));
+            Assert.False(File.Exists(final));
+            Assert.True(File.Exists(part));
+        }
+        finally { Directory.Delete(folder,true); }
     }
 
     private static JsonObject WithCustomColumns()

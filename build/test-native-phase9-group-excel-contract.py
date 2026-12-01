@@ -12,6 +12,7 @@ FILES = {
     "source": "src/AlTamam.Application/Bridge/PersonnelGroupExcelExportService.cs",
     "output": "src/AlTamam.Application/Bridge/OutputDirectorySettings.cs",
     "workbook": "src/AlTamam.Application/Bridge/PersonnelGroupExcelWorkbook.cs",
+    "commit": "src/AlTamam.Infrastructure/Excel/Reports/ReportWorkbookCommit.cs",
     "contracts": "src/AlTamam.NativePresentation/NativePersonnelGroupExcelContracts.cs",
     "vm": "src/AlTamam.NativePresentation/NativePersonnelGroupExcelViewModel.cs",
     "group": "src/AlTamam.NativePresentation/NativePersonnelGroupReportViewModel.cs",
@@ -65,6 +66,25 @@ NEEDED = {
         "await RequireSameFolderAsync(Path.GetDirectoryName(path)!, token).ConfigureAwait(false);",
         "Group export destination changed after approval.",
         "FileMode.CreateNew",
+    ),
+    "commit": (
+        "ValidateWorkbook(file,cancellation);",
+        "expectedHash=SHA256.HashData(file);",
+        "actualHash=SHA256.HashData(published);",
+        "CryptographicOperations.FixedTimeEquals(expectedHash,actualHash)",
+        "File.Move(temporary,destination,overwrite:false);",
+        "archive.GetEntry(\"_rels/.rels\") is null",
+        "archive.GetEntry(\"xl/_rels/workbook.xml.rels\") is null",
+        "new HashSet<string>(StringComparer.OrdinalIgnoreCase)",
+        "if(!names.Add(entry.FullName))",
+        "DtdProcessing=DtdProcessing.Prohibit",
+        "XmlResolver=null",
+        "ConformanceLevel=ConformanceLevel.Document",
+        "reader.MoveToContent()!=XmlNodeType.Element",
+        "reader.NamespaceURI!=expected.Namespace",
+        "while(reader.Read())",
+        "catch(XmlException ex)",
+        "file.Flush(flushToDisk:true);",
     ),
     "workbook": (
         "public static class PersonnelGroupExcelWorkbook",
@@ -136,6 +156,9 @@ NEEDED = {
         "Late_preview_after_close_cannot_repopulate_sensitive_export",
     ),
     "ziptests": (
+        "Publication_verifies_real_workbook_and_preserves_existing_destination",
+        "Publication_rejects_malformed_duplicate_and_unsafe_XML_parts_before_move",
+        "Publication_cancellation_before_move_never_creates_final_file",
         "Group_export_approval_binds_destination_without_changing_canonical_source_hash",
         "Workbook_is_four_real_RTL_worksheets_and_no_cell_contains_a_formula",
         "Unsafe_excel_xml_characters_are_rejected_before_any_zip_part_is_written",
@@ -164,6 +187,13 @@ def check(data):
         errors.append("Require destination checks before write, before move and after move")
     if data["source"].find("await auditPublication(receipt, ct)") > data["source"].find("completed = true;"):
         errors.append("Audit must commit before success")
+    commit=data["commit"]
+    order=[commit.find(term) for term in ("ValidateWorkbook(file,cancellation);",
+        "file.Flush(flushToDisk:true);", "expectedHash=SHA256.HashData(file);",
+        "File.Move(temporary,destination,overwrite:false);", "actualHash=SHA256.HashData(published);",
+        "CryptographicOperations.FixedTimeEquals(expectedHash,actualHash)")]
+    if min(order)<0 or order!=sorted(set(order)):
+        errors.append("Publication integrity must validate and hash before move, verify exact bytes after move")
     try:
         ElementTree.fromstring(data["view"])
     except ElementTree.ParseError as err:
@@ -184,6 +214,26 @@ if __name__ == "__main__":
     if bad:
         raise SystemExit("NATIVE GROUP EXCEL CONTRACT FAIL:\n"+"\n".join(bad))
     for key,term in (
+        ("commit","ValidateWorkbook(file,cancellation);"),
+        ("commit","expectedHash=SHA256.HashData(file);"),
+        ("commit","actualHash=SHA256.HashData(published);"),
+        ("commit","CryptographicOperations.FixedTimeEquals(expectedHash,actualHash)"),
+        ("commit","File.Move(temporary,destination,overwrite:false);"),
+        ("commit","archive.GetEntry(\"_rels/.rels\") is null"),
+        ("commit","archive.GetEntry(\"xl/_rels/workbook.xml.rels\") is null"),
+        ("commit","new HashSet<string>(StringComparer.OrdinalIgnoreCase)"),
+        ("commit","if(!names.Add(entry.FullName))"),
+        ("commit","DtdProcessing=DtdProcessing.Prohibit"),
+        ("commit","XmlResolver=null"),
+        ("commit","ConformanceLevel=ConformanceLevel.Document"),
+        ("commit","reader.MoveToContent()!=XmlNodeType.Element"),
+        ("commit","reader.NamespaceURI!=expected.Namespace"),
+        ("commit","while(reader.Read())"),
+        ("commit","catch(XmlException ex)"),
+        ("commit","file.Flush(flushToDisk:true);"),
+        ("ziptests","Publication_verifies_real_workbook_and_preserves_existing_destination"),
+        ("ziptests","Publication_rejects_malformed_duplicate_and_unsafe_XML_parts_before_move"),
+        ("ziptests","Publication_cancellation_before_move_never_creates_final_file"),
         ("source","ReportWorkbookCommit.VerifyFlushAndMove(partial, file, ct)"),
         ("source","if (published && !completed)"),
         ("source","public async Task<BridgeResponse> ExportAuditedAsync("),
