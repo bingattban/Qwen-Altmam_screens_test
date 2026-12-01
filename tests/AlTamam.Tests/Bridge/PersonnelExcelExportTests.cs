@@ -117,6 +117,34 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
     }
 
     [Fact]
+    public async Task InterruptedPersonnelPartial_IsNotDeletedByAConflictingRetry()
+    {
+        var svc=new PersonnelExcelExportService(_db);
+        var request=new JsonObject
+        {
+            ["mode"]="report",["exportId"]=Guid.NewGuid().ToString("N"),
+            ["personId"]="TST-XLSX-NEW",
+            ["dateFrom"]="2026-10-01",["dateTo"]="2026-10-26"
+        };
+        var preview=await svc.PreviewReportAsync(request,CancellationToken.None);
+        Assert.True(preview.Success,preview.UserMessage);
+        string destination=Path.Combine(_folder,
+            Assert.IsType<JsonObject>(preview.Data)["fileName"]!.GetValue<string>());
+        string partial=destination+".part";
+        byte[] prior=[17,23,41,59];
+        await System.IO.File.WriteAllBytesAsync(partial,prior);
+        using var connection=_db.CreateOpenConnection();
+        using var cmd=connection.CreateCommand();
+        cmd.CommandText="SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_EXCEL_EXPORT';";
+        long before=Convert.ToInt64(await cmd.ExecuteScalarAsync());
+        var result=await svc.ExportAsync(request,Actor,CancellationToken.None);
+        Assert.False(result.Success);
+        Assert.Equal(prior,await System.IO.File.ReadAllBytesAsync(partial));
+        Assert.False(System.IO.File.Exists(destination));
+        Assert.Equal(before,Convert.ToInt64(await cmd.ExecuteScalarAsync()));
+    }
+
+    [Fact]
     public async Task SinglePersonExcel_UsesServerResolvedPersonNameInActualWorkbookFilename()
     {
         var svc=new PersonnelExcelExportService(_db);

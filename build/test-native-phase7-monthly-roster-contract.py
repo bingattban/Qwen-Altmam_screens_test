@@ -479,8 +479,37 @@ def problems(content):
         require("xaml",token)
     for token in ('page["total"]!.GetValue<long>()!=total', "rowNumber+items.Count>total",
                   "if(rowNumber!=total)", 'combinedData["personCount"]!.GetValue<long>()!=combined',
-                  'entry["personCount"]!.GetValue<long>()!=plan.Count', "if(!success)foreach(var file in created)"):
+                  'entry["personCount"]!.GetValue<long>()!=plan.Count'):
         require("excel_service",token)
+    # S4b.1: preserve failure-only rollback and require verified ownership.
+    import re
+    excel = content["excel_service"]
+    single_start = excel.find("private async Task<BridgeResponse> ExportSingleAsync(")
+    batch_start = excel.find("private async Task<BridgeResponse> ExportAllSitesAsync(")
+    batch_end = excel.find("private static void WriteRow(", batch_start)
+    if not (0 <= single_start < batch_start < batch_end):
+        errors.append("Monthly publication/rollback boundaries missing.")
+    else:
+        single = excel[single_start:batch_start]
+        batch = excel[batch_start:batch_end]
+        steps = ["byte[] publicationHash=ReportWorkbookCommit.VerifyFlushAndMove(partial,destination,ct);","ownsPartial=false;","publications?.Add((destination,publicationHash));","return BridgeHelpers.Ok(new JsonObject"]
+        move_at = single.find(steps[0])
+        positions = [move_at] + [single.find(step, max(0, move_at)) for step in steps[1:]]
+        if min(positions) < 0 or positions != sorted(set(positions)):
+            errors.append("Monthly batch ownership must be recorded after verified move and before success.")
+        for token in ["List<(string Path,byte[] Hash)>? publications=null","var created=new List<(string Path,byte[] Hash)>();","allowEmpty:false,publications:created","bool success=false;","success=true;","if(!success)foreach(var publication in created)","if(!OutputDirectorySettings.IsSafeDirectory(parent,_db.DatabasePath,out _) ||","!ReportWorkbookCommit.TryDeleteMatchingFile(publication.Path,publication.Hash))"]:
+            require("excel_service", token)
+        rollback = re.sub(r"\s+", "", batch[batch.find("finally"):])
+        expected = re.sub(r"\s+", "", """if(!success)foreach(var publication in created)
+            {
+                string? parent=Path.GetDirectoryName(publication.Path);
+                if(!OutputDirectorySettings.IsSafeDirectory(parent,_db.DatabasePath,out _) ||
+                   !ReportWorkbookCommit.TryDeleteMatchingFile(publication.Path,publication.Hash))
+                    System.Diagnostics.Trace.TraceWarning("Monthly Excel batch rollback requires operator review.");
+            }""")
+        if expected not in rollback or "File.Delete(" in batch:
+            errors.append("Monthly rollback must be failure-only and verify safe directory and digest; no path-only deletion.")
+    require("excel_sql_tests","InterruptedMonthlyPartial_IsNotDeletedByAConflictingRetry")
     for token in ("Complete_set_preserves_order_and_counts_without_summing_overlapping_memberships",
                   "Inconsistent_set_fails_closed","Single_site_receipt_requires_exact_site_and_one_file",
                   "Frozen_receipt_does_not_alias_mutable_backend_list"):
@@ -616,6 +645,17 @@ if __name__ == "__main__":
         ("excel_vm", "Files=NativeMonthlyExcelReceiptEvidence.ValidateAndFreeze(result,request)"),
         ("excel_service", 'page["total"]!.GetValue<long>()!=total'),
         ("excel_service", "if(rowNumber!=total)"),
+        ("excel_service", "byte[] publicationHash=ReportWorkbookCommit.VerifyFlushAndMove(partial,destination,ct);"),
+        ("excel_service", "publications?.Add((destination,publicationHash));"),
+        ("excel_service", "List<(string Path,byte[] Hash)>? publications=null"),
+        ("excel_service", "var created=new List<(string Path,byte[] Hash)>();"),
+        ("excel_service", "allowEmpty:false,publications:created"),
+        ("excel_service", "bool success=false;"),
+        ("excel_service", "success=true;"),
+        ("excel_service", "if(!success)foreach(var publication in created)"),
+        ("excel_service", "if(!OutputDirectorySettings.IsSafeDirectory(parent,_db.DatabasePath,out _) ||"),
+        ("excel_service", "!ReportWorkbookCommit.TryDeleteMatchingFile(publication.Path,publication.Hash))"),
+        ("excel_sql_tests", "InterruptedMonthlyPartial_IsNotDeletedByAConflictingRetry"),
         ("excel_service", 'entry["personCount"]!.GetValue<long>()!=plan.Count'),
         ("xaml", "Excel.ResultFiles"),
         ("excel_vm", "request=filter with { OutputDirectory=_outputDirectory,OutputFileName=name }"),
@@ -668,4 +708,16 @@ if __name__ == "__main__":
         "bool closed;\n        try { closed=close(); }\n        Historical.InvalidateEvidenceBeforeChildClose();")
     if changed["pages"]==TEXT["pages"] or not any("Historical child close must invalidate evidence" in error for error in problems(changed)):
         raise SystemExit("Historical close order regression was not detected")
-    print("PHASE 7 NATIVE MONTHLY PASS: SQLCipher, day details, approved XLSX, nonce, Core+Release")
+    changed = TEXT.copy()
+    changed["excel_service"] = changed["excel_service"].replace(
+        "if(!success)foreach(var publication in created)",
+        "if(!success)foreach(var publication in created)\n                File.Delete(publication.Path);")
+    if not any("Monthly rollback must be failure-only" in error for error in problems(changed)):
+        raise SystemExit("Unsafe path-only monthly rollback passed")
+    changed = TEXT.copy()
+    changed["excel_service"] = changed["excel_service"].replace(
+        "ownsPartial=false;\n            publications?.Add((destination,publicationHash));",
+        "publications?.Add((destination,publicationHash));\n            ownsPartial=false;")
+    if not any("Monthly batch ownership must be recorded" in error for error in problems(changed)):
+        raise SystemExit("Out-of-order monthly publication ownership passed")
+    print("PHASE 7 NATIVE MONTHLY PASS: SQLCipher, day details, approved XLSX, nonce, verified rollback, Core+Release")

@@ -10,6 +10,10 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parent.parent
 FILES = {
     "source": "src/AlTamam.Application/Bridge/PersonnelGroupExcelExportService.cs",
+    "personnel": "src/AlTamam.Application/Bridge/PersonnelExcelExportService.cs",
+    "monthly": "src/AlTamam.Application/Bridge/MonthlyExcelExportService.cs",
+    "personneltests": "tests/AlTamam.Tests/Bridge/PersonnelExcelExportTests.cs",
+    "monthlytests": "tests/AlTamam.Tests/Bridge/MonthlyExcelExportTests.cs",
     "output": "src/AlTamam.Application/Bridge/OutputDirectorySettings.cs",
     "workbook": "src/AlTamam.Application/Bridge/PersonnelGroupExcelWorkbook.cs",
     "commit": "src/AlTamam.Infrastructure/Excel/Reports/ReportWorkbookCommit.cs",
@@ -26,6 +30,34 @@ FILES = {
 TEXT = {k:(ROOT/p).read_text(encoding="utf-8") for k,p in FILES.items()}
 COMMAND = "python build/test-native-phase9-group-excel-contract.py"
 NEEDED = {
+    "personnel": (
+        "FileMode.CreateNew",
+        "ownsPartial=true;",
+        "ownsPartial=false;",
+        "if(ownsPartial && File.Exists(partial) &&",
+        "OutputDirectorySettings.IsSafeDirectory(directory,_db.DatabasePath,out _)",
+        "(File.GetAttributes(partial) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0",
+        "byte[] publicationHash=ReportWorkbookCommit.VerifyFlushAndMove(partial,destination,ct);",
+        "ReportWorkbookCommit.TryDeleteMatchingFile(destination,publicationHash)",
+    ),
+    "monthly": (
+        "FileMode.CreateNew",
+        "ownsPartial=true;",
+        "ownsPartial=false;",
+        "if(ownsPartial && File.Exists(partial) &&",
+        "OutputDirectorySettings.IsSafeDirectory(directory,_db.DatabasePath,out _)",
+        "(File.GetAttributes(partial) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0",
+        "byte[] publicationHash=ReportWorkbookCommit.VerifyFlushAndMove(partial,destination,ct);",
+        "publications?.Add((destination,publicationHash));",
+        "allowEmpty:false,publications:created",
+        "ReportWorkbookCommit.TryDeleteMatchingFile(publication.Path,publication.Hash)",
+    ),
+    "personneltests": (
+        "InterruptedPersonnelPartial_IsNotDeletedByAConflictingRetry",
+    ),
+    "monthlytests": (
+        "InterruptedMonthlyPartial_IsNotDeletedByAConflictingRetry",
+    ),
     "output": (
         "if (HasReparseDirectoryAncestor(folder)) return false;",
         "directory = directory.Parent",
@@ -182,6 +214,8 @@ NEEDED = {
     "release": (COMMAND,),
 }
 FORBIDDEN = {
+    "personnel": ("File.Delete(destination)", "Directory.CreateDirectory(directory)"),
+    "monthly": ("File.Delete(file)", "Directory.CreateDirectory(directory)"),
     "vm": ("new SqliteConnection(", "File.WriteAllBytes(", "SaveFileDialog(", "ZipArchive(", "File.Move("),
     "group": ("File.WriteAllBytes(", "new SqliteConnection(", "File.Move("),
     "workbook": ("new SqliteConnection(", "INSERT INTO", "UPDATE Persons"),
@@ -234,6 +268,26 @@ if __name__ == "__main__":
         ("source","OutputDirectorySettings.IsSafeDirectory(folder, database.DatabasePath, out _)"),
         ("source","Group Excel rollback requires operator review"),
         ("source","(File.GetAttributes(partial) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0"),
+        ("personnel","FileMode.CreateNew"),
+        ("personnel","ownsPartial=true;"),
+        ("personnel","ownsPartial=false;"),
+        ("personnel","if(ownsPartial && File.Exists(partial) &&"),
+        ("personnel","OutputDirectorySettings.IsSafeDirectory(directory,_db.DatabasePath,out _)"),
+        ("personnel","(File.GetAttributes(partial) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0"),
+        ("personnel","byte[] publicationHash=ReportWorkbookCommit.VerifyFlushAndMove(partial,destination,ct);"),
+        ("personnel","ReportWorkbookCommit.TryDeleteMatchingFile(destination,publicationHash)"),
+        ("monthly","FileMode.CreateNew"),
+        ("monthly","ownsPartial=true;"),
+        ("monthly","ownsPartial=false;"),
+        ("monthly","if(ownsPartial && File.Exists(partial) &&"),
+        ("monthly","OutputDirectorySettings.IsSafeDirectory(directory,_db.DatabasePath,out _)"),
+        ("monthly","(File.GetAttributes(partial) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0"),
+        ("monthly","byte[] publicationHash=ReportWorkbookCommit.VerifyFlushAndMove(partial,destination,ct);"),
+        ("monthly","publications?.Add((destination,publicationHash));"),
+        ("monthly","allowEmpty:false,publications:created"),
+        ("monthly","ReportWorkbookCommit.TryDeleteMatchingFile(publication.Path,publication.Hash)"),
+        ("personneltests","InterruptedPersonnelPartial_IsNotDeletedByAConflictingRetry"),
+        ("monthlytests","InterruptedMonthlyPartial_IsNotDeletedByAConflictingRetry"),
         ("commit","public static byte[] VerifyFlushAndMove("),
         ("commit","return expectedHash;"),
         ("commit","if (!TryDeleteMatchingFile(destination, expectedHash))"),
