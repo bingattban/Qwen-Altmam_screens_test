@@ -971,10 +971,17 @@ public sealed class NativeSqlCipherDashboardReader(
             throw new InvalidDataException("Invalid group Excel approval fingerprint.");
         await VerifyPersonnelManagerAsync(actor, ct).ConfigureAwait(false);
         BridgeResponse response = await new PersonnelGroupExcelExportService(database)
-            .ExportAsync(payload, fingerprint,
-                token => VerifyPersonnelManagerAsync(actor, token), ct)
-            .ConfigureAwait(false);
-        await VerifyPersonnelManagerAsync(actor, ct).ConfigureAwait(false);
+            .ExportAuditedAsync(payload, fingerprint, async token =>
+            {
+                await VerifyPersonnelManagerAsync(actor, token).ConfigureAwait(false);
+                var principal = await services.ResolveSessionAsync(actor.SessionNonce, token)
+                    .ConfigureAwait(false);
+                if (principal is null || principal.UserId != actor.UserId ||
+                    principal.Username != actor.Username || principal.Role != actor.Role ||
+                    principal.SessionNonce != actor.SessionNonce)
+                    throw new UnauthorizedAccessException("Group Excel session changed.");
+                return principal;
+            }, ct).ConfigureAwait(false);
         JsonObject source = RequiredObject(response, "ExportPersonnelGroupExcel");
         if (RequiredText(source, "format") != "xlsx" ||
             RequiredText(source, "fingerprint") != fingerprint.ToLowerInvariant() ||

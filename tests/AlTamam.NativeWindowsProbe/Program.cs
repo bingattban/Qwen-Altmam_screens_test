@@ -1631,9 +1631,12 @@ internal static class Program
         Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 2 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
-            "group export preserves attendance and existing audit history");
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1,
+            "group export preserves attendance and records exactly one new audit");
+        await VerifyGroupExportAuditAsync(db, vm.Username, file, excel.Receipt!.Fingerprint, 2, 1, 0);
         ExecuteBoundButton(presenter, excel.CloseCommand);
+        await ProbeGroupExportAuditFailureAsync(presenter, vm, db, group, folder);
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: group Excel durable audit and rollback on audit failure verified");
         ExecuteBoundButton(presenter, group.CloseCommand);
         Require(!group.IsOpen && group.Report is null && group.SelectedCount == 0 &&
             !excel.IsOpen && excel.Preview is null && excel.Receipt is null,
@@ -2658,8 +2661,9 @@ internal static class Program
         Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 1 &&
             await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
-            "empty period export preserves SQLCipher person attendance movement and existing audit evidence");
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1,
+            "empty period export preserves SQLCipher person attendance movement and adds one audit");
+        await VerifyGroupExportAuditAsync(db, vm.Username, file, excel.Receipt!.Fingerprint, 1, 0, 0);
         ExecuteBoundButton(presenter, excel.CloseCommand);
         ExecuteBoundButton(presenter, group.CloseCommand);
         Require(!group.IsOpen && !excel.IsOpen && group.SelectedCount == 0 &&
@@ -2833,6 +2837,84 @@ internal static class Program
                 Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(entry.Key))) == entry.Value),
             "paging report preview and close preserve all existing durable records and workbook hashes");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified");
+    }
+
+    private static async Task VerifyGroupExportAuditAsync(AlTamamDbContext db, string username,
+        string file, string fingerprint, int people, long attendance, long movements)
+    {
+        using var connection = db.CreateOpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT a.ActorUsernameSnapshot, a.NewValueJson, a.PriorEventHash,
+                (SELECT b.EventHash FROM AuditEvents b WHERE b.rowid<a.rowid ORDER BY b.rowid DESC LIMIT 1),
+                a.TargetEntityType, a.EventHash, a.ActorUserId,
+                (SELECT UserId FROM Users WHERE Username=a.ActorUsernameSnapshot)
+            FROM AuditEvents a WHERE a.OperationCode='PERSONNEL_EXCEL_EXPORT'
+            ORDER BY a.rowid DESC LIMIT 1;
+            """;
+        using var reader = await command.ExecuteReaderAsync();
+        Require(await reader.ReadAsync() && reader.GetString(0) == username &&
+            reader.GetString(2) == reader.GetString(3) && reader.GetString(4) == "ExcelExport" &&
+            reader.GetString(5).Length == 64 && reader.GetString(6) == reader.GetString(7),
+            "group audit verifies real actor and immutable previous event hash");
+        var meta = System.Text.Json.Nodes.JsonNode.Parse(reader.GetString(1))!.AsObject();
+        Require(meta["mode"]!.GetValue<string>() == "nativeGroup" &&
+            meta["fileName"]!.GetValue<string>() == Path.GetFileName(file) &&
+            meta["sha256"]!.GetValue<string>() == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))).ToLowerInvariant() &&
+            meta["fingerprint"]!.GetValue<string>() == fingerprint &&
+            meta["personCount"]!.GetValue<int>() == people &&
+            meta["attendanceTotal"]!.GetValue<long>() == attendance &&
+            meta["movementTotal"]!.GetValue<long>() == movements &&
+            meta["sheetCount"]!.GetValue<int>() == 4 &&
+            !meta.ContainsKey("personIds") && !meta.ContainsKey("filePath"),
+            "group audit reconciles actual workbook hash and approved counters without personal contents");
+    }
+
+    private static async Task ProbeGroupExportAuditFailureAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, NativePersonnelGroupReportViewModel group, string folder)
+    {
+        var excel = group.Excel;
+        await RecordProbeOperatorActionAsync(vm, "group Excel audit failure rollback");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        var prior = Directory.GetFiles(folder).ToDictionary(path => path,
+            path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.Ordinal);
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.CanConfirm && await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            Directory.GetFiles(folder).Length == prior.Count,
+            "group audit preview writes neither file nor audit");
+        // Test-only fault on this disposable database. No production schema change.
+        using (var connection = db.CreateOpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                CREATE TRIGGER ProbeRejectGroupExportAudit BEFORE INSERT ON AuditEvents
+                WHEN NEW.OperationCode='PERSONNEL_EXCEL_EXPORT'
+                BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END;
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+        try
+        {
+            ExecuteBoundButton(presenter, excel.ConfirmCommand);
+            await WaitForAsync(() => !excel.IsBusy);
+            Require(excel.Receipt is null && excel.Preview is null &&
+                !excel.ConfirmCommand.CanExecute(null) && !string.IsNullOrWhiteSpace(excel.Error) &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+                Directory.GetFiles(folder).Length == prior.Count &&
+                Directory.GetFiles(folder, "*.part").Length == 0 &&
+                prior.All(entry => File.Exists(entry.Key) &&
+                    Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(entry.Key))) == entry.Value),
+                "group failed audit removes new workbook preserves prior files and consumes approval");
+        }
+        finally
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DROP TRIGGER IF EXISTS ProbeRejectGroupExportAudit;";
+            await command.ExecuteNonQueryAsync();
+        }
+        ExecuteBoundButton(presenter, excel.CloseCommand);
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes
