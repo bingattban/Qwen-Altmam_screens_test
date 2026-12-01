@@ -671,6 +671,41 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
             service.ReadAsync(_=>Task.FromResult(Actor),new CancellationToken(true)));
     }
 
+    [Fact]
+    public async Task NativeRecoveryPagesPastMalformedBoundaryWithoutExposingKeysOrSkippingRows()
+    {
+        using var connection=_db.CreateOpenConnection();
+        using var insert=connection.CreateCommand();
+        insert.CommandText="INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc) VALUES($key,'{}','2026-11-01T00:00:00Z');";
+        var key=insert.Parameters.AddWithValue("$key","");
+        for(int i=0;i<50;i++)
+        {
+            key.Value="NativeExportIntent:malformed-"+i.ToString("D3");
+            Assert.Equal(1,await insert.ExecuteNonQueryAsync());
+        }
+        string id=Guid.NewGuid().ToString("N");
+        key.Value="NativeExportIntent:"+id;
+        Assert.Equal(1,await insert.ExecuteNonQueryAsync());
+        var service=new ExportPublicationRecoveryReader(_db);
+        var first=await service.ReadAsync(_=>Task.FromResult(Actor),CancellationToken.None);
+        Assert.Equal(50,first.Items.Count);
+        Assert.True(first.MoreAvailable);
+        Assert.NotNull(first.NextCursor);
+        Assert.All(first.Items,item=>{
+            Assert.Empty(item.OperationId);
+            Assert.Empty(item.FileName);
+            Assert.Equal(ExportRecoveryObservation.InvalidEvidence,item.Observation);
+        });
+        var second=await service.ReadAsync(_=>Task.FromResult(Actor),CancellationToken.None,first.NextCursor);
+        Assert.Equal(id,Assert.Single(second.Items).OperationId);
+        Assert.False(second.MoreAvailable);
+        Assert.Null(second.NextCursor);
+        using var count=connection.CreateCommand();
+        count.CommandText="SELECT COUNT(*) FROM AppSettings WHERE SettingKey LIKE 'NativeExportIntent:%';";
+        Assert.Equal(51L,Convert.ToInt64(await count.ExecuteScalarAsync()));
+        Assert.Empty(Directory.GetFiles(_folder));
+    }
+
     public Task DisposeAsync()=>Task.CompletedTask;
     public void Dispose()
     {

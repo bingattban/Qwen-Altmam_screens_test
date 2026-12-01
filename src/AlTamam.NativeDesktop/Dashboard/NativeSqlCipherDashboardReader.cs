@@ -498,7 +498,7 @@ public sealed class NativeSqlCipherDashboardReader(
     }
 
     public async Task<NativeExportObservationPage> ReadExportRecoveryAsync(NativeIdentity actor,
-        CancellationToken ct=default)
+        CancellationToken ct=default,long? afterRowId=null)
     {
         using var nativeOperation = operations.Enter();
         if(actor.Role!=AlTamam.Domain.Enums.UserRole.GeneralAdministration)
@@ -506,12 +506,12 @@ public sealed class NativeSqlCipherDashboardReader(
         var principal=await ResolveBackupPrincipalAsync(actor,ct).ConfigureAwait(false);
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct,principal.SessionRevocation);
         var snapshot=await new ExportPublicationRecoveryReader(database)
-            .ReadAsync(token=>ResolveBackupPrincipalAsync(actor,token),lifetime.Token).ConfigureAwait(false);
+            .ReadAsync(token=>ResolveBackupPrincipalAsync(actor,token),lifetime.Token,afterRowId).ConfigureAwait(false);
         await VerifyContinuationIdentityAsync(actor,lifetime.Token).ConfigureAwait(false);
         lifetime.Token.ThrowIfCancellationRequested();
         var rows=snapshot.Items.Select(item=>new NativeExportObservationRow(item.OperationId,item.FileName,
             Enum.Parse<NativeExportObservation>(item.Observation.ToString()))).ToArray();
-        return new NativeExportObservationPage(Array.AsReadOnly(rows),snapshot.MoreAvailable);
+        return new NativeExportObservationPage(Array.AsReadOnly(rows),snapshot.MoreAvailable,snapshot.NextCursor);
     }
 
     public async Task<NativeSettingsOverview> ReadSettingsOverviewAsync(NativeIdentity actor,
