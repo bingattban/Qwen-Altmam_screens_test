@@ -266,14 +266,16 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
         }
 
         return await ExportAsync(input, expectedFingerprint, Authorize, ct,
-            async (receipt, token) =>
+            async (receipt, publicationHash, token) =>
             {
                 await Authorize(token).ConfigureAwait(false);
                 string path = Text(receipt, "filePath");
                 string exportId = Guid.NewGuid().ToString("N");
                 using var stream = File.OpenRead(path);
-                string hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, token)
-                    .ConfigureAwait(false)).ToLowerInvariant();
+                byte[] actualHash = await SHA256.HashDataAsync(stream, token).ConfigureAwait(false);
+                if (!CryptographicOperations.FixedTimeEquals(publicationHash, actualHash))
+                    throw new InvalidDataException("Group workbook changed before audit.");
+                string hash = Convert.ToHexString(actualHash).ToLowerInvariant();
                 var meta = new JsonObject
                 {
                     ["mode"] = "nativeGroup", ["fileName"] = Path.GetFileName(path),
@@ -301,7 +303,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
     private async Task<BridgeResponse> ExportAsync(
         JsonObject? input, string expectedFingerprint,
         Func<CancellationToken, Task> authorize, CancellationToken ct,
-        Func<JsonObject, CancellationToken, Task> auditPublication)
+        Func<JsonObject, byte[], CancellationToken, Task> auditPublication)
     {
         if (!ValidRequest(input) ||
             expectedFingerprint is not { Length: 64 } ||
@@ -389,6 +391,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
         string partial = file + ".part";
         bool ownsPartial = false;
         bool published = false;
+        byte[]? publicationHash = null;
         bool completed = false;
         try
         {
@@ -402,7 +405,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
             await authorize(ct).ConfigureAwait(false);
             await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            ReportWorkbookCommit.VerifyFlushAndMove(partial, file, ct);
+            publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(partial, file, ct);
             published = true;
             ownsPartial = false;
             await authorize(ct).ConfigureAwait(false);
@@ -426,7 +429,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
             };
             // Success is committed only after durable audit. A failed audit
             // leaves completed false, so the newly published file is removed.
-            await auditPublication(receipt, ct).ConfigureAwait(false);
+            await auditPublication(receipt, publicationHash, ct).ConfigureAwait(false);
             completed = true;
             return BridgeHelpers.Ok(receipt);
         }
@@ -436,21 +439,28 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
             or System.Security.SecurityException or SqliteException or InvalidOperationException)
         {
             return BridgeHelpers.Error(BridgeErrorCodes.ExcelExportFailed,
-                "لم يكتمل ملف Excel أو لم يجتز تحقق السلامة؛ لم يُنشر ملف ناقص.");
+                "لم يتم اعتماد تصدير Excel؛ تحقق من مجلد التقارير قبل إعادة المحاولة.");
         }
         finally
         {
-            // Revocation or cancellation *after* the atomic rename still
-            // deletes the newly created export rather than disclosing data.
+            // Roll back only a verified publication at a still-safe path.
+            // Never delete bytes that no longer match the published workbook.
             if (published && !completed)
             {
-                try { if (File.Exists(file)) File.Delete(file); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                if (publicationHash is null ||
+                    !OutputDirectorySettings.IsSafeDirectory(folder, database.DatabasePath, out _) ||
+                    !ReportWorkbookCommit.TryDeleteMatchingFile(file, publicationHash))
+                    System.Diagnostics.Trace.TraceWarning("Group Excel rollback requires operator review; destination was not safely removable.");
             }
-            try { if (ownsPartial && File.Exists(partial)) File.Delete(partial); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            try
+            {
+                if (ownsPartial && File.Exists(partial) &&
+                    OutputDirectorySettings.IsSafeDirectory(folder, database.DatabasePath, out _) &&
+                    (File.GetAttributes(partial) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0)
+                    File.Delete(partial);
+            }
+            catch (IOException) { System.Diagnostics.Trace.TraceWarning("Group Excel partial cleanup failed."); }
+            catch (UnauthorizedAccessException) { System.Diagnostics.Trace.TraceWarning("Group Excel partial cleanup denied."); }
         }
     }
 }

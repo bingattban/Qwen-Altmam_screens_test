@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using AlTamam.Application.Bridge;
@@ -102,7 +103,8 @@ public sealed class NativeGroupExcelWorkbookPhase9Tests
             using(var stream=File.Create(part))
                 PersonnelGroupExcelWorkbook.Write(stream,Canonical(),[]);
             byte[] expected=File.ReadAllBytes(part);
-            ReportWorkbookCommit.VerifyFlushAndMove(part,final,CancellationToken.None);
+            byte[] digest=ReportWorkbookCommit.VerifyFlushAndMove(part,final,CancellationToken.None);
+            Assert.Equal(SHA256.HashData(expected),digest);
             Assert.False(File.Exists(part));
             Assert.Equal(expected,File.ReadAllBytes(final));
 
@@ -171,6 +173,34 @@ public sealed class NativeGroupExcelWorkbookPhase9Tests
                 Assert.False(File.Exists(final));
                 Assert.True(File.Exists(part)); // Caller retains ownership of its temporary file.
             }
+        }
+        finally { Directory.Delete(folder,true); }
+    }
+
+    [Fact]
+    public void Publication_rollback_only_removes_matching_bytes_and_never_a_directory()
+    {
+        string folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
+            "altamam-workbook-rollback-"+Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            string part=Path.Combine(folder,"report.xlsx.part");
+            string final=Path.Combine(folder,"report.xlsx");
+            using(var stream=File.Create(part))
+                PersonnelGroupExcelWorkbook.Write(stream,Canonical(),[]);
+            byte[] digest=ReportWorkbookCommit.VerifyFlushAndMove(part,final,CancellationToken.None);
+            byte[] original=File.ReadAllBytes(final);
+            byte[] replacement=[1,2,3,4];
+            File.WriteAllBytes(final,replacement);
+            Assert.False(ReportWorkbookCommit.TryDeleteMatchingFile(final,digest));
+            Assert.Equal(replacement,File.ReadAllBytes(final));
+            Assert.False(ReportWorkbookCommit.TryDeleteMatchingFile(folder,digest));
+            Assert.True(Directory.Exists(folder));
+            Assert.False(ReportWorkbookCommit.TryDeleteMatchingFile(final,new byte[31]));
+            File.WriteAllBytes(final,original);
+            Assert.True(ReportWorkbookCommit.TryDeleteMatchingFile(final,digest));
+            Assert.False(File.Exists(final));
+            Assert.True(ReportWorkbookCommit.TryDeleteMatchingFile(final,digest));
         }
         finally { Directory.Delete(folder,true); }
     }

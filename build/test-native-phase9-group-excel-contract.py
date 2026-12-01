@@ -34,6 +34,11 @@ NEEDED = {
         "if (!IsSafeDirectory(folder,_db.DatabasePath,out _))",
     ),
     "source": (
+        "publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(partial, file, ct);",
+        "CryptographicOperations.FixedTimeEquals(publicationHash, actualHash)",
+        "OutputDirectorySettings.IsSafeDirectory(folder, database.DatabasePath, out _)",
+        "Group Excel rollback requires operator review",
+        "(File.GetAttributes(partial) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0",
         "private readonly PersonnelReportService _canonical = new(database);", # Canonical original source only
         ".ReportAsync(Page(input, page), ct)",
         "OutputDirectorySettings(database).GetAsync(ct)",
@@ -47,16 +52,16 @@ NEEDED = {
         "allDaily.Sum(x => Number(x, \"count\"))",
         "await authorize(ct).ConfigureAwait(false);",
         "if (published && !completed)",
-        "File.Delete(file)",
+        "ReportWorkbookCommit.TryDeleteMatchingFile(file, publicationHash)",
         "File.Delete(partial)",
         "public async Task<BridgeResponse> ExportAuditedAsync(",
         "private async Task<BridgeResponse> ExportAsync(",
         "live.SessionNonce != initial.SessionNonce",
         "BridgeAuditWriter.WriteAsync",
         "database.ExecuteInWriteTransactionAsync",
-        "await auditPublication(receipt, ct).ConfigureAwait(false);",
+        "await auditPublication(receipt, publicationHash, ct).ConfigureAwait(false);",
         "SHA256.HashDataAsync(stream, token)",
-        "if (ownsPartial && File.Exists(partial))",
+        "if (ownsPartial && File.Exists(partial) &&",
         "[\"mode\"] = \"nativeGroup\"",
         "ApprovalFingerprint(data, folder)",
         "ApprovalFingerprint(first, folder)",
@@ -68,6 +73,14 @@ NEEDED = {
         "FileMode.CreateNew",
     ),
     "commit": (
+        "public static byte[] VerifyFlushAndMove(",
+        "return expectedHash;",
+        "if (!TryDeleteMatchingFile(destination, expectedHash))",
+        "public static bool TryDeleteMatchingFile(",
+        "CryptographicOperations.FixedTimeEquals(expectedHash, currentHash)",
+        "(attributes & FileAttributes.ReparsePoint) != 0",
+        "(fileAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0",
+        "File.Delete(path);",
         "ValidateWorkbook(file,cancellation);",
         "expectedHash=SHA256.HashData(file);",
         "actualHash=SHA256.HashData(published);",
@@ -156,6 +169,7 @@ NEEDED = {
         "Late_preview_after_close_cannot_repopulate_sensitive_export",
     ),
     "ziptests": (
+        "Publication_rollback_only_removes_matching_bytes_and_never_a_directory",
         "Publication_verifies_real_workbook_and_preserves_existing_destination",
         "Publication_rejects_malformed_duplicate_and_unsafe_XML_parts_before_move",
         "Publication_cancellation_before_move_never_creates_final_file",
@@ -171,7 +185,8 @@ FORBIDDEN = {
     "vm": ("new SqliteConnection(", "File.WriteAllBytes(", "SaveFileDialog(", "ZipArchive(", "File.Move("),
     "group": ("File.WriteAllBytes(", "new SqliteConnection(", "File.Move("),
     "workbook": ("new SqliteConnection(", "INSERT INTO", "UPDATE Persons"),
-    "source": ("INSERT INTO", "UPDATE Persons SET", "DELETE FROM AttendanceRecords"),
+    "source": ("INSERT INTO", "UPDATE Persons SET", "DELETE FROM AttendanceRecords", "File.Delete(file)"),
+    "commit": ("File.Delete(destination)",),
 }
 def check(data):
     errors=[]
@@ -185,7 +200,7 @@ def check(data):
                 errors.append(f"{key}: forbidden UI writer/second SQL writer: {term}")
     if data["source"].count("await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);") != 3:
         errors.append("Require destination checks before write, before move and after move")
-    if data["source"].find("await auditPublication(receipt, ct)") > data["source"].find("completed = true;"):
+    if data["source"].find("await auditPublication(receipt, publicationHash, ct)") > data["source"].find("completed = true;"):
         errors.append("Audit must commit before success")
     commit=data["commit"]
     order=[commit.find(term) for term in ("ValidateWorkbook(file,cancellation);",
@@ -214,6 +229,20 @@ if __name__ == "__main__":
     if bad:
         raise SystemExit("NATIVE GROUP EXCEL CONTRACT FAIL:\n"+"\n".join(bad))
     for key,term in (
+        ("source","publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(partial, file, ct);"),
+        ("source","CryptographicOperations.FixedTimeEquals(publicationHash, actualHash)"),
+        ("source","OutputDirectorySettings.IsSafeDirectory(folder, database.DatabasePath, out _)"),
+        ("source","Group Excel rollback requires operator review"),
+        ("source","(File.GetAttributes(partial) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0"),
+        ("commit","public static byte[] VerifyFlushAndMove("),
+        ("commit","return expectedHash;"),
+        ("commit","if (!TryDeleteMatchingFile(destination, expectedHash))"),
+        ("commit","public static bool TryDeleteMatchingFile("),
+        ("commit","CryptographicOperations.FixedTimeEquals(expectedHash, currentHash)"),
+        ("commit","(attributes & FileAttributes.ReparsePoint) != 0"),
+        ("commit","(fileAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0"),
+        ("commit","File.Delete(path);"),
+        ("ziptests","Publication_rollback_only_removes_matching_bytes_and_never_a_directory"),
         ("commit","ValidateWorkbook(file,cancellation);"),
         ("commit","expectedHash=SHA256.HashData(file);"),
         ("commit","actualHash=SHA256.HashData(published);"),
@@ -241,9 +270,9 @@ if __name__ == "__main__":
         ("source","live.SessionNonce != initial.SessionNonce"),
         ("source","BridgeAuditWriter.WriteAsync"),
         ("source","database.ExecuteInWriteTransactionAsync"),
-        ("source","await auditPublication(receipt, ct).ConfigureAwait(false);"),
+        ("source","await auditPublication(receipt, publicationHash, ct).ConfigureAwait(false);"),
         ("source","SHA256.HashDataAsync(stream, token)"),
-        ("source","if (ownsPartial && File.Exists(partial))"),
+        ("source","if (ownsPartial && File.Exists(partial) &&"),
         ("source","[\"mode\"] = \"nativeGroup\""),
         ("source","ApprovalFingerprint(data, folder)"),
         ("source","ApprovalFingerprint(first, folder)"),
