@@ -2699,7 +2699,7 @@ internal static class Program
             command.Parameters.AddWithValue("$date", date);
             command.Parameters.AddWithValue("$now", now);
             command.Parameters.AddWithValue("$actor", fixtureActorId);
-            for (int i = 1; i <= 100; i++)
+            for (int i = 1; i <= 101; i++)
             {
                 string suffix = i.ToString("D3", CultureInfo.InvariantCulture);
                 command.Parameters["$id"].Value = "PER-PAGING-" + suffix;
@@ -2710,15 +2710,15 @@ internal static class Program
             }
             transaction.Commit();
         }
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 101 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId LIKE 'PER-PAGING-%';") == 100 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE PersonId LIKE 'PER-PAGING-%' AND ValidToLocalDate IS NULL;") == 100,
-            "paging fixture has 101 genuine encrypted roster records with complete synthetic identities");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 102 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId LIKE 'PER-PAGING-%';") == 101 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE PersonId LIKE 'PER-PAGING-%' AND ValidToLocalDate IS NULL;") == 101,
+            "paging fixture has 102 genuine encrypted roster records with 101 synthetic identities");
         await RecordProbeOperatorActionAsync(vm, "multi-page native group selection");
         var admin = vm.Administration;
         await admin.RefreshAsync();
-        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.TotalRows == 101);
-        Require(admin.Page == 1 && admin.HasNext && admin.Rows.Count is >= 1 and <= 100,
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.TotalRows == 102);
+        Require(admin.Page == 1 && admin.HasNext && admin.Rows.Count == 100,
             "paging native origin has real next page");
         var priorFiles = Directory.GetFiles(outputFolder).ToDictionary(file => file,
             file => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))), StringComparer.Ordinal);
@@ -2733,7 +2733,12 @@ internal static class Program
             group.NextRosterPageCommand.CanExecute(null) && !group.PreviousRosterPageCommand.CanExecute(null),
             "paging begins unapproved with genuine first-page navigation");
         var firstPageIds = group.CandidateRows.Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal);
-        var first = group.CandidateRows.First(row => row.PersonId.StartsWith("PER-PAGING-", StringComparison.Ordinal));
+        Require(firstPageIds.Count == 100 &&
+            firstPageIds.SetEquals(Enumerable.Range(1, 100).Select(i =>
+                "PER-PAGING-" + i.ToString("D3", CultureInfo.InvariantCulture))),
+            "paging first page matches all 100 independently expected sorted synthetic identities");
+        TraceStage("paging first page verified; approve synthetic identity 001");
+        var first = group.CandidateRows.Single(row => row.PersonId == "PER-PAGING-001");
         picker.SelectedItems.Add(first);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Require(group.SelectedCount == 0 && !group.RunCommand.CanExecute(null),
@@ -2758,7 +2763,15 @@ internal static class Program
             picker.SelectedItems.Count == 0 && group.Report is null && excel.Preview is null &&
             !excel.IsOpen && !excel.ConfirmCommand.CanExecute(null),
             "paging next page preserves approved identity but revokes old report and Excel approval");
-        var second = group.CandidateRows.First(row => row.PersonId.StartsWith("PER-PAGING-", StringComparison.Ordinal));
+        // SQL orders CurrentVisibleName then PersonId; the Arabic return fixture
+        // sorts after the 101 ASCII PAGING names. Page 2 must contain both.
+        Require(group.CandidateRows.Count == 2 &&
+            group.CandidateRows.Count(row => row.PersonId == "PER-PAGING-101") == 1 &&
+            group.CandidateRows.Count(row => row.ServiceNumberA == "923461") == 1 &&
+            !group.NextRosterPageCommand.CanExecute(null),
+            "paging second page contains expected synthetic boundary identity and original return fixture");
+        TraceStage("paging second page verified; approve synthetic identity 101");
+        var second = group.CandidateRows.Single(row => row.PersonId == "PER-PAGING-101");
         picker.SelectedItems.Add(second);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Require(group.SelectedCount == 1, "paging second highlight needs explicit approval");
@@ -2772,24 +2785,28 @@ internal static class Program
         Require(group.CandidateRows.Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(firstPageIds) &&
             group.SelectedPeople.Select(row => row.PersonId).SequenceEqual(ids),
             "paging return to first page preserves both approved identities");
+        Require(group.CandidateRows.Count(row => row.PersonId == first.PersonId) == 1,
+            "paging first identity exists exactly once on refreshed first page");
         picker.SelectedItems.Add(group.CandidateRows.Single(row => row.PersonId == first.PersonId));
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         if (group.AddPageSelectionCommand.CanExecute(null))
             ExecuteBoundButton(presenter, group.AddPageSelectionCommand);
         Require(group.SelectedCount == 2 && group.SelectedPeople.Select(row => row.PersonId).SequenceEqual(ids),
             "paging repeated approval across refreshed page cannot duplicate identity");
+        TraceStage("paging duplicate rejection verified; canonical report and preview");
         await RecordProbeOperatorActionAsync(vm, "multi-page exact report and preview");
         ExecuteBoundButton(presenter, group.RunCommand);
         await WaitForAsync(() => !group.IsLoading);
         Require(group.Report is { PersonCount: 2, AttendanceTotal: 0, MovementTotal: 0 } &&
             group.Report.PersonIds.SequenceEqual(ids) &&
             group.Report.Persons.Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(ids),
-            "paging canonical report excludes all 99 nonselected people");
+            "paging canonical report excludes all 100 nonselected people");
         ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
         await WaitForAsync(() => !excel.IsBusy);
         Require(excel.Preview is { PersonCount: 2, AttendanceTotal: 0, MovementTotal: 0 } &&
             excel.Preview.PersonIds.SequenceEqual(ids) && excel.CanConfirm,
             "paging fresh Excel preview uses exactly the two approved page identities");
+        TraceStage("paging exact two-person preview verified; remove off-page identity");
         await WaitForAsync(() => FindVisible<Button>(presenter, button =>
             ReferenceEquals(button.Command, group.RemoveSelectedPersonCommand) &&
             ReferenceEquals(button.CommandParameter, second)) is { IsEnabled: true });
@@ -2807,7 +2824,7 @@ internal static class Program
             "paging fresh report after off-page removal excludes removed identity");
         ExecuteBoundButton(presenter, group.CloseCommand);
         Require(!group.IsOpen && group.SelectedCount == 0 && group.Report is null && !excel.IsOpen &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 101 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 102 &&
             await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
