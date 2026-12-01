@@ -307,7 +307,9 @@ internal static class Program
     {
         var button = FindVisible<Button>(root, b => ReferenceEquals(b.Command, command));
         Require(button is { IsEnabled: true } && command.CanExecute(button.CommandParameter),
-            "expected enabled native mutation button");
+            $"expected enabled native mutation button; content={button?.Content ?? "(not visible)"}; " +
+            $"visible={button is not null}; enabled={button?.IsEnabled}; " +
+            $"canExecute={command.CanExecute(button?.CommandParameter)}");
         command.Execute(button!.CommandParameter);
     }
 
@@ -2038,8 +2040,92 @@ internal static class Program
                 "external movement Excel previews reconcile both populated types without publication");
         }
         Require(DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-            DateTimeStyles.None, out _), "external movement receipt has canonical date");
-        ExecuteBoundButton(presenter, excel.CloseCommand);
+            DateTimeStyles.None, out var movementDay), "external movement receipt has canonical date");
+        // Read the actual persisted dates independently, rather than assuming the
+        // fixture clock and the movement service always use the same day.
+        string attendanceDay;
+        using (var connection = db.CreateOpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT a.AttendanceLocalDate FROM AttendanceRecords a JOIN Persons p ON a.PersonId=p.PersonId WHERE p.CurrentServiceNumberA='923452';";
+            attendanceDay = (string)(await command.ExecuteScalarAsync()
+                ?? throw new InvalidOperationException("Missing external person's historical attendance date"));
+            command.CommandText = "SELECT COUNT(*) FROM PersonnelMovements WHERE EffectiveLocalDate=$date;";
+            command.Parameters.AddWithValue("$date", date);
+            Require(Convert.ToInt64(await command.ExecuteScalarAsync()) == 2,
+                "date boundary fixture verifies both persisted movements on receipt date");
+        }
+        string before = movementDay.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string after = movementDay.AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "external movement previews preserve audit history before boundary activity");
+        await RecordProbeOperatorActionAsync(vm, "group historical date boundary review");
+        audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        // Inclusive exact day, exclusive ranges on either side, open endpoints.
+        foreach (var range in new[] { (From: date, To: date, Expected: 2L),
+            (From: "", To: before, Expected: 0L), (From: after, To: "", Expected: 0L),
+            (From: date, To: "", Expected: 2L), (From: "", To: date, Expected: 2L) })
+        {
+            TraceStage($"historical date range from='{range.From}' to='{range.To}' expected movements={range.Expected}");
+            EnterText(presenter, "تاريخ بداية التقرير الجماعي YYYY-MM-DD", range.From);
+            EnterText(presenter, "تاريخ نهاية التقرير الجماعي YYYY-MM-DD", range.To);
+            Require(group.Report is null && excel.Preview is null &&
+                !excel.ConfirmCommand.CanExecute(null) && !excel.OpenPreviewCommand.CanExecute(null) &&
+                ids.SetEquals(group.SelectedPeople.Select(person => person.PersonId)),
+                "date boundary edit invalidates prior report and review without changing membership");
+            ExecuteBoundButton(presenter, group.RunCommand);
+            await WaitForAsync(() => !group.IsLoading);
+            long expectedAttendance =
+                (range.From.Length == 0 || string.CompareOrdinal(attendanceDay, range.From) >= 0) &&
+                (range.To.Length == 0 || string.CompareOrdinal(attendanceDay, range.To) <= 0) ? 1L : 0L;
+            Require(group.Report is { PersonCount: 2, MovementType: 0 } &&
+                group.Report.DateFrom == range.From && group.Report.DateTo == range.To &&
+                group.Report.MovementTotal == range.Expected && group.Report.AttendanceTotal == expectedAttendance &&
+                group.Report.Persons.All(person => person.MovementTotal == range.Expected / 2) &&
+                group.Report.DailyStatuses.Sum(person => person.Count) == expectedAttendance &&
+                ids.SetEquals(group.Report.PersonIds),
+                "date boundary report reconciles inclusive and excluded persisted facts: " + group.ErrorMessage);
+            if (range.Expected > 0)
+            {
+                TraceStage("historical date range report verified; open Excel preview");
+                ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+                await WaitForAsync(() => !excel.IsBusy);
+                Require(excel.Preview is { PersonCount: 2, MovementType: 0 } &&
+                    excel.Preview.DateFrom == range.From && excel.Preview.DateTo == range.To &&
+                    excel.Preview.MovementTotal == range.Expected && excel.Preview.AttendanceTotal == expectedAttendance &&
+                    ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm &&
+                    Directory.GetFiles(folder).Length == prior.Count,
+                    "date boundary Excel preview matches exact positive period without publication");
+            }
+        }
+        foreach (var invalid in new[] { (From: after, To: before), (From: "2026-02-30", To: date) })
+        {
+            TraceStage($"reject invalid historical date range from='{invalid.From}' to='{invalid.To}'");
+            EnterText(presenter, "تاريخ بداية التقرير الجماعي YYYY-MM-DD", invalid.From);
+            EnterText(presenter, "تاريخ نهاية التقرير الجماعي YYYY-MM-DD", invalid.To);
+            ExecuteBoundButton(presenter, group.RunCommand);
+            await WaitForAsync(() => !group.IsLoading);
+            Require(group.Report is null && !string.IsNullOrWhiteSpace(group.ErrorMessage) &&
+                excel.Preview is null && !excel.ConfirmCommand.CanExecute(null) &&
+                !excel.OpenPreviewCommand.CanExecute(null) &&
+                ids.SetEquals(group.SelectedPeople.Select(person => person.PersonId)),
+                "date boundary reversed and impossible dates reject report and export");
+        }
+        TraceStage("historical date boundaries verified; clear filters");
+        ExecuteBoundButton(presenter, group.ClearFiltersCommand);
+        await WaitForAsync(() => !group.IsLoading);
+        Require(group.Report is { PersonCount: 2, AttendanceTotal: 1, MovementTotal: 2,
+                MovementType: 0, DateFrom: "", DateTo: "" } &&
+            ids.SetEquals(group.Report.PersonIds) && excel.Preview is null &&
+            !excel.ConfirmCommand.CanExecute(null) && Directory.GetFiles(folder).Length == prior.Count,
+            "date boundary clear restores full canonical totals without stale approval");
+        // Invalidating dates and clearing filters already close the Excel modal.
+        // A second close would target an invisible, disabled button.
+        Require(!excel.IsOpen && excel.Preview is null && excel.Receipt is null &&
+            !excel.CloseCommand.CanExecute(null) && !excel.ConfirmCommand.CanExecute(null) &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, excel.CloseCommand)) is null,
+            "date boundary clear leaves Excel modal already closed");
+        TraceStage("historical date clear verified; close group only");
         ExecuteBoundButton(presenter, group.CloseCommand);
         Require(!group.IsOpen && group.SelectedCount == 0 && group.Report is null &&
             !excel.IsOpen && excel.Preview is null && excel.Receipt is null &&
@@ -2051,6 +2137,7 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
             "external movement reports preserve durable history audits and prior files");
+        Console.WriteLine("NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified");
     }
 

@@ -539,6 +539,14 @@ def check(files: dict[str, str]) -> list[str]:
         "external movement type filters distinguish two populated movement types",
         "external movement Excel previews reconcile both populated types without publication",
         "external movement reports preserve durable history audits and prior files",
+        "date boundary fixture verifies both persisted movements on receipt date",
+        "date boundary edit invalidates prior report and review without changing membership",
+        "date boundary report reconciles inclusive and excluded persisted facts",
+        "date boundary Excel preview matches exact positive period without publication",
+        "date boundary reversed and impossible dates reject report and export",
+        "date boundary clear restores full canonical totals without stale approval",
+        "date boundary clear leaves Excel modal already closed",
+        "external movement previews preserve audit history before boundary activity",
         "fresh filtered group preview creates no files",
         "group Excel verified four-sheet receipt and single-use review",
         "group Excel preserves every prior file and publishes no partial",
@@ -588,6 +596,15 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified"
     require("windows_probe", marker, "Missing populated external movement runtime marker")
     require("release", marker, "Release must require populated external movement runtime marker")
+    marker="NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified"
+    # The date-boundary teardown must not dispatch a close against the modal
+    # already closed by date invalidation and ClearFiltersCommand.
+    clear_end = probe.find("date boundary clear restores full canonical totals without stale approval")
+    group_close = probe.find("ExecuteBoundButton(presenter, group.CloseCommand);", clear_end)
+    if not 0 <= clear_end < group_close or "ExecuteBoundButton(presenter, excel.CloseCommand);" in probe[clear_end:group_close]:
+        problems.append("Date boundary teardown must close only the group after filters cleared Excel")
+    require("windows_probe", marker, "Missing historical group date boundary runtime marker")
+    require("release", marker, "Release must require historical group date boundary runtime marker")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -685,6 +702,16 @@ if __name__ == "__main__":
         ("windows_probe", "external movement reports preserve durable history audits and prior files"),
         ("windows_probe", "NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified"),
         ("release", "NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified"),
+        ("windows_probe", "date boundary fixture verifies both persisted movements on receipt date"),
+        ("windows_probe", "date boundary edit invalidates prior report and review without changing membership"),
+        ("windows_probe", "date boundary report reconciles inclusive and excluded persisted facts"),
+        ("windows_probe", "date boundary Excel preview matches exact positive period without publication"),
+        ("windows_probe", "date boundary reversed and impossible dates reject report and export"),
+        ("windows_probe", "date boundary clear restores full canonical totals without stale approval"),
+        ("windows_probe", "date boundary clear leaves Excel modal already closed"),
+        ("windows_probe", "external movement previews preserve audit history before boundary activity"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),
         ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),
