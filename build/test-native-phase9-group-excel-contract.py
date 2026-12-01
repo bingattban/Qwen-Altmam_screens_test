@@ -55,7 +55,7 @@ NEEDED = {
         "Settings.ExportRecovery.Clear();",
     ),
     "settingspage": (
-        "ExportRecovery.IsBusy || Inspection.IsOpen",
+        "ExportRecovery.IsBusy || Overview.IsSavingTheme",
         "ExportRecovery.Clear();",
         "ExportRecovery.PropertyChanged+=(_,_)=>NotifySessionChanged();",
     ),
@@ -461,7 +461,7 @@ if __name__ == "__main__":
         ("recoveryvm","Array.AsReadOnly(frozen)"),
         ("recoveryvm","result.Rows.Count>50"),
         ("recoveryvm","_pending?.Cancel()"),
-        ("settingspage","ExportRecovery.IsBusy || Inspection.IsOpen"),
+        ("settingspage","ExportRecovery.IsBusy || Overview.IsSavingTheme"),
         ("settingspage","ExportRecovery.Clear();"),
         ("settingspage","ExportRecovery.PropertyChanged+=(_,_)=>NotifySessionChanged();"),
         ("settingsshell","Settings.ExportRecovery.Attach(recoveryReader"),
