@@ -10,6 +10,7 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parent.parent
 FILES = {
     "source": "src/AlTamam.Application/Bridge/PersonnelGroupExcelExportService.cs",
+    "individual": "src/AlTamam.Application/Bridge/PersonnelIndividualExcelExportService.cs",
     "personnel": "src/AlTamam.Application/Bridge/PersonnelExcelExportService.cs",
     "monthly": "src/AlTamam.Application/Bridge/MonthlyExcelExportService.cs",
     "personneltests": "tests/AlTamam.Tests/Bridge/PersonnelExcelExportTests.cs",
@@ -30,6 +31,19 @@ FILES = {
 TEXT = {k:(ROOT/p).read_text(encoding="utf-8") for k,p in FILES.items()}
 COMMAND = "python build/test-native-phase9-group-excel-contract.py"
 NEEDED = {
+    "individual": (
+        "publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(temporary, destination, ct);",
+        "CryptographicOperations.FixedTimeEquals(publicationHash, actualHash)",
+        "await auditPublication((JsonObject)receipt.DeepClone(), publicationHash, ct)",
+        "ReportWorkbookCommit.TryDeleteMatchingFile(destination, publicationHash)",
+        "await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);",
+        "await RequireSameFolderAsync(Path.GetDirectoryName(path)!, token).ConfigureAwait(false);",
+        "[\"sha256\"] = Convert.ToHexString(actualHash).ToLowerInvariant()",
+        "[\"fingerprint\"] = receipt[\"fingerprint\"]!.DeepClone()",
+        "if (ownsTemporary && temporary is not null && approvedFolder is not null)",
+        "(File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0",
+        "or System.Security.SecurityException or SqliteException",
+    ),
     "personnel": (
         "FileMode.CreateNew",
         "ownsPartial=true;",
@@ -54,6 +68,7 @@ NEEDED = {
     ),
     "personneltests": (
         "InterruptedPersonnelPartial_IsNotDeletedByAConflictingRetry",
+        "NativeIndividualChangedPublishedBytesArePreservedAndNeverAudited",
     ),
     "monthlytests": (
         "InterruptedMonthlyPartial_IsNotDeletedByAConflictingRetry",
@@ -214,6 +229,7 @@ NEEDED = {
     "release": (COMMAND,),
 }
 FORBIDDEN = {
+    "individual": ("DeleteOwned(destination)", "File.Delete(destination)"),
     "personnel": ("File.Delete(destination)", "Directory.CreateDirectory(directory)"),
     "monthly": ("File.Delete(file)", "Directory.CreateDirectory(directory)"),
     "vm": ("new SqliteConnection(", "File.WriteAllBytes(", "SaveFileDialog(", "ZipArchive(", "File.Move("),
@@ -288,6 +304,18 @@ if __name__ == "__main__":
         ("monthly","ReportWorkbookCommit.TryDeleteMatchingFile(publication.Path,publication.Hash)"),
         ("personneltests","InterruptedPersonnelPartial_IsNotDeletedByAConflictingRetry"),
         ("monthlytests","InterruptedMonthlyPartial_IsNotDeletedByAConflictingRetry"),
+        ("individual","publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(temporary, destination, ct);"),
+        ("individual","CryptographicOperations.FixedTimeEquals(publicationHash, actualHash)"),
+        ("individual","await auditPublication((JsonObject)receipt.DeepClone(), publicationHash, ct)"),
+        ("individual","ReportWorkbookCommit.TryDeleteMatchingFile(destination, publicationHash)"),
+        ("individual","await RequireSameFolderAsync(folder, ct).ConfigureAwait(false);"),
+        ("individual","await RequireSameFolderAsync(Path.GetDirectoryName(path)!, token).ConfigureAwait(false);"),
+        ("individual","[\"sha256\"] = Convert.ToHexString(actualHash).ToLowerInvariant()"),
+        ("individual","[\"fingerprint\"] = receipt[\"fingerprint\"]!.DeepClone()"),
+        ("individual","if (ownsTemporary && temporary is not null && approvedFolder is not null)"),
+        ("individual","(File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0"),
+        ("individual","or System.Security.SecurityException or SqliteException"),
+        ("personneltests","NativeIndividualChangedPublishedBytesArePreservedAndNeverAudited"),
         ("commit","public static byte[] VerifyFlushAndMove("),
         ("commit","return expectedHash;"),
         ("commit","if (!TryDeleteMatchingFile(destination, expectedHash))"),

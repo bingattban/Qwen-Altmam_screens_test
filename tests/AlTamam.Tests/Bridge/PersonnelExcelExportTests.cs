@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using AlTamam.Application.Bridge;
@@ -507,9 +508,44 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
         var meta = JsonNode.Parse(audit)!.AsObject();
         Assert.Equal(Path.GetFileName(File(receipt)), meta["fileName"]!.GetValue<string>());
         Assert.Equal("nativeIndividual",meta["mode"]!.GetValue<string>());
+        Assert.Equal(fingerprint,meta["fingerprint"]!.GetValue<string>());
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(await System.IO.File.ReadAllBytesAsync(File(receipt)))).ToLowerInvariant(),
+            meta["sha256"]!.GetValue<string>());
+        Assert.False(meta.ContainsKey("filePath"));
         Assert.DoesNotContain("الموظف السابق",audit);
         Assert.DoesNotContain(Actor.SessionNonce,audit);
         Assert.True(_db.HasValidIntegrity());
+    }
+
+    [Fact]
+    public async Task NativeIndividualChangedPublishedBytesArePreservedAndNeverAudited()
+    {
+        var svc = new PersonnelIndividualExcelExportService(_db);
+        var request = NativeIndividualRequest();
+        var preview = await svc.PreviewAsync(request, _=>Task.CompletedTask, CancellationToken.None);
+        Assert.True(preview.Success, preview.UserMessage);
+        var fingerprint = Assert.IsType<JsonObject>(preview.Data)["fingerprint"]!.GetValue<string>();
+        byte[] replacement = [3, 14, 15, 92];
+        string? replaced = null;
+        Task<BridgePrincipal> Resolve(CancellationToken ct)
+        {
+            var files = Directory.GetFiles(_folder, "*.xlsx");
+            if (files.Length == 1 && replaced is null)
+            {
+                replaced = files[0];
+                System.IO.File.WriteAllBytes(replaced, replacement);
+            }
+            return Task.FromResult(Actor);
+        }
+        var result = await svc.ExportAuditedAsync(request, fingerprint, Resolve, CancellationToken.None);
+        Assert.False(result.Success);
+        Assert.NotNull(replaced);
+        Assert.Equal(replacement, await System.IO.File.ReadAllBytesAsync(replaced!));
+        Assert.Equal(new[]{replaced!}, Directory.GetFiles(_folder));
+        using var c = _db.CreateOpenConnection();
+        using var q = c.CreateCommand();
+        q.CommandText = "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_EXCEL_EXPORT';";
+        Assert.Equal(0L,Convert.ToInt64(await q.ExecuteScalarAsync()));
     }
 
     [Fact]
