@@ -5,6 +5,7 @@ This is a structural guard in addition to actual .NET xUnit/Windows XAML builds.
 It must not label the 69 operational WebUI routes as migrated.
 """
 from pathlib import Path
+import re
 from native_theme_contract import check_visual_resources
 import xml.etree.ElementTree as ET
 
@@ -675,8 +676,38 @@ def check(files: dict[str, str]) -> list[str]:
         "needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]",
     ):
         require("release", token, "Parallel native acceptance gate missing: "+token)
-    if "    needs:" in native or "continue-on-error:" in native or "    if:" in native or "if: always()" in package:
+    if "    needs:" in native or "continue-on-error:" in native or "    if:" in native:
         problems.append("Native acceptance must run independently and fail closed")
+    # A cleanup-only step must run even after failure. Never allow the job,
+    # any publication step, or any other step to bypass the success gate.
+    if re.search(r"(?m)^    if\s*:", package) or re.search(r"(?m)^\s*continue-on-error\s*:", package):
+        problems.append("Package job must not bypass required test success")
+    cleanup_name = "Always remove temporary Windows signing certificate"
+    cleanup_body = "\n".join((
+        "        if: always()",
+        "        shell: pwsh",
+        "        run: |",
+        '          $dir = Join-Path $env:RUNNER_TEMP "altamam-signing-$env:RUNTIME"',
+        "          $pfx = Join-Path $dir 'bingattban.pfx'",
+        "          if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx -Force -ErrorAction Stop }",
+        "          if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Force -ErrorAction Stop }",
+    ))
+    allowed_conditions = {
+        "env.BUILD_MODE == 'full'",
+        "env.BUILD_MODE == 'development'",
+        "env.BUILD_MODE == 'full' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))",
+    }
+    # Split at actual step boundaries, including unnamed uses/run steps.
+    steps = re.split(r"(?m)^      - ", package)
+    for step in steps[1:]:
+        name, _, body = step.partition("\n")
+        if name == "name: " + cleanup_name:
+            if body.rstrip() != cleanup_body:
+                problems.append("Unconditional certificate cleanup must contain only approved deletion commands")
+            continue
+        for condition in re.findall(r"(?m)^        if\s*:\s*(.+)$", body):
+            if condition.strip() not in allowed_conditions:
+                problems.append("Package step has unapproved failure bypass or condition: " + name)
     if "dotnet publish tests/AlTamam.NativeWindowsProbe/" in package or "-ArgumentList '--bulk'" in package:
         problems.append("Native acceptance must not be duplicated in package job")
     for left, right, expected in (
@@ -985,4 +1016,21 @@ if __name__ == "__main__":
         changed=files.copy()
         changed[key]=changed[key].replace(term,"INTENTIONALLY_REMOVED")
         assert check(changed),f"Negative-path regression was bypassed for {key}: {term}"
+    # Negative mutations specific to job vs cleanup semantics. The cleanup
+    # exemption must never extend to a build or upload step.
+    for before, after in (
+        ("  package:\n", "  package:\n    if: always()\n"),
+        ("      - name: Build Portable ZIP (clean directory, real runnable EXE)\n",
+         "      - name: Build Portable ZIP (clean directory, real runnable EXE)\n        if: always()\n"),
+        ("      - name: Upload development Portable x86 (NOT release candidate)\n        if: env.BUILD_MODE == 'development'",
+         "      - name: Upload development Portable x86 (NOT release candidate)\n        if: always()"),
+        ("      - name: Always remove temporary Windows signing certificate\n        if: always()",
+         "      - name: Always remove temporary Windows signing certificate\n        if: always()\n        continue-on-error: true"),
+        ("          if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Force -ErrorAction Stop }",
+         "          if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Force -ErrorAction Stop }\n          Write-Host 'unexpected cleanup action'"),
+    ):
+        changed = files.copy()
+        changed["release"] = changed["release"].replace(before, after, 1)
+        assert changed["release"] != files["release"], "Missing bypass mutation target: " + before
+        assert check(changed), "Package failure bypass not rejected: " + before
     print("NATIVE AUTH PHASE1 CONTRACT PASS: RTL parity, live SQLCipher, native RBAC, login/expiry/logout and unchanged production gates")
