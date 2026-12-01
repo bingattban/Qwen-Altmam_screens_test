@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Xml;
 
 namespace AlTamam.Infrastructure.Excel.Reports;
 
@@ -13,12 +15,15 @@ public static class ReportWorkbookCommit
         CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
+        byte[] expectedHash;
         using(var file=new FileStream(temporary,FileMode.Open,FileAccess.ReadWrite,
             FileShare.None))
         {
-            ValidateWorkbook(file);
+            ValidateWorkbook(file,cancellation);
             cancellation.ThrowIfCancellationRequested();
             file.Flush(flushToDisk:true);
+            file.Position=0;
+            expectedHash=SHA256.HashData(file);
         }
         cancellation.ThrowIfCancellationRequested();
         File.Move(temporary,destination,overwrite:false);
@@ -26,7 +31,13 @@ public static class ReportWorkbookCommit
         {
             using var published=new FileStream(destination,FileMode.Open,
                 FileAccess.Read,FileShare.Read);
-            ValidateWorkbook(published);
+            // The original package has already been parsed completely. The
+            // exact digest proves that the reopened publication is that package,
+            // without decompressing and parsing every XML part a second time.
+            byte[] actualHash=SHA256.HashData(published);
+            cancellation.ThrowIfCancellationRequested();
+            if(!CryptographicOperations.FixedTimeEquals(expectedHash,actualHash))
+                throw new InvalidDataException("تغير ملف Excel أثناء النشر.");
         }
         catch
         {
@@ -36,16 +47,70 @@ public static class ReportWorkbookCommit
         }
     }
 
-    private static void ValidateWorkbook(Stream source)
+    private const string SpreadsheetNs="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    private const string RelationshipNs="http://schemas.openxmlformats.org/package/2006/relationships";
+    private const string ContentTypeNs="http://schemas.openxmlformats.org/package/2006/content-types";
+
+    private static bool IsWorksheet(ZipArchiveEntry entry) =>
+        entry.FullName.StartsWith("xl/worksheets/sheet",StringComparison.Ordinal) &&
+        entry.FullName.EndsWith(".xml",StringComparison.Ordinal);
+
+    private static void ValidateWorkbook(Stream source,CancellationToken cancellation)
     {
         if(source.Length==0)throw new InvalidDataException("ملف Excel فارغ.");
         source.Position=0;
         using var archive=new ZipArchive(source,ZipArchiveMode.Read,leaveOpen:true);
         if(archive.GetEntry("xl/workbook.xml") is null
             || archive.GetEntry("[Content_Types].xml") is null
-            || !archive.Entries.Any(entry=>entry.FullName.StartsWith(
-                "xl/worksheets/sheet",StringComparison.Ordinal)
-                && entry.FullName.EndsWith(".xml",StringComparison.Ordinal)))
+            || archive.GetEntry("_rels/.rels") is null
+            || archive.GetEntry("xl/_rels/workbook.xml.rels") is null
+            || !archive.Entries.Any(IsWorksheet))
             throw new InvalidDataException("ملف Excel غير مكتمل، ولن يتم نشره.");
+
+        var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var entry in archive.Entries)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if(!names.Add(entry.FullName))
+                throw new InvalidDataException("ملف Excel يحتوي على مكونات مكررة.");
+            if(!entry.FullName.EndsWith(".xml",StringComparison.OrdinalIgnoreCase) &&
+               !entry.FullName.EndsWith(".rels",StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            // Locally generated report parts are XML documents, never DTDs.
+            // Stream each part to EOF instead of loading the workbook into RAM.
+            using var content=entry.Open();
+            using var reader=XmlReader.Create(content,new XmlReaderSettings
+            {
+                DtdProcessing=DtdProcessing.Prohibit,
+                XmlResolver=null,
+                ConformanceLevel=ConformanceLevel.Document,
+                CloseInput=false
+            });
+            try
+            {
+                if(reader.MoveToContent()!=XmlNodeType.Element)
+                    throw new InvalidDataException("مكون Excel فارغ.");
+                (string Name,string Namespace)? root=entry.FullName switch
+                {
+                    "[Content_Types].xml" => ("Types",ContentTypeNs),
+                    "xl/workbook.xml" => ("workbook",SpreadsheetNs),
+                    "_rels/.rels" or "xl/_rels/workbook.xml.rels" => ("Relationships",RelationshipNs),
+                    _ when IsWorksheet(entry) => ("worksheet",SpreadsheetNs),
+                    _ => null
+                };
+                if(root is { } expected &&
+                    (reader.LocalName!=expected.Name || reader.NamespaceURI!=expected.Namespace))
+                    throw new InvalidDataException("مكون Excel له نوع غير صحيح.");
+                int nodes=0;
+                while(reader.Read())
+                    if((++nodes & 1023)==0)cancellation.ThrowIfCancellationRequested();
+            }
+            catch(XmlException ex)
+            {
+                throw new InvalidDataException("مكون XML في ملف Excel غير صالح.",ex);
+            }
+        }
+        cancellation.ThrowIfCancellationRequested();
     }
 }
