@@ -265,7 +265,7 @@ public sealed class PersonnelGroupExcelExportService(AlTamamDbContext database)
                 throw new UnauthorizedAccessException("Group Excel principal changed.");
         }
 
-        var journal = new ExportPublicationJournal(database, "nativeGroup");
+        using var journal = new ExportPublicationJournal(database, "nativeGroup");
         return await ExportAsync(input, expectedFingerprint, Authorize, ct,
             async (receipt, publicationHash, token) =>
             {

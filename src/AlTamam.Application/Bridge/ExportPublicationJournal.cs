@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using AlTamam.Infrastructure.Persistence;
@@ -12,9 +13,37 @@ namespace AlTamam.Application.Bridge;
 /// One instance belongs to one audited export; no session secret or report
 /// contents are persisted here. No bridge action exposes this journal.
 /// </summary>
-internal sealed class ExportPublicationJournal(AlTamamDbContext database, string mode)
+internal sealed class ExportPublicationJournal(AlTamamDbContext database, string mode) : IDisposable
 {
     internal const string Prefix = "NativeExportIntent:";
+    // Process-local liveness only: absence is NOT proof of a crash.
+    // Keep registration until the export's entire rollback/cleanup has exited.
+    private static readonly ConcurrentDictionary<string, string> ActiveOperations = new(StringComparer.Ordinal);
+    private static StringComparison DatabasePathComparison => OperatingSystem.IsWindows()
+        ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+    private bool _registered, _disposed;
+
+    internal static HashSet<string> CaptureActiveIds(AlTamamDbContext db)
+    {
+        string path = Path.GetFullPath(db.DatabasePath);
+        return ActiveOperations.Where(pair => string.Equals(pair.Value, path, DatabasePathComparison))
+            .Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
+    }
+
+    internal static bool IsActive(AlTamamDbContext db, string id) =>
+        ActiveOperations.TryGetValue(id, out string? path) &&
+        string.Equals(path, Path.GetFullPath(db.DatabasePath), DatabasePathComparison);
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (_registered)
+        {
+            ActiveOperations.TryRemove(Id, out _);
+            _registered = false;
+        }
+    }
     internal string Id { get; } = Guid.NewGuid().ToString("N");
     private string Key => Prefix + Id;
     private string? _record, _path;
@@ -22,7 +51,7 @@ internal sealed class ExportPublicationJournal(AlTamamDbContext database, string
 
     internal async Task BeginAsync(string destination, string fingerprint, CancellationToken ct)
     {
-        if (_record is not null || mode is not ("nativeGroup" or "nativeIndividual") ||
+        if (_disposed || _registered || _record is not null || mode is not ("nativeGroup" or "nativeIndividual") ||
             fingerprint.Length != 64 || fingerprint.Any(c => !char.IsAsciiHexDigit(c)) ||
             !Path.IsPathFullyQualified(destination) ||
             !string.Equals(Path.GetExtension(destination), ".xlsx", StringComparison.OrdinalIgnoreCase) ||
@@ -35,6 +64,9 @@ internal sealed class ExportPublicationJournal(AlTamamDbContext database, string
             ["destination"] = destination, ["fingerprint"] = fingerprint.ToLowerInvariant(),
             ["state"] = "writing", ["sha256"] = null
         }.ToJsonString();
+        if (!ActiveOperations.TryAdd(Id, Path.GetFullPath(database.DatabasePath)))
+            throw new InvalidOperationException("Duplicate active export intent.");
+        _registered = true;
         await database.ExecuteInWriteTransactionAsync(async (connection, tx) =>
         {
             using var command = connection.CreateCommand();

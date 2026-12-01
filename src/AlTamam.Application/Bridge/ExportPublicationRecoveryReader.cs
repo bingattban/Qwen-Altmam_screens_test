@@ -12,7 +12,7 @@ public enum ExportRecoveryObservation
 {
     InvalidEvidence, OutsideApprovedDirectory, AuditConflict, Unavailable,
     NoFileObserved, WritingEvidence, MatchingTemporary, MatchingPublication,
-    DifferentBytes, AmbiguousFiles
+    DifferentBytes, AmbiguousFiles, ActiveInThisProcess
 }
 
 public sealed record ExportRecoveryItem(string OperationId, string Mode,
@@ -56,6 +56,7 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
 
         // A numeric rowid cursor works even when the stored key is malformed.
         // It is only a live traversal position, never a recovery authorization.
+        var activeAtStart = ExportPublicationJournal.CaptureActiveIds(database);
         var records = new List<(long RowId, string Key, string? Record, bool Audit)>();
         using (var connection = database.CreateOpenConnection())
         using (var command = connection.CreateCommand())
@@ -85,8 +86,20 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
         foreach (var row in records.Take(PageLimit))
         {
             await Authorize().ConfigureAwait(false);
+            string id = row.Key[ExportPublicationJournal.Prefix.Length..];
+            // Conservatively report any locally active operation observed at
+            // the start or now, without even inspecting its output path.
+            if (Guid.TryParseExact(id, "N", out _) &&
+                (activeAtStart.Contains(id) || ExportPublicationJournal.IsActive(database, id)))
+            {
+                items.Add(new(id, "", "", ExportRecoveryObservation.ActiveInThisProcess));
+                continue;
+            }
             string configured = await new OutputDirectorySettings(database).GetAsync(ct).ConfigureAwait(false);
-            items.Add(await ObserveAsync(row.Key, row.Record, row.Audit, configured, ct).ConfigureAwait(false));
+            var observation = await ObserveAsync(row.Key, row.Record, row.Audit, configured, ct).ConfigureAwait(false);
+            if (Guid.TryParseExact(id, "N", out _) && ExportPublicationJournal.IsActive(database, id))
+                observation = new(id, "", "", ExportRecoveryObservation.ActiveInThisProcess);
+            items.Add(observation);
         }
         await Authorize().ConfigureAwait(false);
         bool more = records.Count > PageLimit;

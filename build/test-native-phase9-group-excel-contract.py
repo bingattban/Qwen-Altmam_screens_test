@@ -39,6 +39,7 @@ TEXT = {k:(ROOT/p).read_text(encoding="utf-8") for k,p in FILES.items()}
 COMMAND = "python build/test-native-phase9-group-excel-contract.py"
 NEEDED = {
     "recoveryvmtests": (
+        "Active_observation_is_not_a_recovery_approval_and_is_session_bound",
         "Paging_uses_numeric_cursor_even_after_invalid_evidence_and_refresh_resets",
         "Paging_rejects_nonadvancing_cursor_and_clears_on_session_change",
         "Explicit_general_admin_read_is_frozen_and_never_adopts_files",
@@ -63,6 +64,7 @@ NEEDED = {
         "ExportRecovery.PropertyChanged+=(_,_)=>NotifySessionChanged();",
     ),
     "recoveryvm": (
+        "NativeExportObservation.ActiveInThisProcess=>\"نشاط مؤكد داخل عملية البرنامج أثناء الفحص\"",
         "result.MoreAvailable!=(result.NextCursor is not null)",
         "next<=previous",
         "ReadPageAsync(cursor,_pageNumber+1,ct)",
@@ -75,6 +77,10 @@ NEEDED = {
         "_pending?.Cancel()",
     ),
     "recovery": (
+        "var activeAtStart = ExportPublicationJournal.CaptureActiveIds(database);",
+        "activeAtStart.Contains(id) || ExportPublicationJournal.IsActive(database, id)",
+        "items.Add(new(id, \"\", \"\", ExportRecoveryObservation.ActiveInThisProcess));",
+        "observation = new(id, \"\", \"\", ExportRecoveryObservation.ActiveInThisProcess);",
         "AND ($after IS NULL OR s.rowid>$after)",
         "ORDER BY s.rowid LIMIT $limit",
         "(object?)afterRowId ?? DBNull.Value",
@@ -98,6 +104,13 @@ NEEDED = {
         "Path.GetFullPath(path)",
     ),
     "journal": (
+        "ConcurrentDictionary<string, string> ActiveOperations",
+        "ActiveOperations.TryAdd(Id, Path.GetFullPath(database.DatabasePath))",
+        "ActiveOperations.TryRemove(Id, out _)",
+        "CaptureActiveIds(AlTamamDbContext db)",
+        "string.Equals(path, Path.GetFullPath(db.DatabasePath), DatabasePathComparison)",
+        "_registered = true;",
+        "public void Dispose()",
         "internal const string Prefix = \"NativeExportIntent:\";",
         "INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc)",
         "UPDATE AppSettings SET SettingValue=$record,UpdatedAtUtc=$now",
@@ -109,6 +122,7 @@ NEEDED = {
         "if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)",
     ),
     "individual": (
+        "using var journal = new ExportPublicationJournal(database, \"nativeIndividual\");",
         "await journal.BeginAsync(destination, fingerprint, ct)",
         "await journal.PrepareAsync(temporary, ct)",
         "journal?.VerifyPreparedHash(destination, publicationHash);",
@@ -149,6 +163,9 @@ NEEDED = {
         "ReportWorkbookCommit.TryDeleteMatchingFile(publication.Path,publication.Hash)",
     ),
     "personneltests": (
+        "Assert.Equal(ExportRecoveryObservation.ActiveInThisProcess,active.Observation);",
+        "Assert.Equal(ExportRecoveryObservation.DifferentBytes,observed.Observation);",
+        "Assert.Equal(ExportRecoveryObservation.NoFileObserved,Assert.Single(after.Items).Observation);",
         "NativeRecoveryPagesPastMalformedBoundaryWithoutExposingKeysOrSkippingRows",
         "NativeRecoveryReadbackClassifiesPendingEvidenceWithoutMutatingFilesOrLedger",
         "NativeRecoveryReadbackRejectsRevokedSessionAndNonGeneralAdministrator",
@@ -168,6 +185,7 @@ NEEDED = {
         "if (!IsSafeDirectory(folder,_db.DatabasePath,out _))",
     ),
     "source": (
+        "using var journal = new ExportPublicationJournal(database, \"nativeGroup\");",
         "await journal.BeginAsync(file, expectedFingerprint, ct)",
         "await journal.PrepareAsync(partial, ct)",
         "journal.VerifyPreparedHash(file, publicationHash);",
@@ -364,6 +382,16 @@ def check(data):
         end=body.find("}, token).ConfigureAwait(false);",audit)
         if not 0<=audit<close<end:
             errors.append(key+": audit and intent closure must share the same transaction")
+    journal=data["journal"]
+    registration=journal.find("ActiveOperations.TryAdd(Id, Path.GetFullPath(database.DatabasePath))")
+    insert=journal.find("INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc)")
+    if not 0<=registration<insert:
+        errors.append("Active export must be registered before durable intent insertion")
+    recovery=data["recovery"]
+    active=recovery.find("activeAtStart.Contains(id) || ExportPublicationJournal.IsActive(database, id)")
+    inspect=recovery.find("var observation = await ObserveAsync(")
+    if not 0<=active<inspect:
+        errors.append("Locally active export must not enter file inspection")
     commit=data["commit"]
     order=[commit.find(term) for term in ("ValidateWorkbook(file,cancellation);",
         "file.Flush(flushToDisk:true);", "expectedHash=SHA256.HashData(file);",
@@ -504,6 +532,24 @@ if __name__ == "__main__":
         ("recoveryvmtests","Paging_uses_numeric_cursor_even_after_invalid_evidence_and_refresh_resets"),
         ("recoveryvmtests","Paging_rejects_nonadvancing_cursor_and_clears_on_session_change"),
         ("personneltests","NativeRecoveryPagesPastMalformedBoundaryWithoutExposingKeysOrSkippingRows"),
+        ("journal","ConcurrentDictionary<string, string> ActiveOperations"),
+        ("journal","ActiveOperations.TryAdd(Id, Path.GetFullPath(database.DatabasePath))"),
+        ("journal","ActiveOperations.TryRemove(Id, out _)"),
+        ("journal","CaptureActiveIds(AlTamamDbContext db)"),
+        ("journal","string.Equals(path, Path.GetFullPath(db.DatabasePath), DatabasePathComparison)"),
+        ("journal","_registered = true;"),
+        ("journal","public void Dispose()"),
+        ("recovery","var activeAtStart = ExportPublicationJournal.CaptureActiveIds(database);"),
+        ("recovery","activeAtStart.Contains(id) || ExportPublicationJournal.IsActive(database, id)"),
+        ("recovery","items.Add(new(id, \"\", \"\", ExportRecoveryObservation.ActiveInThisProcess));"),
+        ("recovery","observation = new(id, \"\", \"\", ExportRecoveryObservation.ActiveInThisProcess);"),
+        ("source","using var journal = new ExportPublicationJournal(database, \"nativeGroup\");"),
+        ("individual","using var journal = new ExportPublicationJournal(database, \"nativeIndividual\");"),
+        ("recoveryvm","NativeExportObservation.ActiveInThisProcess=>\"نشاط مؤكد داخل عملية البرنامج أثناء الفحص\""),
+        ("recoveryvmtests","Active_observation_is_not_a_recovery_approval_and_is_session_bound"),
+        ("personneltests","Assert.Equal(ExportRecoveryObservation.ActiveInThisProcess,active.Observation);"),
+        ("personneltests","Assert.Equal(ExportRecoveryObservation.DifferentBytes,observed.Observation);"),
+        ("personneltests","Assert.Equal(ExportRecoveryObservation.NoFileObserved,Assert.Single(after.Items).Observation);"),
         ("commit","public static byte[] VerifyFlushAndMove("),
         ("commit","return expectedHash;"),
         ("commit","if (!TryDeleteMatchingFile(destination, expectedHash))"),

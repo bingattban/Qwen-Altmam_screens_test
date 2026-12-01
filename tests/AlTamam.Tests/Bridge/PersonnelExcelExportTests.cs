@@ -530,7 +530,7 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
         byte[] replacement = [3, 14, 15, 92];
         string? replaced = null;
         string? originalHash = null;
-        Task<BridgePrincipal> Resolve(CancellationToken ct)
+        async Task<BridgePrincipal> Resolve(CancellationToken ct)
         {
             var files = Directory.GetFiles(_folder, "*.xlsx");
             if (files.Length == 1 && replaced is null)
@@ -545,9 +545,16 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
                 Assert.Equal("prepared", pending["state"]!.GetValue<string>());
                 Assert.Equal(replaced, pending["destination"]!.GetValue<string>());
                 Assert.Equal(originalHash, pending["sha256"]!.GetValue<string>());
+                var during = await new ExportPublicationRecoveryReader(_db)
+                    .ReadAsync(_=>Task.FromResult(Actor),ct);
+                var active = Assert.Single(during.Items);
+                Assert.Equal(pending["id"]!.GetValue<string>(),active.OperationId);
+                Assert.Equal(ExportRecoveryObservation.ActiveInThisProcess,active.Observation);
+                Assert.Empty(active.FileName);
+                Assert.Empty(active.Mode);
                 System.IO.File.WriteAllBytes(replaced, replacement);
             }
-            return Task.FromResult(Actor);
+            return Actor;
         }
         var result = await svc.ExportAuditedAsync(request, fingerprint, Resolve, CancellationToken.None);
         Assert.False(result.Success);
@@ -566,6 +573,11 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
         Assert.Equal(fingerprint, retained["fingerprint"]!.GetValue<string>());
         Assert.False(retained.ContainsKey("personId"));
         Assert.DoesNotContain(Actor.SessionNonce, retained.ToJsonString());
+        var after = await new ExportPublicationRecoveryReader(_db)
+            .ReadAsync(_=>Task.FromResult(Actor),CancellationToken.None);
+        var observed = Assert.Single(after.Items);
+        Assert.Equal(retained["id"]!.GetValue<string>(),observed.OperationId);
+        Assert.Equal(ExportRecoveryObservation.DifferentBytes,observed.Observation);
     }
 
     [Fact]
@@ -586,6 +598,9 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
         using var q = c.CreateCommand();
         q.CommandText = "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_EXCEL_EXPORT';";
         Assert.Equal(0L,Convert.ToInt64(await q.ExecuteScalarAsync()));
+        var after = await new ExportPublicationRecoveryReader(_db)
+            .ReadAsync(_=>Task.FromResult(Actor),CancellationToken.None);
+        Assert.Equal(ExportRecoveryObservation.NoFileObserved,Assert.Single(after.Items).Observation);
     }
 
     [Fact]

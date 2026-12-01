@@ -8,7 +8,7 @@ public enum NativeExportObservation
 {
     InvalidEvidence, OutsideApprovedDirectory, AuditConflict, Unavailable,
     NoFileObserved, WritingEvidence, MatchingTemporary, MatchingPublication,
-    DifferentBytes, AmbiguousFiles
+    DifferentBytes, AmbiguousFiles, ActiveInThisProcess
 }
 public sealed record NativeExportObservationRow(string OperationId,string FileName,NativeExportObservation Observation)
 {
@@ -30,6 +30,7 @@ public sealed record NativeExportObservationRow(string OperationId,string FileNa
         NativeExportObservation.MatchingPublication=>"ملف نهائي مطابق للبصمة",
         NativeExportObservation.DifferentBytes=>"بصمة مختلفة",
         NativeExportObservation.AmbiguousFiles=>"وجود ملفين متعارضين",
+        NativeExportObservation.ActiveInThisProcess=>"نشاط مؤكد داخل عملية البرنامج أثناء الفحص",
         _=>"غير معروف"
     };
 }
