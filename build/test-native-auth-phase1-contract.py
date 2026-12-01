@@ -590,6 +590,18 @@ def check(files: dict[str, str]) -> list[str]:
         "empty period independent person sheet preserves identity with explicit zero totals",
         "empty period export preserves SQLCipher person attendance movement and existing audit evidence",
         "empty period close clears report approval and receipt",
+        "await ProbeMultiPageGroupAsync(presenter, vm, db, outputFolder, actor.UserId);",
+        "paging fixture has 101 genuine encrypted roster records with complete synthetic identities",
+        "paging begins unapproved with genuine first-page navigation",
+        "paging highlighting alone does not approve first-page identity",
+        "paging next page preserves approved identity but revokes old report and Excel approval",
+        "paging two distinct page identities approved in exact order",
+        "paging return to first page preserves both approved identities",
+        "paging repeated approval across refreshed page cannot duplicate identity",
+        "paging canonical report excludes all 99 nonselected people",
+        "paging fresh Excel preview uses exactly the two approved page identities",
+        "paging removal of off-page identity invalidates prior export",
+        "paging report preview and close preserve all existing durable records and workbook hashes",
         "fresh filtered group preview creates no files",
         "group Excel verified four-sheet receipt and single-use review",
         "group Excel preserves every prior file and publishes no partial",
@@ -719,6 +731,8 @@ def check(files: dict[str, str]) -> list[str]:
             problems.append("Missing scenario-specific runtime gate: "+expected)
     require("windows_probe", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified", "Missing empty period workbook checkpoint")
     require("release", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified", "Release must require empty period workbook checkpoint")
+    require("windows_probe", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified", "Missing multi-page group selection checkpoint")
+    require("release", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified", "Release must require multi-page group selection checkpoint")
     require("tests", "[Fact]", "Native authentication xUnit coverage missing")
     if files["tests"].count("[Fact]") < 7:
         problems.append("Native authentication xUnit test cases reduced")
@@ -881,6 +895,20 @@ if __name__ == "__main__":
         ("windows_probe", "empty period close clears report approval and receipt"),
         ("windows_probe", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified"),
         ("release", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified"),
+        ("windows_probe", "await ProbeMultiPageGroupAsync(presenter, vm, db, outputFolder, actor.UserId);"),
+        ("windows_probe", "paging fixture has 101 genuine encrypted roster records with complete synthetic identities"),
+        ("windows_probe", "paging begins unapproved with genuine first-page navigation"),
+        ("windows_probe", "paging highlighting alone does not approve first-page identity"),
+        ("windows_probe", "paging next page preserves approved identity but revokes old report and Excel approval"),
+        ("windows_probe", "paging two distinct page identities approved in exact order"),
+        ("windows_probe", "paging return to first page preserves both approved identities"),
+        ("windows_probe", "paging repeated approval across refreshed page cannot duplicate identity"),
+        ("windows_probe", "paging canonical report excludes all 99 nonselected people"),
+        ("windows_probe", "paging fresh Excel preview uses exactly the two approved page identities"),
+        ("windows_probe", "paging removal of off-page identity invalidates prior export"),
+        ("windows_probe", "paging report preview and close preserve all existing durable records and workbook hashes"),
+        ("windows_probe", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified"),
+        ("release", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified"),
         ("windows_probe", "fresh filtered group preview creates no files"),
         ("windows_probe", "independent group workbook has four worksheet parts"),
         ("windows_probe", "group XLSX includes selected identities and excludes unrelated person"),
