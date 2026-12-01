@@ -41,4 +41,10 @@ assert "python3 build/verify-release-test-shards.py ShardedResults" in workflow
 assert "python3 build/check-r01-native-contract-evidence.py ShardedResults/test-results-windows-r01-config/full-suite.trx" in workflow
 assert "needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]" in workflow
 assert "needs: [package, package-acceptance]" in workflow
+# Timing diagnostics must follow successful authoritative validation.
+verifier=(ROOT/"build/verify-release-test-shards.py").read_text(encoding="utf-8")
+main=verifier.split('if __name__ == "__main__":',1)[1]
+assert main.index("issues = validate(") < main.index("if issues:") < main.index("raise SystemExit(\"RELEASE SHARDED TEST ATTESTATION FAIL:") < main.index("publish_timing_summary(Path(sys.argv[1]))")
+assert "GITHUB_STEP_SUMMARY" in verifier
+assert "Missing/invalid durations are unknown, not zero" in verifier
 print("NINE-SHARD CONTRACT PASS: 1,162 distinct cases, 22 full native R01 shapes, full four-package gates")
