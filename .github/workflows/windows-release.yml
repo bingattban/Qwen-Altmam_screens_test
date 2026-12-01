@@ -65,6 +65,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Phase 00–02 negative-path regression failed' }
           python build/verify-phase00-02-gates.py
           if ($LASTEXITCODE -ne 0) { throw 'Phase 00–02 live contract drift detected' }
+      - name: Authenticode release signing contract (no certificate secrets)
+        shell: pwsh
+        run: |
+          python build/test-windows-signing-contract.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows signing contract failed' }
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path './build/sign-windows-release.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -ne 0) { throw 'Windows signing PowerShell syntax invalid' }
+          $env:BUILD_MODE = 'full'
+          $env:GITHUB_EVENT_NAME = 'workflow_dispatch'
+          $env:GITHUB_REF = 'refs/heads/main'
+          foreach ($key in @('WINDOWS_CERT_BASE64','WINDOWS_CERT_PASSWORD','WINDOWS_CERT_ALIAS')) {
+            [Environment]::SetEnvironmentVariable($key, $null, 'Process')
+          }
+          ./build/sign-windows-release.ps1 -Target Application
+          ./build/sign-windows-release.ps1 -Target Installer
       - name: Phase 00–01 exact screen matrix and solution inventory regression
         run: python build/test-phase00-01-inventory.py
       - name: Phase 13 PowerShell self-check scripts pass native parser before expensive tests
@@ -700,25 +716,13 @@ jobs:
       - name: Validate publish layout (real PE, WebView2 loader, SQLCipher native)
         run: python build/validate-layout.py $env:PUBLISH_DIR --portable --arch $env:RUNTIME
       - name: Optional signing (ONLY with owner-provisioned approved certificate)
-        if: env.BUILD_MODE == 'full'
+        if: env.BUILD_MODE == 'full' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         shell: pwsh
         env:
-          SMTOOL_USER: ${{ secrets.SMTOOL_USER }}
-          SMTOOL_AUTH: ${{ secrets.SMTOOL_AUTH }}
-        run: |
-          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
-            Write-Host "Signing disabled for PR validation; production signing requires owner approval."
-          } elseif ($env:SMTOOL_USER) {
-            # Real certificate comes exclusively from owner-approved secrets;
-            # never embedded in the repository. Absent => artifact stays UNSIGNED
-            # and release notes must not claim signature/'secure' distribution.
-            choco install sigclient2 -y --version 2.1.0
-            java -jar "$env:GITHUB_WORKSPACE/build/sigclient2.jar" `
-              -user $env:SMTOOL_USER -auth $env:SMTOOL_AUTH `
-              -r http://timestamp.digicert.com -td SHA-256 -fd SHA-256 `
-              -in "$env:PUBLISH_DIR\AlTamam.DesktopHost.exe" `
-              -sw -debug -verbose
-          } else { Write-Host "SIGNING SKIPPED: no approved certificate provisioned (unsigned != secure)." }
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_CERT_ALIAS: ${{ secrets.WINDOWS_CERT_ALIAS }}
+        run: ./build/sign-windows-release.ps1 -Target Application
       - name: Smoke-run headless checks on runner (15.06 partial, real machine evidence below)
         shell: pwsh
         run: |
@@ -790,6 +794,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compiler failed' }
           $setupName = 'AlTamamDaily_{0}_Setup_{1}.exe' -f $env:RELEASE_VERSION,$env:RUNTIME
           Move-Item "artifacts/AlTamam-Installer-$env:DISPLAY_ARCH-setup.exe" "artifacts/$setupName" -Force
+      - name: Sign compiled Windows Installer (owner-provisioned certificate)
+        if: env.BUILD_MODE == 'full' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_CERT_ALIAS: ${{ secrets.WINDOWS_CERT_ALIAS }}
+        run: ./build/sign-windows-release.ps1 -Target Installer
+      - name: Always remove temporary Windows signing certificate
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "altamam-signing-$env:RUNTIME"
+          $pfx = Join-Path $dir 'bingattban.pfx'
+          if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx -Force -ErrorAction Stop }
+          if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Force -ErrorAction Stop }
       - name: Generate SHA-256 checksums + build metadata (15.07)
         if: env.BUILD_MODE == 'full'
         run: python build/make-metadata.py artifacts $env:PUBLISH_DIR "$env:RELEASE_VERSION" $env:DISPLAY_ARCH
