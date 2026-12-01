@@ -11,7 +11,7 @@ namespace AlTamam.Infrastructure.Excel.Reports;
 /// </summary>
 public static class ReportWorkbookCommit
 {
-    public static void VerifyFlushAndMove(string temporary,string destination,
+    public static byte[] VerifyFlushAndMove(string temporary,string destination,
         CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
@@ -41,9 +41,54 @@ public static class ReportWorkbookCommit
         }
         catch
         {
-            try{File.Delete(destination);}catch(IOException){}
-            catch(UnauthorizedAccessException){}
+            // Do not delete a different file that appeared at the destination.
+            // If the bytes cannot be attributed to this publication, preserve
+            // them for explicit operator review instead of guessing ownership.
+            if (!TryDeleteMatchingFile(destination, expectedHash))
+                System.Diagnostics.Trace.TraceWarning("Workbook publication rollback could not safely remove the destination.");
             throw;
+        }
+        return expectedHash;
+    }
+
+    /// <summary>Best-effort rollback of a verified publication. Refuse changed
+    /// bytes, reparse points or inaccessible paths. This is not atomic against
+    /// a privileged concurrent rename between verification and deletion.</summary>
+    public static bool TryDeleteMatchingFile(string path, byte[] expectedHash)
+    {
+        if (expectedHash.Length != 32 || !Path.IsPathFullyQualified(path))
+            return false;
+        try
+        {
+            for (DirectoryInfo? parent = new FileInfo(path).Directory;
+                 parent is not null; parent = parent.Parent)
+            {
+                var attributes = File.GetAttributes(parent.FullName);
+                if ((attributes & FileAttributes.Directory) == 0 ||
+                    (attributes & FileAttributes.ReparsePoint) != 0)
+                    return false;
+            }
+            FileAttributes fileAttributes;
+            try { fileAttributes = File.GetAttributes(path); }
+            catch (FileNotFoundException) { return true; }
+            if ((fileAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                return false;
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                byte[] currentHash = SHA256.HashData(stream);
+                if (!CryptographicOperations.FixedTimeEquals(expectedHash, currentHash))
+                    return false;
+            }
+            // Recheck the file type immediately before attempting deletion.
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                return false;
+            File.Delete(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return false;
         }
     }
 
