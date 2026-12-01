@@ -31,6 +31,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Phase 00–02 negative-path regression failed' }
           python build/verify-phase00-02-gates.py
           if ($LASTEXITCODE -ne 0) { throw 'Phase 00–02 live contract drift detected' }
+      - name: Authenticode release signing contract (no certificate secrets)
+        shell: pwsh
+        run: |
+          python build/test-windows-signing-contract.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows signing contract failed' }
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path './build/sign-windows-release.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -ne 0) { throw 'Windows signing PowerShell syntax invalid' }
+          $env:BUILD_MODE = 'full'
+          $env:GITHUB_EVENT_NAME = 'workflow_dispatch'
+          $env:GITHUB_REF = 'refs/heads/main'
+          foreach ($key in @('WINDOWS_CERT_BASE64','WINDOWS_CERT_PASSWORD','WINDOWS_CERT_ALIAS')) {
+            [Environment]::SetEnvironmentVariable($key, $null, 'Process')
+          }
+          ./build/sign-windows-release.ps1 -Target Application
+          ./build/sign-windows-release.ps1 -Target Installer
       - name: Phase 00–01 exact screen matrix and solution inventory regression
         run: python build/test-phase00-01-inventory.py
       - name: Phase 13 PowerShell self-check scripts pass native parser before expensive tests
