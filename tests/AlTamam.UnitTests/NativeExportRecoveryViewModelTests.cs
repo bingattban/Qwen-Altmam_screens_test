@@ -123,6 +123,24 @@ public sealed class NativeExportRecoveryViewModelTests
         Assert.Empty(vm.Rows);
     }
 
+    [Fact]
+    public async Task Active_observation_is_not_a_recovery_approval_and_is_session_bound()
+    {
+        NativeIdentity current=Actor;
+        var active=new NativeExportObservationRow(Guid.NewGuid().ToString("N"),"",NativeExportObservation.ActiveInThisProcess);
+        var backend=new Probe{Result=new(new[]{active},false)};
+        var vm=new NativeExportRecoveryViewModel();
+        vm.Attach(backend,()=>current,()=>true);
+        await vm.RefreshAsync();
+        var result=Assert.Single(vm.Rows);
+        Assert.Equal(NativeExportObservation.ActiveInThisProcess,result.Observation);
+        Assert.Contains("نشاط مؤكد",result.Label);
+        Assert.Empty(result.FileName);
+        current=Actor with{SessionNonce="N2"};
+        Assert.Empty(vm.Rows);
+        Assert.False(vm.HasResult);
+    }
+
     private sealed class Probe:INativeExportRecoveryReader
     {
         public int Calls;

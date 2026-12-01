@@ -78,7 +78,7 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
                 throw new UnauthorizedAccessException("Individual Excel principal changed.");
         }
 
-        var journal = new ExportPublicationJournal(database, "nativeIndividual");
+        using var journal = new ExportPublicationJournal(database, "nativeIndividual");
         return await ExportCoreAsync(request, expectedFingerprint, Authorize, ct,
             async (receipt, publicationHash, token) =>
             {

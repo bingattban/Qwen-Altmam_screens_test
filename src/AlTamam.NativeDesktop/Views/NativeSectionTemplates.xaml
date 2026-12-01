@@ -483,7 +483,7 @@
                     Visibility="{Binding ExportRecovery.IsAvailable, Converter={StaticResource VisibilityIfTrue}}">
                 <StackPanel>
                     <TextBlock Text="مراجعة أدلة التصدير المعلقة" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource NativeHeading}"/>
-                    <TextBlock Text="فحص للقراءة فقط. قد تكون العملية ما زالت نشطة؛ لا تعني مطابقة البصمة اعتماد الملف أو استعادته. تعرض كل دفعة حتى 50 سجلا؛ النتائج متغيرة، ويمكن إعادة الفحص من البداية."
+                    <TextBlock Text="فحص للقراءة فقط. يظهر النشاط المؤكد داخل عملية البرنامج أثناء الفحص؛ عدم ظهوره لا يثبت الانقطاع. لا تعني مطابقة البصمة اعتماد الملف أو استعادته. تعرض كل دفعة حتى 50 سجلا؛ النتائج متغيرة، ويمكن إعادة الفحص من البداية."
                                TextWrapping="Wrap" Margin="0,6"/>
                     <WrapPanel>
                         <Button Content="فحص من البداية" Command="{Binding ExportRecovery.RefreshCommand}" Padding="12,6" Margin="4"/>
