@@ -186,6 +186,75 @@ internal static class ExportCrashProbe
         RequireSameEvidence(before,await CaptureAsync(root,key,ct),"ACL denial preserves exact export evidence");
     }
 
+    // Test-only cross-bitness kernel exclusion on one isolated encrypted database.
+    // The child holds the real production lease; it never opens SQLite or exports.
+    internal static async Task RunMixedLeaseAsync()
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        CancellationToken ct=timeout.Token;
+        string opposite=Environment.GetEnvironmentVariable("ALTAMAM_TEST_OPPOSITE_PROBE")??"";
+        Require(Path.IsPathFullyQualified(opposite) && File.Exists(opposite),"opposite probe executable exists");
+        string root=Path.Combine(Path.GetTempPath(),RootPrefix+Guid.NewGuid().ToString("N"));
+        string key=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        Directory.CreateDirectory(root);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root,"data"));
+            Directory.CreateDirectory(Path.Combine(root,"reports"));
+            using(var db=Open(root,key)) { await db.InitializeAsync(); }
+            string path=Path.Combine(root,"data","fixture.db");
+            Require(CreateHardLink(HardLinkPath(root),path,IntPtr.Zero),"mixed architecture hard link created");
+            var before=await CaptureAsync(root,key,ct);
+            byte[] hash=SHA256.HashData(await File.ReadAllBytesAsync(path,ct));
+            RequireAliasesReacquirable(root,ct);
+            using(var initial=ExportDatabaseLease.Acquire(path,ct)) { }
+            var start=new ProcessStartInfo(opposite)
+            {
+                UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true
+            };
+            start.ArgumentList.Add("--export-mixed-lease-child");
+            start.Environment[RootVariable]=root;
+            start.Environment[KeyVariable]=key;
+            using var child=Process.Start(start)??throw new InvalidOperationException("Cannot start opposite probe");
+            Task<string> errors=child.StandardError.ReadToEndAsync();
+            try
+            {
+                string parentBits=Environment.Is64BitProcess?"64":"32";
+                string childBits=Environment.Is64BitProcess?"32":"64";
+                string? ready=await child.StandardOutput.ReadLineAsync(ct);
+                Require(ready=="MIXED LEASE CHILD READY:"+childBits && !child.HasExited,
+                    "opposite bitness child holds actual lease");
+                bool locked=false;
+                try { using var unexpected=ExportDatabaseLease.Acquire(path,ct); }
+                catch(IOException ex) when((ex.HResult&0xffff)==33) { locked=true; }
+                Require(locked,"mixed architecture canonical ERROR_LOCK_VIOLATION");
+                RequireAliasesBlocked(root,ct);
+                RequireSameEvidence(before,await CaptureAsync(root,key,ct),"mixed architecture contention preserves evidence");
+                Require(!child.HasExited,"opposite holder alive after rejection");
+                child.Kill(entireProcessTree:true);
+                await child.WaitForExitAsync(ct);
+                Require(child.ExitCode!=0,"opposite holder terminated abnormally");
+                using(var recovered=ExportDatabaseLease.Acquire(path,ct)) { }
+                RequireAliasesReacquirable(root,ct);
+                RequireSameEvidence(before,await CaptureAsync(root,key,ct),"mixed architecture reacquisition preserves evidence");
+                Require(SHA256.HashData(await File.ReadAllBytesAsync(path,ct)).SequenceEqual(hash),
+                    "mixed architecture preserves exact database bytes");
+                using(var db=Open(root,key)) Require(db.HasValidIntegrity(),"mixed architecture SQLCipher integrity");
+                Console.WriteLine("NATIVE MIXED LEASE PASS: parent="+parentBits+" holder="+childBits);
+            }
+            finally
+            {
+                if(!child.HasExited)
+                {
+                    child.Kill(entireProcessTree:true);
+                    Require(child.WaitForExit(10000),"mixed holder cleanup bounded");
+                }
+                await errors.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+        }
+        finally { Directory.Delete(root,recursive:true); }
+    }
+
     private static void Require(bool condition, string stage)
     {
         if (!condition) throw new InvalidOperationException("Export crash fixture: "+stage);
@@ -440,7 +509,16 @@ internal static class ExportCrashProbe
             key.Length==64 && key.All(char.IsAsciiHexDigit) &&
             File.Exists(Path.Combine(root,"data","fixture.db")) &&
             Directory.Exists(Path.Combine(root,"reports")) &&
-            stage is ("writing" or "published" or "group-writing" or "group-published"),"child fixture scope");
+            stage is ("writing" or "published" or "group-writing" or "group-published" or "mixed-lease"),"child fixture scope");
+        if(stage=="mixed-lease")
+        {
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            using var lease=ExportDatabaseLease.Acquire(Path.Combine(root,"data","fixture.db"),timeout.Token);
+            Console.WriteLine("MIXED LEASE CHILD READY:"+(Environment.Is64BitProcess?"64":"32"));
+            Console.Out.Flush();
+            await Task.Delay(Timeout.Infinite,timeout.Token);
+            throw new InvalidOperationException("Mixed holder unexpectedly returned");
+        }
         using var db=Open(root,key);
         string reports=Path.Combine(root,"reports");
         bool groupHolder=stage.StartsWith("group-",StringComparison.Ordinal);
