@@ -82,6 +82,14 @@ internal static class Program
                 {
                     await ExportCrashProbe.RunChildAsync("group-published");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--export-mixed-lease" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunMixedLeaseAsync();
+                }
+                else if (startup.Args.SequenceEqual(new[] { "--export-mixed-lease-child" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunChildAsync("mixed-lease");
+                }
                 else if (startup.Args.Length == 0)
                 {
                     await RunAsync(app);
