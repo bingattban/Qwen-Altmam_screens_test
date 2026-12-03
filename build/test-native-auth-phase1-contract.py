@@ -773,10 +773,20 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "ACL fixture remains readable and unchanged", "Native lease DACL denial acceptance missing")
     require("crash_probe", "catch(UnauthorizedAccessException ex) when((ex.HResult&0xffff)==5)", "Native lease DACL denial acceptance missing")
     require("crash_probe", "database write DACL rejected with ERROR_ACCESS_DENIED", "Native lease DACL denial acceptance missing")
-    require("crash_probe", "acl.SetSecurityDescriptorSddlForm(originalDacl,section);", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "restore.SetSecurityDescriptorSddlForm(originalDacl,section);", "Native lease DACL denial acceptance missing")
     require("crash_probe", "original database DACL restored exactly", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial and lease retry preserve database bytes", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial preserves exact export evidence", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "baseline.SetAccessRuleProtection(isProtected:true,preserveInheritance:false);", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "baseline.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,AccessControlType.Allow));", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "file.SetAccessControl(baseline);", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "fixture DACL baseline protected and canonical", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "using(var initialLease=ExportDatabaseLease.Acquire(path,ct))", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "var restore=new FileSecurity();", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "restore.SetAccessRuleProtection(isProtected:true,preserveInheritance:false);", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "file.SetAccessControl(restore);", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "restored.AreAccessRulesProtected && restored.AreAccessRulesCanonical", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "restored.GetSecurityDescriptorSddlForm(section)==originalDacl", "Native lease DACL denial acceptance missing")
     require("crash_probe", "Require(db.HasValidIntegrity()", "Native crash acceptance evidence missing")
     require("crash_probe", "SequenceEqual(before)", "Native crash acceptance evidence missing")
     require("crash_probe", "ExportRecoveryObservation.WritingEvidence", "Native crash acceptance evidence missing")
@@ -1142,10 +1152,20 @@ if __name__ == "__main__":
         ("crash_probe", "ACL fixture remains readable and unchanged"),
         ("crash_probe", "catch(UnauthorizedAccessException ex) when((ex.HResult&0xffff)==5)"),
         ("crash_probe", "database write DACL rejected with ERROR_ACCESS_DENIED"),
-        ("crash_probe", "acl.SetSecurityDescriptorSddlForm(originalDacl,section);"),
+        ("crash_probe", "restore.SetSecurityDescriptorSddlForm(originalDacl,section);"),
         ("crash_probe", "original database DACL restored exactly"),
         ("crash_probe", "ACL denial and lease retry preserve database bytes"),
         ("crash_probe", "ACL denial preserves exact export evidence"),
+        ("crash_probe", "baseline.SetAccessRuleProtection(isProtected:true,preserveInheritance:false);"),
+        ("crash_probe", "baseline.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,AccessControlType.Allow));"),
+        ("crash_probe", "file.SetAccessControl(baseline);"),
+        ("crash_probe", "fixture DACL baseline protected and canonical"),
+        ("crash_probe", "using(var initialLease=ExportDatabaseLease.Acquire(path,ct))"),
+        ("crash_probe", "var restore=new FileSecurity();"),
+        ("crash_probe", "restore.SetAccessRuleProtection(isProtected:true,preserveInheritance:false);"),
+        ("crash_probe", "file.SetAccessControl(restore);"),
+        ("crash_probe", "restored.AreAccessRulesProtected && restored.AreAccessRulesCanonical"),
+        ("crash_probe", "restored.GetSecurityDescriptorSddlForm(section)==originalDacl"),
         ("crash_probe", "Require(db.HasValidIntegrity()"),
         ("crash_probe", "SequenceEqual(before)"),
         ("crash_probe", "ExportRecoveryObservation.WritingEvidence"),
