@@ -39,7 +39,9 @@ internal static class ExportCrashProbe
     {
         var preview=await service.PreviewAsync(Request(),_=>Task.CompletedTask,ct);
         Require(preview.Success,"canonical preview");
-        return preview.Data!.AsObject()["fingerprint"]!.GetValue<string>();
+        return (preview.Data as JsonObject ??
+            throw new InvalidOperationException("Export crash fixture: preview payload is not a JSON object"))
+            ["fingerprint"]!.GetValue<string>();
     }
 
     internal static async Task RunAsync()
@@ -84,7 +86,9 @@ internal static class ExportCrashProbe
                 var prior=await service.ExportAuditedAsync(Request(),await PreviewAsync(service,CancellationToken.None),
                     _=>Task.FromResult(Actor),CancellationToken.None);
                 Require(prior.Success,"prior committed workbook");
-                priorPath=prior.Data!.AsObject()["filePath"]!.GetValue<string>();
+                priorPath=(prior.Data as JsonObject ??
+                    throw new InvalidOperationException("Export crash fixture: export receipt is not a JSON object"))
+                    ["filePath"]!.GetValue<string>();
                 priorHash=SHA256.HashData(await File.ReadAllBytesAsync(priorPath));
             }
             string[] before=await ReadAuditHashesAsync(root,key);
