@@ -210,13 +210,13 @@ internal static class ExportCrashProbe
         var individualResult=await individual.ExportAuditedAsync(Request(),individualFingerprint,
             _=>Task.FromResult(Actor),ct);
         Require(!individualResult.Success &&
-            individualResult.UserMessage.Contains("تعذر حجز قاعدة البيانات للتصدير الآمن",StringComparison.Ordinal),
+            individualResult.UserMessage?.Contains("تعذر حجز قاعدة البيانات للتصدير الآمن",StringComparison.Ordinal)==true,
             "independent individual contender rejected by database lease");
         RequireSameEvidence(before,await CaptureAsync(root,key,ct),"individual contender preserved exact evidence");
         var groupResult=await group.ExportAuditedAsync(groupRequest,groupFingerprint,
             _=>Task.FromResult(Actor),ct);
         Require(!groupResult.Success &&
-            groupResult.UserMessage.Contains("تعذر حجز قاعدة البيانات للتصدير الآمن",StringComparison.Ordinal),
+            groupResult.UserMessage?.Contains("تعذر حجز قاعدة البيانات للتصدير الآمن",StringComparison.Ordinal)==true,
             "independent group contender rejected by database lease");
         RequireSameEvidence(before,await CaptureAsync(root,key,ct),"group contender preserved exact evidence");
         Require(!holder.HasExited,"holder remained alive through both rejections");
