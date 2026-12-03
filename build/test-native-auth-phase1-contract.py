@@ -751,13 +751,38 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "await ExportCrashProbe.RunAsync();", "Native crash acceptance evidence missing")
     require("windows_probe", "await ExportCrashProbe.RunChildAsync(\"writing\");", "Native crash acceptance evidence missing")
     require("windows_probe", "await ExportCrashProbe.RunChildAsync(\"published\");", "Native crash acceptance evidence missing")
-    require("release", "-ArgumentList '--export-crash'", "Native crash acceptance evidence missing")
+    require("windows_probe", "await ExportCrashProbe.RunFixtureAsync(groupHolder:false);", "Independent export crash acceptance evidence missing")
+    require("windows_probe", "await ExportCrashProbe.RunFixtureAsync(groupHolder:true);", "Independent export crash acceptance evidence missing")
+    require("windows_probe", "\"--export-crash-individual\"", "Independent export crash acceptance evidence missing")
+    require("windows_probe", "\"--export-crash-group\"", "Independent export crash acceptance evidence missing")
+    require("release", "-ArgumentList '--export-crash-individual'", "Independent export crash acceptance evidence missing")
+    require("release", "-ArgumentList '--export-crash-group'", "Independent export crash acceptance evidence missing")
+    require("release", "Native individual export crash probe failed: $errors", "Independent export crash acceptance evidence missing")
+    require("release", "Native group export crash probe failed: $errors", "Independent export crash acceptance evidence missing")
+    require("release", "Native individual export crash probe timed out after 240 seconds", "Independent export crash acceptance evidence missing")
+    require("release", "Native group export crash probe timed out after 240 seconds", "Independent export crash acceptance evidence missing")
+    require("release", "NATIVE INDIVIDUAL HOLDER PROBE PASS", "Independent export crash acceptance evidence missing")
+    require("release", "NATIVE GROUP HOLDER PROBE PASS", "Independent export crash acceptance evidence missing")
     require("release", "$process.WaitForExit(240000)", "Native crash acceptance evidence missing")
-    require("release", "Native export crash probe failed: $errors", "Native crash acceptance evidence missing")
-    require("release", "NATIVE EXPORT CRASH PROBE PASS: killed child writing and published evidence verified", "Native crash acceptance evidence missing")
     release = files["release"]
     native = release.split("  native-acceptance:\n", 1)[-1].split("  package:\n", 1)[0]
     package = release.split("  package:\n", 1)[-1].split("  package-acceptance:\n", 1)[0]
+    bulk = native.split("elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", 1)[-1].split("elseif ($env:NATIVE_SCENARIO -eq 'movements') {", 1)[0]
+    for mode, marker in (("individual", "NATIVE INDIVIDUAL HOLDER PROBE PASS"),
+                         ("group", "NATIVE GROUP HOLDER PROBE PASS")):
+        start = "-ArgumentList '--export-crash-" + mode + "'"
+        end = 'throw "Native ' + mode + ' export crash probe failed: $errors"'
+        if bulk.count(start) != 1 or bulk.count(end) != 1:
+            problems.append("Missing independent mandatory crash fixture: " + mode)
+            continue
+        section = bulk.split(start, 1)[1].split(end, 1)[0]
+        for token in ("if (-not $process.WaitForExit(240000)) {",
+                      "throw 'Native " + mode + " export crash probe timed out after 240 seconds'",
+                      "if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('" + marker + "')) {"):
+            if token not in section:
+                problems.append("Crash fixture must independently fail closed: " + mode + "/" + token)
+    if bulk.find("-ArgumentList '--export-crash-individual'") >= bulk.find("-ArgumentList '--export-crash-group'"):
+        problems.append("Both crash fixtures must run in order in every bulk leg")
     for token in (
         "  native-acceptance:\n",
         "scenario: [primary, bulk, movements, return]",
@@ -1060,10 +1085,19 @@ if __name__ == "__main__":
         ("windows_probe", "await ExportCrashProbe.RunAsync();"),
         ("windows_probe", "await ExportCrashProbe.RunChildAsync(\"writing\");"),
         ("windows_probe", "await ExportCrashProbe.RunChildAsync(\"published\");"),
-        ("release", "-ArgumentList '--export-crash'"),
+        ("windows_probe", "await ExportCrashProbe.RunFixtureAsync(groupHolder:false);"),
+        ("windows_probe", "await ExportCrashProbe.RunFixtureAsync(groupHolder:true);"),
+        ("windows_probe", "\"--export-crash-individual\""),
+        ("windows_probe", "\"--export-crash-group\""),
+        ("release", "-ArgumentList '--export-crash-individual'"),
+        ("release", "-ArgumentList '--export-crash-group'"),
+        ("release", "Native individual export crash probe failed: $errors"),
+        ("release", "Native group export crash probe failed: $errors"),
+        ("release", "Native individual export crash probe timed out after 240 seconds"),
+        ("release", "Native group export crash probe timed out after 240 seconds"),
+        ("release", "NATIVE INDIVIDUAL HOLDER PROBE PASS"),
+        ("release", "NATIVE GROUP HOLDER PROBE PASS"),
         ("release", "$process.WaitForExit(240000)"),
-        ("release", "Native export crash probe failed: $errors"),
-        ("release", "NATIVE EXPORT CRASH PROBE PASS: killed child writing and published evidence verified"),
         ("release", "$process.WaitForExit(420000)"),
         ("release", "Native isolated return probe timed out after 420 seconds; see last stage above"),
         ("windows_probe", "private static async Task<bool> CountsMatchAsync("),

@@ -51,8 +51,10 @@ internal static class ExportCrashProbe
         Console.WriteLine("NATIVE EXPORT CRASH PROBE PASS: killed child writing and published evidence verified");
     }
 
-    private static async Task RunFixtureAsync(bool groupHolder)
+    internal static async Task RunFixtureAsync(bool groupHolder)
     {
+        Console.WriteLine($"NATIVE CRASH STAGE: {DateTimeOffset.UtcNow:O} fixture {(groupHolder?"group":"individual")} started");
+        Console.Out.Flush();
         string root=Path.Combine(Path.GetTempPath(),RootPrefix+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         string key=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -151,11 +153,15 @@ internal static class ExportCrashProbe
                 if(line==Ready+stage){ready=true;break;}
             }
             Require(ready && !child.HasExited,"child reached exact interruption boundary");
+            Console.WriteLine($"NATIVE CRASH STAGE: {DateTimeOffset.UtcNow:O} {stage} child ready");
+            Console.Out.Flush();
             await VerifyContendersBlockedAsync(root,key,child,timeout.Token);
             child.Kill(entireProcessTree:true);
             await child.WaitForExitAsync(timeout.Token);
             Require(child.ExitCode!=0,"child terminated abnormally");
             await VerifyReacquisitionIsNonmutatingAsync(root,key,timeout.Token);
+            Console.WriteLine($"NATIVE CRASH STAGE: {DateTimeOffset.UtcNow:O} {stage} contenders rejected and lease reacquired");
+            Console.Out.Flush();
         }
         finally
         {

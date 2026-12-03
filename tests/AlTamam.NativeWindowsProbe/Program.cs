@@ -58,6 +58,14 @@ internal static class Program
                 {
                     await ExportCrashProbe.RunAsync();
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--export-crash-individual" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunFixtureAsync(groupHolder:false);
+                }
+                else if (startup.Args.SequenceEqual(new[] { "--export-crash-group" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunFixtureAsync(groupHolder:true);
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--export-crash-child-writing" }, StringComparer.Ordinal))
                 {
                     await ExportCrashProbe.RunChildAsync("writing");
