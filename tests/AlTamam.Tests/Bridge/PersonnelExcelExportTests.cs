@@ -670,6 +670,80 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("record")]
+    [InlineData("removed")]
+    [InlineData("folder")]
+    [InlineData("audit")]
+    public async Task NativeRecoveryReadbackDiscardsChangedEvidenceBeforeReturning(string change)
+    {
+        string id=Guid.NewGuid().ToString("N");
+        string path=Path.Combine(_folder,"تقرير_فردي_20261101_120000_"+id+".xlsx");
+        byte[] bytes=[11,22,33,44];
+        await System.IO.File.WriteAllBytesAsync(path,bytes);
+        string record=new JsonObject
+        {
+            ["version"]=1,["id"]=id,["mode"]="nativeIndividual",
+            ["destination"]=path,["fingerprint"]=new string('a',64),
+            ["state"]="prepared",["sha256"]=Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()
+        }.ToJsonString();
+        using var connection=_db.CreateOpenConnection();
+        using var command=connection.CreateCommand();
+        command.CommandText="INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc) VALUES($key,$record,'2026-11-01T00:00:00Z');";
+        command.Parameters.AddWithValue("$key","NativeExportIntent:"+id);
+        command.Parameters.AddWithValue("$record",record);
+        Assert.Equal(1,await command.ExecuteNonQueryAsync());
+        var service=new ExportPublicationRecoveryReader(_db);
+        var before=await service.ReadAsync(_=>Task.FromResult(Actor),CancellationToken.None);
+        Assert.Equal(ExportRecoveryObservation.MatchingPublication,Assert.Single(before.Items).Observation);
+        int calls=0;
+        async Task<BridgePrincipal> Resolve(CancellationToken token)
+        {
+            // Third authorization is after the initial filesystem observation.
+            if(++calls==3)
+            {
+                if(change=="audit")
+                {
+                    await _db.ExecuteInWriteTransactionAsync(async(c,tx)=>{
+                        await BridgeAuditWriter.WriteAsync(c,tx,TimeProvider.System,
+                            "PERSONNEL_EXCEL_EXPORT","test concurrent audit",Actor.UserId,Actor.Username,null,
+                            "Export",id,"test","{}","{}","test",null,"2026-11-01",id,token);
+                        return 0;
+                    },token);
+                }
+                else
+                {
+                    command.CommandText=change switch
+                    {
+                        "record"=>"UPDATE AppSettings SET SettingValue='{}' WHERE SettingKey=$key;",
+                        "removed"=>"DELETE FROM AppSettings WHERE SettingKey=$key;",
+                        _=>"UPDATE AppSettings SET SettingValue='unavailable-folder' WHERE SettingKey='PreferredBackupDirectory';"
+                    };
+                    Assert.Equal(1,await command.ExecuteNonQueryAsync(token));
+                }
+            }
+            return Actor;
+        }
+        var result=await service.ReadAsync(Resolve,CancellationToken.None);
+        Assert.True(calls>=4);
+        var stale=Assert.Single(result.Items);
+        Assert.Equal(id,stale.OperationId);
+        Assert.Equal(ExportRecoveryObservation.Unavailable,stale.Observation);
+        Assert.Empty(stale.FileName);
+        Assert.Empty(stale.Mode);
+        Assert.Equal(bytes,await System.IO.File.ReadAllBytesAsync(path));
+        Assert.Single(Directory.GetFiles(_folder));
+        // A fresh read sees the new state; it must never re-adopt the old matching result.
+        var fresh=await service.ReadAsync(_=>Task.FromResult(Actor),CancellationToken.None);
+        if(change=="removed") Assert.Empty(fresh.Items);
+        else Assert.Equal(change switch
+        {
+            "record"=>ExportRecoveryObservation.InvalidEvidence,
+            "folder"=>ExportRecoveryObservation.OutsideApprovedDirectory,
+            _=>ExportRecoveryObservation.AuditConflict
+        },Assert.Single(fresh.Items).Observation);
+    }
+
     [Fact]
     public async Task NativeRecoveryReadbackRejectsRevokedSessionAndNonGeneralAdministrator()
     {
