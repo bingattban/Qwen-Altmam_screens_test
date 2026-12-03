@@ -285,7 +285,20 @@ internal static class ExportCrashProbe
         Console.WriteLine("NATIVE EXPORT CRASH PROBE PASS: killed child writing and published evidence verified");
     }
 
-    internal static async Task RunFixtureAsync(bool groupHolder)
+    // Run the existing complete audited crash fixture against an opposite-bitness
+    // child. Both contender services execute in the parent as before.
+    internal static async Task RunMixedAuditedAsync()
+    {
+        string opposite=Environment.GetEnvironmentVariable("ALTAMAM_TEST_OPPOSITE_PROBE")??"";
+        Require(Path.IsPathFullyQualified(opposite) && File.Exists(opposite),"mixed audited opposite probe exists");
+        bool groupHolder=!Environment.Is64BitProcess;
+        await RunFixtureAsync(groupHolder,opposite);
+        Console.WriteLine(Environment.Is64BitProcess
+            ? "NATIVE MIXED AUDITED PASS: parent=64 holder=32 mode=individual"
+            : "NATIVE MIXED AUDITED PASS: parent=32 holder=64 mode=group");
+    }
+
+    internal static async Task RunFixtureAsync(bool groupHolder,string? opposite=null)
     {
         Console.WriteLine($"NATIVE CRASH STAGE: {DateTimeOffset.UtcNow:O} fixture {(groupHolder?"group":"individual")} started");
         Console.Out.Flush();
@@ -346,14 +359,14 @@ internal static class ExportCrashProbe
 
             // First kill before PrepareAsync, then after verified move and before
             // audit. Preserve the first interrupted file during the second case.
-            if(groupHolder) await KillAtBoundaryAsync(root,key,"group-writing");
-            else await KillAtBoundaryAsync(root,key,"writing");
+            if(groupHolder) await KillAtBoundaryAsync(root,key,"group-writing",opposite);
+            else await KillAtBoundaryAsync(root,key,"writing",opposite);
             string partial=Directory.GetFiles(reports,"*.part").Single();
             byte[] partialHash=SHA256.HashData(await File.ReadAllBytesAsync(partial));
             await VerifyAsync(root,key,priorPath,priorHash,before,1,partial,partialHash,groupHolder);
 
-            if(groupHolder) await KillAtBoundaryAsync(root,key,"group-published");
-            else await KillAtBoundaryAsync(root,key,"published");
+            if(groupHolder) await KillAtBoundaryAsync(root,key,"group-published",opposite);
+            else await KillAtBoundaryAsync(root,key,"published",opposite);
             await VerifyAsync(root,key,priorPath,priorHash,before,2,partial,partialHash,groupHolder);
             Console.WriteLine(groupHolder ? "NATIVE GROUP HOLDER PROBE PASS" : "NATIVE INDIVIDUAL HOLDER PROBE PASS");
         }
@@ -372,9 +385,9 @@ internal static class ExportCrashProbe
         return hashes.ToArray();
     }
 
-    private static async Task KillAtBoundaryAsync(string root,string key,string stage)
+    private static async Task KillAtBoundaryAsync(string root,string key,string stage,string? opposite)
     {
-        var start=new ProcessStartInfo(Environment.ProcessPath ??
+        var start=new ProcessStartInfo(opposite ?? Environment.ProcessPath ??
             throw new InvalidOperationException("Missing test executable path."))
         {
             UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,
@@ -388,12 +401,19 @@ internal static class ExportCrashProbe
         Task<string> errors=child.StandardError.ReadToEndAsync();
         try
         {
-            bool ready=false;
+            string expectedBits=(Environment.Is64BitProcess==(opposite is null))?"64":"32";
+            bool ready=false,bitnessVerified=false;
             while(await child.StandardOutput.ReadLineAsync(timeout.Token) is string line)
             {
+                if(line.StartsWith("EXPORT CRASH CHILD BITS:",StringComparison.Ordinal))
+                {
+                    Require(!bitnessVerified && line=="EXPORT CRASH CHILD BITS:"+expectedBits,
+                        "audited child actual process bitness matches expectation");
+                    bitnessVerified=true;
+                }
                 if(line==Ready+stage){ready=true;break;}
             }
-            Require(ready && !child.HasExited,"child reached exact interruption boundary");
+            Require(ready && bitnessVerified && !child.HasExited,"child reached exact interruption boundary");
             Console.WriteLine($"NATIVE CRASH STAGE: {DateTimeOffset.UtcNow:O} {stage} child ready");
             Console.Out.Flush();
             await VerifyContendersBlockedAsync(root,key,child,timeout.Token);
@@ -531,6 +551,7 @@ internal static class ExportCrashProbe
             {
                 // At this callback the writer has closed its temporary stream,
                 // or the verified publication has moved but audit has not begun.
+                Console.WriteLine("EXPORT CRASH CHILD BITS:"+(Environment.Is64BitProcess?"64":"32"));
                 Console.WriteLine(Ready+stage);
                 Console.Out.Flush();
                 await Task.Delay(Timeout.Infinite,ct);
