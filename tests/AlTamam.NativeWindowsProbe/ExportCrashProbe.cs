@@ -64,6 +64,71 @@ internal static class ExportCrashProbe
         }
     }
 
+    // Negative cases on the same synthetic database, while no export is active.
+    // Use a real Windows directory junction and a real incompatible file handle;
+    // do not simulate either failure, open SQLite via aliases or alter file ACLs.
+    private static async Task VerifyUnsafeLeasePathsAsync(string root,string key)
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct=timeout.Token;
+        string data=Path.Combine(root,"data");
+        string path=Path.Combine(data,"fixture.db");
+        string junction=Path.Combine(root,"lease-reparse");
+        var before=await CaptureAsync(root,key,ct);
+        try
+        {
+            var start=new ProcessStartInfo
+            {
+                FileName=Path.Combine(Environment.SystemDirectory,"cmd.exe"),
+                Arguments=$"/d /c mklink /J \"{junction}\" \"{data}\"",
+                UseShellExecute=false,CreateNoWindow=true,
+                RedirectStandardOutput=true,RedirectStandardError=true
+            };
+            using(var command=Process.Start(start) ??
+                throw new InvalidOperationException("Cannot create lease junction fixture"))
+            {
+                Task<string> output=command.StandardOutput.ReadToEndAsync();
+                Task<string> errors=command.StandardError.ReadToEndAsync();
+                try { await command.WaitForExitAsync(ct); }
+                finally
+                {
+                    if(!command.HasExited)
+                    {
+                        command.Kill(entireProcessTree:true);
+                        Require(command.WaitForExit(10000),"junction command cleanup bounded");
+                    }
+                }
+                await output.WaitAsync(TimeSpan.FromSeconds(5));
+                await errors.WaitAsync(TimeSpan.FromSeconds(5));
+                Require(command.ExitCode==0,"lease junction creation succeeds");
+            }
+            string redirected=Path.Combine(junction,"fixture.db");
+            Require((File.GetAttributes(junction)&FileAttributes.ReparsePoint)!=0 &&
+                File.Exists(redirected),"real database ancestor junction exists");
+            bool reparseRejected=false;
+            try { using var unexpected=ExportDatabaseLease.Acquire(redirected,ct); }
+            catch(IOException ex) when(ex.Message=="Reparse paths are not supported for export exclusion.")
+            { reparseRejected=true; }
+            Require(reparseRejected,"database reparse ancestor rejected explicitly while idle");
+        }
+        finally
+        {
+            // Remove only the fixture junction, never recurse through its target.
+            if(Directory.Exists(junction)) Directory.Delete(junction,recursive:false);
+        }
+        Require(File.Exists(path),"junction removal preserves original database");
+        using(var blocker=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+        {
+            bool sharingRejected=false;
+            try { using var unexpected=ExportDatabaseLease.Acquire(path,ct); }
+            catch(IOException ex) when((ex.HResult&0xffff)==32) { sharingRejected=true; }
+            Require(sharingRejected,"incompatible database handle rejected with ERROR_SHARING_VIOLATION");
+        }
+        using(var recovered=ExportDatabaseLease.Acquire(path,ct)) { }
+        RequireSameEvidence(before,await CaptureAsync(root,key,ct),
+            "unsupported paths and unavailable handles preserve exact evidence");
+    }
+
     private static void Require(bool condition, string stage)
     {
         if (!condition) throw new InvalidOperationException("Export crash fixture: "+stage);
@@ -148,6 +213,7 @@ internal static class ExportCrashProbe
             Require(CreateHardLink(HardLinkPath(root),Path.Combine(root,"data","fixture.db"),IntPtr.Zero),
                 "create genuine NTFS hard-link fixture (Win32 "+Marshal.GetLastWin32Error()+")");
             RequireAliasesReacquirable(root,CancellationToken.None);
+            await VerifyUnsafeLeasePathsAsync(root,key);
             string[] before=await ReadAuditHashesAsync(root,key);
             Require(before.Length>0,"prior audit exists");
 
