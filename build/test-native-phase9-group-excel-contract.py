@@ -39,6 +39,7 @@ TEXT = {k:(ROOT/p).read_text(encoding="utf-8") for k,p in FILES.items()}
 COMMAND = "python build/test-native-phase9-group-excel-contract.py"
 NEEDED = {
     "recoveryvmtests": (
+        "Every_recovery_observation_has_distinct_nonmutating_guidance",
         "Active_observation_is_not_a_recovery_approval_and_is_session_bound",
         "Paging_uses_numeric_cursor_even_after_invalid_evidence_and_refresh_resets",
         "Paging_rejects_nonadvancing_cursor_and_clears_on_session_change",
@@ -48,6 +49,7 @@ NEEDED = {
         "Revocation_during_notification_prevents_dispatch",
     ),
     "settingstemplate": (
+        "Binding ReviewGuidance",
         "Binding ExportRecovery.NextCommand",
         "Binding ExportRecovery.IsAvailable",
         "Binding ExportRecovery.RefreshCommand",
@@ -64,6 +66,7 @@ NEEDED = {
         "ExportRecovery.PropertyChanged+=(_,_)=>NotifySessionChanged();",
     ),
     "recoveryvm": (
+        "public string ReviewGuidance=>Observation switch",
         "NativeExportObservation.ActiveInThisProcess=>\"نشاط مؤكد داخل عملية البرنامج أثناء الفحص\"",
         "result.MoreAvailable!=(result.NextCursor is not null)",
         "next<=previous",
@@ -505,6 +508,9 @@ if __name__ == "__main__":
         ("recovery","Path.GetFullPath(path)"),
         ("personneltests","NativeRecoveryReadbackClassifiesPendingEvidenceWithoutMutatingFilesOrLedger"),
         ("personneltests","NativeRecoveryReadbackRejectsRevokedSessionAndNonGeneralAdministrator"),
+        ("recoveryvm","public string ReviewGuidance=>Observation switch"),
+        ("recoveryvmtests","Every_recovery_observation_has_distinct_nonmutating_guidance"),
+        ("settingstemplate","Binding ReviewGuidance"),
         ("recoveryvm","Role:UserRole.GeneralAdministration"),
         ("recoveryvm","generation!=_generation || pending.IsCancellationRequested || Authorized!=actor"),
         ("recoveryvm","_bound==Authorized"),

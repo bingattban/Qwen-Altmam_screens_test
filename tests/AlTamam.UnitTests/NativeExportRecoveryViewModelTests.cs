@@ -141,6 +141,35 @@ public sealed class NativeExportRecoveryViewModelTests
         Assert.False(vm.HasResult);
     }
 
+    [Fact]
+    public void Every_recovery_observation_has_distinct_nonmutating_guidance()
+    {
+        var expected=new Dictionary<NativeExportObservation,string>
+        {
+            [NativeExportObservation.InvalidEvidence]="أوقف المراجعة لهذا السجل واطلب تدقيق الدليل؛ لا تعدله.",
+            [NativeExportObservation.OutsideApprovedDirectory]="تحقق من إعداد مجلد الحفظ مع الإدارة؛ لا تنقل الملف أو تغير المجلد لاعتماده.",
+            [NativeExportObservation.AuditConflict]="أحل التعارض إلى مراجعة سجل التدقيق؛ لا تكرر اعتماد العملية.",
+            [NativeExportObservation.Unavailable]="تحقق من إمكانية القراءة وأعد الفحص دون تغيير الملفات.",
+            [NativeExportObservation.NoFileObserved]="احتفظ بالدليل وأعد الفحص بعد التأكد من توقف العمليات؛ لا تعتبر غياب الملف إثباتا.",
+            [NativeExportObservation.WritingEvidence]="احتفظ بأثر الكتابة؛ لا تفتح الملف المؤقت بوصفه تقريرا معتمدا.",
+            [NativeExportObservation.MatchingTemporary]="احتفظ بالملف المؤقت المطابق؛ لا تنشره أو تعيد تسميته.",
+            [NativeExportObservation.MatchingPublication]="احتفظ بالملف النهائي المطابق؛ لا تعتبره تقريرا معتمدا دون مراجعة مستقلة للسجل.",
+            [NativeExportObservation.DifferentBytes]="أوقف المراجعة وأحل اختلاف البصمة للتدقيق؛ لا تستبدل الملف.",
+            [NativeExportObservation.AmbiguousFiles]="احتفظ بالملفين وأحل التعارض للتدقيق؛ لا تحذف أحدهما.",
+            [NativeExportObservation.ActiveInThisProcess]="أعد الفحص بعد انتهاء النشاط؛ لا تتدخل في العملية الجارية.",
+        };
+        Assert.Equal(Enum.GetValues<NativeExportObservation>().Length,expected.Count);
+        foreach(var observation in Enum.GetValues<NativeExportObservation>())
+        {
+            var row=Row() with{Observation=observation};
+            Assert.Equal(expected[observation],row.ReviewGuidance);
+        }
+        Assert.Equal(expected.Count,expected.Values.Distinct().Count());
+        var unknown=Row() with{Observation=(NativeExportObservation)int.MaxValue};
+        Assert.False(unknown.IsValid);
+        Assert.Equal("أوقف المراجعة؛ الحالة غير معروفة ولا تمنح صلاحية الاستعادة.",unknown.ReviewGuidance);
+    }
+
     private sealed class Probe:INativeExportRecoveryReader
     {
         public int Calls;
