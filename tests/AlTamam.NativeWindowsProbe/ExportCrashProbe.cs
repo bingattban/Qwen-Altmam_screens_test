@@ -143,8 +143,18 @@ internal static class ExportCrashProbe
         using var identity=WindowsIdentity.GetCurrent();
         SecurityIdentifier sid=identity.User ?? throw new InvalidOperationException("Missing fixture user SID");
         const AccessControlSections section=AccessControlSections.Access;
+        // NTFS can recompute inherited ACEs and inheritance control flags on
+        // a DACL write. Define an explicit, protected baseline on this disposable
+        // fixture only, then read back what Windows actually persisted.
+        var baseline=new FileSecurity();
+        baseline.SetAccessRuleProtection(isProtected:true,preserveInheritance:false);
+        baseline.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,AccessControlType.Allow));
+        file.SetAccessControl(baseline);
         FileSecurity acl=file.GetAccessControl(section);
+        Require(acl.AreAccessRulesProtected && acl.AreAccessRulesCanonical,
+            "fixture DACL baseline protected and canonical");
         string originalDacl=acl.GetSecurityDescriptorSddlForm(section);
+        using(var initialLease=ExportDatabaseLease.Acquire(path,ct)) { }
         try
         {
             acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.WriteData,AccessControlType.Deny));
@@ -159,11 +169,16 @@ internal static class ExportCrashProbe
         }
         finally
         {
-            // Mark the access section modified explicitly, preserving other sections.
-            acl.SetSecurityDescriptorSddlForm(originalDacl,section);
-            file.SetAccessControl(acl);
+            // Restore from the persisted baseline in a fresh descriptor, not
+            // the modified deny-rule object. Keep inheritance disabled.
+            var restore=new FileSecurity();
+            restore.SetSecurityDescriptorSddlForm(originalDacl,section);
+            restore.SetAccessRuleProtection(isProtected:true,preserveInheritance:false);
+            file.SetAccessControl(restore);
         }
-        Require(file.GetAccessControl(section).GetSecurityDescriptorSddlForm(section)==originalDacl,
+        FileSecurity restored=file.GetAccessControl(section);
+        Require(restored.AreAccessRulesProtected && restored.AreAccessRulesCanonical &&
+            restored.GetSecurityDescriptorSddlForm(section)==originalDacl,
             "original database DACL restored exactly");
         using(var recovered=ExportDatabaseLease.Acquire(path,ct)) { }
         Require(SHA256.HashData(await File.ReadAllBytesAsync(path,ct)).SequenceEqual(originalHash),
