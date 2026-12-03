@@ -733,6 +733,15 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "lease release preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "before.Intents.SequenceEqual(after.Intents)", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "before.Files.SequenceEqual(after.Files) && before.Audits.SequenceEqual(after.Audits)", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "await RunFixtureAsync(groupHolder:false);", "Native group holder acceptance evidence missing")
+    require("crash_probe", "await RunFixtureAsync(groupHolder:true);", "Native group holder acceptance evidence missing")
+    require("crash_probe", "await KillAtBoundaryAsync(root,key,\"group-writing\");", "Native group holder acceptance evidence missing")
+    require("crash_probe", "await KillAtBoundaryAsync(root,key,\"group-published\");", "Native group holder acceptance evidence missing")
+    require("crash_probe", "await group.ExportAuditedAsync(request,fingerprint,Resolve,CancellationToken.None);", "Native group holder acceptance evidence missing")
+    require("crash_probe", "record[\"mode\"]!.GetValue<string>()==(groupHolder?\"nativeGroup\":\"nativeIndividual\")", "Native group holder acceptance evidence missing")
+    require("crash_probe", "e.FullName.EndsWith(\".xml\"))==(groupHolder?4:9)", "Native group holder acceptance evidence missing")
+    require("windows_probe", "await ExportCrashProbe.RunChildAsync(\"group-writing\");", "Native group holder acceptance evidence missing")
+    require("windows_probe", "await ExportCrashProbe.RunChildAsync(\"group-published\");", "Native group holder acceptance evidence missing")
     require("crash_probe", "Require(db.HasValidIntegrity()", "Native crash acceptance evidence missing")
     require("crash_probe", "SequenceEqual(before)", "Native crash acceptance evidence missing")
     require("crash_probe", "ExportRecoveryObservation.WritingEvidence", "Native crash acceptance evidence missing")
@@ -1033,6 +1042,15 @@ if __name__ == "__main__":
         ("crash_probe", "lease release preserved exact evidence"),
         ("crash_probe", "before.Intents.SequenceEqual(after.Intents)"),
         ("crash_probe", "before.Files.SequenceEqual(after.Files) && before.Audits.SequenceEqual(after.Audits)"),
+        ("crash_probe", "await RunFixtureAsync(groupHolder:false);"),
+        ("crash_probe", "await RunFixtureAsync(groupHolder:true);"),
+        ("crash_probe", "await KillAtBoundaryAsync(root,key,\"group-writing\");"),
+        ("crash_probe", "await KillAtBoundaryAsync(root,key,\"group-published\");"),
+        ("crash_probe", "await group.ExportAuditedAsync(request,fingerprint,Resolve,CancellationToken.None);"),
+        ("crash_probe", "record[\"mode\"]!.GetValue<string>()==(groupHolder?\"nativeGroup\":\"nativeIndividual\")"),
+        ("crash_probe", "e.FullName.EndsWith(\".xml\"))==(groupHolder?4:9)"),
+        ("windows_probe", "await ExportCrashProbe.RunChildAsync(\"group-writing\");"),
+        ("windows_probe", "await ExportCrashProbe.RunChildAsync(\"group-published\");"),
         ("crash_probe", "Require(db.HasValidIntegrity()"),
         ("crash_probe", "SequenceEqual(before)"),
         ("crash_probe", "ExportRecoveryObservation.WritingEvidence"),

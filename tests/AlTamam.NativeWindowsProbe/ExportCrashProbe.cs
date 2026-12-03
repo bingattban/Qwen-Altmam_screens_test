@@ -46,6 +46,13 @@ internal static class ExportCrashProbe
 
     internal static async Task RunAsync()
     {
+        await RunFixtureAsync(groupHolder:false);
+        await RunFixtureAsync(groupHolder:true);
+        Console.WriteLine("NATIVE EXPORT CRASH PROBE PASS: killed child writing and published evidence verified");
+    }
+
+    private static async Task RunFixtureAsync(bool groupHolder)
+    {
         string root=Path.Combine(Path.GetTempPath(),RootPrefix+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         string key=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -96,14 +103,16 @@ internal static class ExportCrashProbe
 
             // First kill before PrepareAsync, then after verified move and before
             // audit. Preserve the first interrupted file during the second case.
-            await KillAtBoundaryAsync(root,key,"writing");
+            if(groupHolder) await KillAtBoundaryAsync(root,key,"group-writing");
+            else await KillAtBoundaryAsync(root,key,"writing");
             string partial=Directory.GetFiles(reports,"*.part").Single();
             byte[] partialHash=SHA256.HashData(await File.ReadAllBytesAsync(partial));
-            await VerifyAsync(root,key,priorPath,priorHash,before,1,partial,partialHash);
+            await VerifyAsync(root,key,priorPath,priorHash,before,1,partial,partialHash,groupHolder);
 
-            await KillAtBoundaryAsync(root,key,"published");
-            await VerifyAsync(root,key,priorPath,priorHash,before,2,partial,partialHash);
-            Console.WriteLine("NATIVE EXPORT CRASH PROBE PASS: killed child writing and published evidence verified");
+            if(groupHolder) await KillAtBoundaryAsync(root,key,"group-published");
+            else await KillAtBoundaryAsync(root,key,"published");
+            await VerifyAsync(root,key,priorPath,priorHash,before,2,partial,partialHash,groupHolder);
+            Console.WriteLine(groupHolder ? "NATIVE GROUP HOLDER PROBE PASS" : "NATIVE INDIVIDUAL HOLDER PROBE PASS");
         }
         finally { Directory.Delete(root,recursive:true); }
     }
@@ -249,15 +258,15 @@ internal static class ExportCrashProbe
             key.Length==64 && key.All(char.IsAsciiHexDigit) &&
             File.Exists(Path.Combine(root,"data","fixture.db")) &&
             Directory.Exists(Path.Combine(root,"reports")) &&
-            stage is ("writing" or "published"),"child fixture scope");
+            stage is ("writing" or "published" or "group-writing" or "group-published"),"child fixture scope");
         using var db=Open(root,key);
         string reports=Path.Combine(root,"reports");
-        var service=new PersonnelIndividualExcelExportService(db);
-        string fingerprint=await PreviewAsync(service,CancellationToken.None);
+        bool groupHolder=stage.StartsWith("group-",StringComparison.Ordinal);
+        bool writing=stage is "writing" or "group-writing";
         var prior=Directory.GetFiles(reports).ToHashSet(StringComparer.OrdinalIgnoreCase);
         async Task<BridgePrincipal> Resolve(CancellationToken ct)
         {
-            string pattern=stage=="writing"?"*.part":"*.xlsx";
+            string pattern=writing?"*.part":"*.xlsx";
             if(Directory.GetFiles(reports,pattern).Any(path=>!prior.Contains(path)))
             {
                 // At this callback the writer has closed its temporary stream,
@@ -268,12 +277,32 @@ internal static class ExportCrashProbe
             }
             return Actor;
         }
-        await service.ExportAuditedAsync(Request(),fingerprint,Resolve,CancellationToken.None);
+        if(groupHolder)
+        {
+            var group=new PersonnelGroupExcelExportService(db);
+            var request=new JsonObject
+            {
+                ["personIds"]=new JsonArray("PER-CRASH-FIXTURE"),
+                ["dateFrom"]="2026-10-01",["dateTo"]="2026-10-31",
+                ["siteId"]="",["statusId"]="",["movementType"]=0
+            };
+            var preview=await group.PreviewAsync(request,CancellationToken.None);
+            Require(preview.Success,"group holder preview valid");
+            string fingerprint=(preview.Data as JsonObject ??
+                throw new InvalidOperationException("Group holder preview is not JSON"))["fingerprint"]!.GetValue<string>();
+            await group.ExportAuditedAsync(request,fingerprint,Resolve,CancellationToken.None);
+        }
+        else
+        {
+            var service=new PersonnelIndividualExcelExportService(db);
+            string fingerprint=await PreviewAsync(service,CancellationToken.None);
+            await service.ExportAuditedAsync(Request(),fingerprint,Resolve,CancellationToken.None);
+        }
         throw new InvalidOperationException("Child unexpectedly returned from export.");
     }
 
     private static async Task VerifyAsync(string root,string key,string priorPath,byte[] priorHash,
-        string[] before,int expected,string partial,byte[] partialHash)
+        string[] before,int expected,string partial,byte[] partialHash,bool groupHolder)
     {
         using var db=Open(root,key);
         Require(db.HasValidIntegrity(),"reopened SQLCipher integrity");
@@ -297,6 +326,8 @@ internal static class ExportCrashProbe
         {
             var record=JsonNode.Parse(rows.GetString(0))!.AsObject();
             string path=record["destination"]!.GetValue<string>();
+            Require(record["mode"]!.GetValue<string>()==(groupHolder?"nativeGroup":"nativeIndividual"),
+                "interrupted intent mode matches actual holder");
             Require(string.Equals(Path.GetDirectoryName(path),reports,StringComparison.OrdinalIgnoreCase),"intent scoped to fixture");
             if(record["state"]!.GetValue<string>()=="writing")
                 Require(path+".part"==partial && record["sha256"] is null && !File.Exists(path),"writing evidence retained");
@@ -308,7 +339,7 @@ internal static class ExportCrashProbe
                     ==record["sha256"]!.GetValue<string>(),"published bytes match durable digest");
                 using var zip=ZipFile.OpenRead(path);
                 Require(zip.Entries.Count(e=>e.FullName.StartsWith("xl/worksheets/sheet") &&
-                    e.FullName.EndsWith(".xml"))==9,"genuine nine-sheet workbook retained");
+                    e.FullName.EndsWith(".xml"))==(groupHolder?4:9),"genuine mode-specific workbook retained");
             }
             count++;
         }
