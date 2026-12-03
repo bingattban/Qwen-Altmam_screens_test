@@ -97,6 +97,15 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
             }
             string configured = await new OutputDirectorySettings(database).GetAsync(ct).ConfigureAwait(false);
             var observation = await ObserveAsync(row.Key, row.Record, row.Audit, configured, ct).ConfigureAwait(false);
+            // Reauthorize and re-read the evidence before exposing the observation.
+            // A changed row, audit conflict or folder makes this observation stale.
+            // This is a point-in-time check, not a cross-process exclusion lock.
+            await Authorize().ConfigureAwait(false);
+            string currentFolder = await new OutputDirectorySettings(database).GetAsync(ct).ConfigureAwait(false);
+            if (!string.Equals(configured, currentFolder, StringComparison.Ordinal) ||
+                !await EvidenceStillMatchesAsync(row.RowId, row.Key, row.Record, row.Audit, ct).ConfigureAwait(false))
+                observation = new(observation.OperationId, "", "", observation.OperationId.Length == 0
+                    ? ExportRecoveryObservation.InvalidEvidence : ExportRecoveryObservation.Unavailable);
             if (Guid.TryParseExact(id, "N", out _) && ExportPublicationJournal.IsActive(database, id))
                 observation = new(id, "", "", ExportRecoveryObservation.ActiveInThisProcess);
             items.Add(observation);
@@ -105,6 +114,28 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
         bool more = records.Count > PageLimit;
         return new ExportRecoverySnapshot(Array.AsReadOnly(items.ToArray()), more,
             more ? records[PageLimit - 1].RowId : null);
+    }
+
+    private async Task<bool> EvidenceStillMatchesAsync(long rowId, string key, string? record, bool audit, CancellationToken ct)
+    {
+        using var connection = database.CreateOpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT CASE WHEN length(s.SettingValue)<=4096 THEN s.SettingValue ELSE NULL END,
+                   EXISTS(SELECT 1 FROM AuditEvents a
+                     WHERE a.OperationCode='PERSONNEL_EXCEL_EXPORT'
+                       AND (a.TargetEntityId=substr(s.SettingKey,length($prefix)+1)
+                         OR a.CorrelationId=substr(s.SettingKey,length($prefix)+1)))
+            FROM AppSettings s WHERE s.rowid=$rowId AND s.SettingKey=$key;
+            """;
+        command.Parameters.AddWithValue("$prefix", ExportPublicationJournal.Prefix);
+        command.Parameters.AddWithValue("$rowId", rowId);
+        command.Parameters.AddWithValue("$key", key);
+        using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false)) return false;
+        string? current = reader.IsDBNull(0) ? null : reader.GetString(0);
+        return string.Equals(record, current, StringComparison.Ordinal) &&
+            audit == (reader.GetInt64(1) != 0);
     }
 
     private async Task<ExportRecoveryItem> ObserveAsync(string key, string? raw,
