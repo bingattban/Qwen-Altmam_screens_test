@@ -766,6 +766,17 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "Require(sharingRejected,\"incompatible database handle rejected with ERROR_SHARING_VIOLATION\");", "Native lease unsafe path/access acceptance missing")
     require("crash_probe", "using(var recovered=ExportDatabaseLease.Acquire(path,ct))", "Native lease unsafe path/access acceptance missing")
     require("crash_probe", "unsupported paths and unavailable handles preserve exact evidence", "Native lease unsafe path/access acceptance missing")
+    require("crash_probe", "await VerifyAclDenialAsync(root,key);", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "FileSecurity acl=file.GetAccessControl(section);", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "string originalDacl=acl.GetSecurityDescriptorSddlForm(section);", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.WriteData,AccessControlType.Deny));", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "ACL fixture remains readable and unchanged", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "catch(UnauthorizedAccessException ex) when((ex.HResult&0xffff)==5)", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "database write DACL rejected with ERROR_ACCESS_DENIED", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "acl.SetSecurityDescriptorSddlForm(originalDacl,section);", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "original database DACL restored exactly", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "ACL denial and lease retry preserve database bytes", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "ACL denial preserves exact export evidence", "Native lease DACL denial acceptance missing")
     require("crash_probe", "Require(db.HasValidIntegrity()", "Native crash acceptance evidence missing")
     require("crash_probe", "SequenceEqual(before)", "Native crash acceptance evidence missing")
     require("crash_probe", "ExportRecoveryObservation.WritingEvidence", "Native crash acceptance evidence missing")
@@ -1124,6 +1135,17 @@ if __name__ == "__main__":
         ("crash_probe", "Require(sharingRejected,\"incompatible database handle rejected with ERROR_SHARING_VIOLATION\");"),
         ("crash_probe", "using(var recovered=ExportDatabaseLease.Acquire(path,ct))"),
         ("crash_probe", "unsupported paths and unavailable handles preserve exact evidence"),
+        ("crash_probe", "await VerifyAclDenialAsync(root,key);"),
+        ("crash_probe", "FileSecurity acl=file.GetAccessControl(section);"),
+        ("crash_probe", "string originalDacl=acl.GetSecurityDescriptorSddlForm(section);"),
+        ("crash_probe", "acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.WriteData,AccessControlType.Deny));"),
+        ("crash_probe", "ACL fixture remains readable and unchanged"),
+        ("crash_probe", "catch(UnauthorizedAccessException ex) when((ex.HResult&0xffff)==5)"),
+        ("crash_probe", "database write DACL rejected with ERROR_ACCESS_DENIED"),
+        ("crash_probe", "acl.SetSecurityDescriptorSddlForm(originalDacl,section);"),
+        ("crash_probe", "original database DACL restored exactly"),
+        ("crash_probe", "ACL denial and lease retry preserve database bytes"),
+        ("crash_probe", "ACL denial preserves exact export evidence"),
         ("crash_probe", "Require(db.HasValidIntegrity()"),
         ("crash_probe", "SequenceEqual(before)"),
         ("crash_probe", "ExportRecoveryObservation.WritingEvidence"),
