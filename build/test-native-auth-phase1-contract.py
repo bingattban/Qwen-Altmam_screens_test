@@ -741,7 +741,7 @@ def check(files: dict[str, str]) -> list[str]:
         "  native-acceptance:\n",
         "scenario: [primary, bulk, movements, return]",
         "NATIVE_SCENARIO: ${{ matrix.scenario }}",
-        "runtime: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '[\"win-x86\",\"win-x64\"]' || '[\"win-x86\"]') }}",
+        "runtime: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '[\"win-x86\",\"win-x64\"]' || '[\"win-x86\"]') }}",
         "if ($env:NATIVE_SCENARIO -eq 'primary') {",
         "elseif ($env:NATIVE_SCENARIO -eq 'bulk') {",
         "elseif ($env:NATIVE_SCENARIO -eq 'movements') {",
