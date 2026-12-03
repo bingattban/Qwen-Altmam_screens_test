@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MANUAL_FULL = "(github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')"
-FULL = "github.event_name == 'pull_request' || " + MANUAL_FULL
+MANUAL_FULL = "github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full'"
+FULL = MANUAL_FULL
 ARCHS = [{"arch":"Windows-32bit","runtime":"win-x86"}, {"arch":"Windows-64bit","runtime":"win-x64"}]
 ACCEPTANCE = [{"arch":a["arch"],"mode":m} for a in ARCHS for m in ("Portable","Installer")]
 COMMIT = "a" * 40
@@ -35,6 +35,16 @@ class BuildModes(unittest.TestCase):
         self.assertIn("BUILD_MODE: ${{ ("+FULL+") && 'full' || 'development' }}",release)
         self.assertIn(matrix_expression(ARCHS,ARCHS[:1]),job(release,"package"))
         self.assertIn(matrix_expression(ACCEPTANCE,ACCEPTANCE[:1]),job(release,"package-acceptance"))
+        self.assertIn("runtime: [win-x86, win-x64]",job(release,"native-acceptance"))
+        self.assertIn("scenario: [primary, bulk, movements, return]",job(release,"native-acceptance"))
+        self.assertIn("tags: ['v*']",release)
+        for name in ("package","package-acceptance"):
+            expression=next(line for line in job(release,name).splitlines() if "include: ${{" in line)
+            self.assertNotIn("pull_request",expression)
+            self.assertNotIn("refs/tags",expression)
+        mode=next(line for line in release.splitlines() if line.startswith("  BUILD_MODE:"))
+        self.assertNotIn("pull_request",mode)
+        self.assertNotIn("refs/tags",mode)
         self.assertIn("needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]",job(release,"package"))
         self.assertIn("needs: package",job(release,"package-acceptance"))
         self.assertIn("needs: [package, package-acceptance]",job(release,"handover-evidence"))
@@ -65,12 +75,18 @@ class BuildModes(unittest.TestCase):
         self.assertIn("if: env.BUILD_MODE == 'development'",step(audit,"Independently verify development ZIP"))
         self.assertIn("if: "+MANUAL_FULL+"\n",job(release,"clean-windows-acceptance"))
         self.assertNotIn("pull_request",job(release,"clean-windows-acceptance").split("name:",1)[0])
+        self.assertNotIn("refs/tags",job(release,"clean-windows-acceptance").split("name:",1)[0])
         self.assertIn("github.event_name != 'pull_request'",step(package,"Optional signing"))
         self.assertIn("github.event_name != 'pull_request'",step(package,"Sign compiled Windows Installer"))
         self.assertIn("BLOCKED: no Windows-UI acceptance tests",job(release,"clean-windows-acceptance"))
         acceptance=job(release,"package-acceptance")
         self.assertIn("if: env.BUILD_MODE == 'full'",step(acceptance,"Download full Installer"))
         self.assertIn("if: env.BUILD_MODE == 'development'",step(acceptance,"Download development Portable"))
+        for body,step_name in ((package,"Upload development Portable x86"),
+                               (acceptance,"Download development Portable"),
+                               (audit,"Download development package for independent audit")):
+            self.assertIn("name: AlTamam-Portable-Windows-32bit\n",step(body,step_name))
+            self.assertIn("if: env.BUILD_MODE == 'development'",step(body,step_name))
         self.assertIn("-AcceptanceMode \"Portable\"",acceptance)
         self.assertIn("test-package-appdata-preservation.ps1",acceptance)
         script=(ROOT/"build/test-package-appdata-preservation.ps1").read_text(encoding="utf-8")

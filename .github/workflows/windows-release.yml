@@ -1,9 +1,9 @@
 name: Windows Release Packages (Phase 15)
 
-# Every PR runs all tests, then builds all four unsigned CI candidates and verifies
-# each package and its independent SHA-256 evidence before merge. Main pushes use
-# development x86 Portable; explicit full dispatch or a v* tag also builds all four.
-# Development and PR candidates are NOT final release or owner acceptance evidence.
+# Owner-directed packaging policy: all PRs, main pushes and tags run all tests
+# on both architectures, then produce only the development x86 Portable package.
+# Only an explicit workflow_dispatch with build_mode=full produces four candidates.
+# Development artifacts are NOT final release or owner acceptance evidence.
 # Publishing a GitHub Release is intentionally NOT done here: 15.08 requires the
 # explicit owner approval under Phase 15.08; this workflow only uploads CI
 # artifacts for review. No code signing occurs unless the owner provisions the
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       build_mode:
-        description: 'Development: Portable x86 only; full: all four packages'
+        description: 'Default: Portable x86 only; full: explicit owner-approved four-package build'
         type: choice
         required: true
         default: development
@@ -43,8 +43,8 @@ env:
   DOTNET_NOLOGO: 'true'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   CONFIGURATION: Release
-  BUILD_MODE: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && 'full' || 'development' }}
-  RELEASE_VERSION: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full' && inputs.version) || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('0.0.{0}-ci', github.run_number)) }}
+  BUILD_MODE: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') && 'full' || 'development' }}
+  RELEASE_VERSION: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full' && inputs.version) || format('0.0.{0}-ci', github.run_number) }}
   # PR builds test github.sha (synthetic merge ref), but record the source PR head independently.
   ALTAMAM_SOURCE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
@@ -521,7 +521,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runtime: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '["win-x86","win-x64"]' || '["win-x86"]') }}
+        runtime: [win-x86, win-x64]
         scenario: [primary, bulk, movements, return]
     env:
       RUNTIME: ${{ matrix.runtime }}
@@ -727,7 +727,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '[{"arch":"Windows-32bit","runtime":"win-x86"},{"arch":"Windows-64bit","runtime":"win-x64"}]' || '[{"arch":"Windows-32bit","runtime":"win-x86"}]') }}
+        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') && '[{"arch":"Windows-32bit","runtime":"win-x86"},{"arch":"Windows-64bit","runtime":"win-x64"}]' || '[{"arch":"Windows-32bit","runtime":"win-x86"}]') }}
     env:
       # win-x86 is the .NET runtime identifier for REAL 32-bit Windows.
       # Customer-facing package names are ONLY Windows-32bit / Windows-64bit.
@@ -958,7 +958,7 @@ jobs:
         if: env.BUILD_MODE == 'development'
         uses: actions/upload-artifact@v4
         with:
-          name: AlTamam-Development-Portable-Windows-32bit-${{ env.RELEASE_VERSION }}
+          name: AlTamam-Portable-Windows-32bit
           path: development-artifacts/*
           if-no-files-found: error
           retention-days: 30
@@ -974,7 +974,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '[{"arch":"Windows-32bit","mode":"Portable"},{"arch":"Windows-32bit","mode":"Installer"},{"arch":"Windows-64bit","mode":"Portable"},{"arch":"Windows-64bit","mode":"Installer"}]' || '[{"arch":"Windows-32bit","mode":"Portable"}]') }}
+        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') && '[{"arch":"Windows-32bit","mode":"Portable"},{"arch":"Windows-32bit","mode":"Installer"},{"arch":"Windows-64bit","mode":"Portable"},{"arch":"Windows-64bit","mode":"Installer"}]' || '[{"arch":"Windows-32bit","mode":"Portable"}]') }}
     env:
       RUNTIME: ${{ matrix.arch == 'Windows-32bit' && 'win-x86' || 'win-x64' }}
     steps:
@@ -997,7 +997,7 @@ jobs:
         if: env.BUILD_MODE == 'development'
         uses: actions/download-artifact@v4
         with:
-          name: AlTamam-Development-Portable-Windows-32bit-${{ env.RELEASE_VERSION }}
+          name: AlTamam-Portable-Windows-32bit
           path: development-artifacts
       - name: Verify development ZIP and run real portable acceptance
         if: env.BUILD_MODE == 'development'
@@ -1061,7 +1061,7 @@ jobs:
         if: env.BUILD_MODE == 'development'
         uses: actions/download-artifact@v4
         with:
-          name: AlTamam-Development-Portable-Windows-32bit-${{ env.RELEASE_VERSION }}
+          name: AlTamam-Portable-Windows-32bit
           path: DevelopmentAudit
       - name: Independently verify development ZIP and exact SHA
         if: env.BUILD_MODE == 'development'
@@ -1072,10 +1072,10 @@ jobs:
           "Development x86 Portable verified. NOT full release acceptance." >> $env:GITHUB_STEP_SUMMARY
 
   clean-windows-acceptance:
-    # A full manual/tagged build produces four TESTED CANDIDATES; it is not a
+    # An explicitly requested full manual build produces four TESTED CANDIDATES; it is not a
     # claim of completed clean-machine acceptance. Retain the original gate.
     # NEVER mark nightly/main artifacts as final released deliverables.
-    if: (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full'
     name: Clean-machine acceptance matrix (15.06) — manual evidence gate
     needs: handover-evidence
     runs-on: windows-latest
