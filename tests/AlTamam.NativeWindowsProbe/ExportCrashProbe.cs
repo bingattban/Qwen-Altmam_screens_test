@@ -3,6 +3,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json.Nodes;
 using AlTamam.Application.Bridge;
 using AlTamam.Contracts.Bridge;
@@ -129,6 +131,46 @@ internal static class ExportCrashProbe
             "unsupported paths and unavailable handles preserve exact evidence");
     }
 
+    // Change only the DACL of the parent-owned synthetic fixture, never production.
+    private static async Task VerifyAclDenialAsync(string root,string key)
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct=timeout.Token;
+        string path=Path.Combine(root,"data","fixture.db");
+        var before=await CaptureAsync(root,key,ct);
+        byte[] originalHash=SHA256.HashData(await File.ReadAllBytesAsync(path,ct));
+        var file=new FileInfo(path);
+        using var identity=WindowsIdentity.GetCurrent();
+        SecurityIdentifier sid=identity.User ?? throw new InvalidOperationException("Missing fixture user SID");
+        const AccessControlSections section=AccessControlSections.Access;
+        FileSecurity acl=file.GetAccessControl(section);
+        string originalDacl=acl.GetSecurityDescriptorSddlForm(section);
+        try
+        {
+            acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.WriteData,AccessControlType.Deny));
+            file.SetAccessControl(acl);
+            // Reading must still work; the denial must be specifically write access.
+            Require(SHA256.HashData(await File.ReadAllBytesAsync(path,ct)).SequenceEqual(originalHash),
+                "ACL fixture remains readable and unchanged");
+            bool denied=false;
+            try { using var unexpected=ExportDatabaseLease.Acquire(path,ct); }
+            catch(UnauthorizedAccessException ex) when((ex.HResult&0xffff)==5) { denied=true; }
+            Require(denied,"database write DACL rejected with ERROR_ACCESS_DENIED");
+        }
+        finally
+        {
+            // Mark the access section modified explicitly, preserving other sections.
+            acl.SetSecurityDescriptorSddlForm(originalDacl,section);
+            file.SetAccessControl(acl);
+        }
+        Require(file.GetAccessControl(section).GetSecurityDescriptorSddlForm(section)==originalDacl,
+            "original database DACL restored exactly");
+        using(var recovered=ExportDatabaseLease.Acquire(path,ct)) { }
+        Require(SHA256.HashData(await File.ReadAllBytesAsync(path,ct)).SequenceEqual(originalHash),
+            "ACL denial and lease retry preserve database bytes");
+        RequireSameEvidence(before,await CaptureAsync(root,key,ct),"ACL denial preserves exact export evidence");
+    }
+
     private static void Require(bool condition, string stage)
     {
         if (!condition) throw new InvalidOperationException("Export crash fixture: "+stage);
@@ -214,6 +256,7 @@ internal static class ExportCrashProbe
                 "create genuine NTFS hard-link fixture (Win32 "+Marshal.GetLastWin32Error()+")");
             RequireAliasesReacquirable(root,CancellationToken.None);
             await VerifyUnsafeLeasePathsAsync(root,key);
+            await VerifyAclDenialAsync(root,key);
             string[] before=await ReadAuditHashesAsync(root,key);
             Require(before.Length>0,"prior audit exists");
 
