@@ -33,6 +33,22 @@ public sealed record NativeExportObservationRow(string OperationId,string FileNa
         NativeExportObservation.ActiveInThisProcess=>"نشاط مؤكد داخل عملية البرنامج أثناء الفحص",
         _=>"غير معروف"
     };
+    // Guidance is advisory text only; no recovery action is exposed.
+    public string ReviewGuidance=>Observation switch
+    {
+        NativeExportObservation.InvalidEvidence=>"أوقف المراجعة لهذا السجل واطلب تدقيق الدليل؛ لا تعدله.",
+        NativeExportObservation.OutsideApprovedDirectory=>"تحقق من إعداد مجلد الحفظ مع الإدارة؛ لا تنقل الملف أو تغير المجلد لاعتماده.",
+        NativeExportObservation.AuditConflict=>"أحل التعارض إلى مراجعة سجل التدقيق؛ لا تكرر اعتماد العملية.",
+        NativeExportObservation.Unavailable=>"تحقق من إمكانية القراءة وأعد الفحص دون تغيير الملفات.",
+        NativeExportObservation.NoFileObserved=>"احتفظ بالدليل وأعد الفحص بعد التأكد من توقف العمليات؛ لا تعتبر غياب الملف إثباتا.",
+        NativeExportObservation.WritingEvidence=>"احتفظ بأثر الكتابة؛ لا تفتح الملف المؤقت بوصفه تقريرا معتمدا.",
+        NativeExportObservation.MatchingTemporary=>"احتفظ بالملف المؤقت المطابق؛ لا تنشره أو تعيد تسميته.",
+        NativeExportObservation.MatchingPublication=>"احتفظ بالملف النهائي المطابق؛ لا تعتبره تقريرا معتمدا دون مراجعة مستقلة للسجل.",
+        NativeExportObservation.DifferentBytes=>"أوقف المراجعة وأحل اختلاف البصمة للتدقيق؛ لا تستبدل الملف.",
+        NativeExportObservation.AmbiguousFiles=>"احتفظ بالملفين وأحل التعارض للتدقيق؛ لا تحذف أحدهما.",
+        NativeExportObservation.ActiveInThisProcess=>"أعد الفحص بعد انتهاء النشاط؛ لا تتدخل في العملية الجارية.",
+        _=>"أوقف المراجعة؛ الحالة غير معروفة ولا تمنح صلاحية الاستعادة."
+    };
 }
 public sealed record NativeExportObservationPage(IReadOnlyList<NativeExportObservationRow> Rows,bool MoreAvailable,long? NextCursor=null);
 public interface INativeExportRecoveryReader

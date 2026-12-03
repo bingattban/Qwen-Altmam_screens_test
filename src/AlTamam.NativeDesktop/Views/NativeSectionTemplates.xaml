@@ -501,6 +501,7 @@
                                         <TextBlock Text="{Binding FileName}" TextWrapping="Wrap"/>
                                         <TextBlock Text="{Binding OperationId}" FlowDirection="LeftToRight" HorizontalAlignment="Right" TextWrapping="Wrap"/>
                                         <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding ReviewGuidance}" TextWrapping="Wrap" Foreground="{DynamicResource NativeMuted}" Margin="0,3,0,2"/>
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>

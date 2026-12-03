@@ -39,6 +39,7 @@ TEXT = {k:(ROOT/p).read_text(encoding="utf-8") for k,p in FILES.items()}
 COMMAND = "python build/test-native-phase9-group-excel-contract.py"
 NEEDED = {
     "recoveryvmtests": (
+        "Every_recovery_observation_has_distinct_nonmutating_guidance",
         "Active_observation_is_not_a_recovery_approval_and_is_session_bound",
         "Paging_uses_numeric_cursor_even_after_invalid_evidence_and_refresh_resets",
         "Paging_rejects_nonadvancing_cursor_and_clears_on_session_change",
@@ -48,6 +49,7 @@ NEEDED = {
         "Revocation_during_notification_prevents_dispatch",
     ),
     "settingstemplate": (
+        "Binding ReviewGuidance",
         "Binding ExportRecovery.NextCommand",
         "Binding ExportRecovery.IsAvailable",
         "Binding ExportRecovery.RefreshCommand",
@@ -64,6 +66,7 @@ NEEDED = {
         "ExportRecovery.PropertyChanged+=(_,_)=>NotifySessionChanged();",
     ),
     "recoveryvm": (
+        "public string ReviewGuidance=>Observation switch",
         "NativeExportObservation.ActiveInThisProcess=>\"نشاط مؤكد داخل عملية البرنامج أثناء الفحص\"",
         "result.MoreAvailable!=(result.NextCursor is not null)",
         "next<=previous",
@@ -364,8 +367,29 @@ FORBIDDEN = {
     "source": ("INSERT INTO", "UPDATE Persons SET", "DELETE FROM AttendanceRecords", "File.Delete(file)"),
     "commit": ("File.Delete(destination)",),
 }
+RECOVERY_GUIDANCE_ERROR = "settingstemplate: recovery row must render ReviewGuidance through an actual TextBlock.Text binding"
+WPF_NS = "{http://schemas.microsoft.com/winfx/2006/xaml/presentation}"
+
+def check_recovery_guidance_binding(source):
+    try:
+        root = ElementTree.fromstring(source)
+    except ElementTree.ParseError:
+        return False
+    controls = [node for node in root.iter(WPF_NS + "ItemsControl")
+                if node.get("ItemsSource") == "{Binding ExportRecovery.Rows}"]
+    if len(controls) != 1:
+        return False
+    templates = controls[0].findall(
+        f"./{WPF_NS}ItemsControl.ItemTemplate/{WPF_NS}DataTemplate")
+    if len(templates) != 1:
+        return False
+    return sum(node.get("Text") == "{Binding ReviewGuidance}"
+               for node in templates[0].iter(WPF_NS + "TextBlock")) == 1
+
 def check(data):
     errors=[]
+    if not check_recovery_guidance_binding(data["settingstemplate"]):
+        errors.append(RECOVERY_GUIDANCE_ERROR)
     for key, terms in NEEDED.items():
         for term in terms:
             if term not in data[key]:
@@ -427,6 +451,25 @@ if __name__ == "__main__":
     bad=check(TEXT)
     if bad:
         raise SystemExit("NATIVE GROUP EXCEL CONTRACT FAIL:\n"+"\n".join(bad))
+    # A literal in a comment, a different property, or a different row cannot satisfy the UI contract.
+    binding = 'Text="{Binding ReviewGuidance}"'
+    row_control = '<ItemsControl ItemsSource="{Binding ExportRecovery.Rows}">'
+    original = TEXT["settingstemplate"]
+    if original.count(binding) != 1 or original.count(row_control) != 1:
+        raise SystemExit("Recovery guidance regression fixture must locate exactly one binding and row control")
+    without_binding = original.replace(binding, 'Text=""')
+    for label, source in (
+        ("comment only", original.replace('<TextBlock ' + binding,
+            '<!-- Binding ReviewGuidance --><TextBlock Text=""')),
+        ("wrong property", original.replace(binding, 'Text="" Tag="{Binding ReviewGuidance}"')),
+        ("outside recovery row", without_binding.replace(row_control,
+            '<TextBlock Text="{Binding ReviewGuidance}"/>' + row_control)),
+    ):
+        if source == original or "Binding ReviewGuidance" not in source:
+            raise SystemExit(f"Invalid recovery guidance negative fixture: {label}")
+        mutated = dict(TEXT, settingstemplate=source)
+        if RECOVERY_GUIDANCE_ERROR not in check(mutated):
+            raise SystemExit(f"Recovery guidance structural mutation unexpectedly passed: {label}")
     for key,term in (
         ("source","publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(partial, file, ct);"),
         ("source","CryptographicOperations.FixedTimeEquals(publicationHash, actualHash)"),
@@ -505,6 +548,9 @@ if __name__ == "__main__":
         ("recovery","Path.GetFullPath(path)"),
         ("personneltests","NativeRecoveryReadbackClassifiesPendingEvidenceWithoutMutatingFilesOrLedger"),
         ("personneltests","NativeRecoveryReadbackRejectsRevokedSessionAndNonGeneralAdministrator"),
+        ("recoveryvm","public string ReviewGuidance=>Observation switch"),
+        ("recoveryvmtests","Every_recovery_observation_has_distinct_nonmutating_guidance"),
+        ("settingstemplate","Binding ReviewGuidance"),
         ("recoveryvm","Role:UserRole.GeneralAdministration"),
         ("recoveryvm","generation!=_generation || pending.IsCancellationRequested || Authorized!=actor"),
         ("recoveryvm","_bound==Authorized"),
