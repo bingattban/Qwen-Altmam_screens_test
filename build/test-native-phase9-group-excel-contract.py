@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FILES = {
     "source": "src/AlTamam.Application/Bridge/PersonnelGroupExcelExportService.cs",
     "journal": "src/AlTamam.Application/Bridge/ExportPublicationJournal.cs",
+    "lease": "src/AlTamam.Application/Bridge/ExportDatabaseLease.cs",
     "recovery": "src/AlTamam.Application/Bridge/ExportPublicationRecoveryReader.cs",
     "recoveryvm": "src/AlTamam.NativePresentation/NativeExportRecoveryViewModel.cs",
     "settingspage": "src/AlTamam.NativePresentation/NativePageViewModels.cs",
@@ -38,6 +39,16 @@ FILES = {
 TEXT = {k:(ROOT/p).read_text(encoding="utf-8") for k,p in FILES.items()}
 COMMAND = "python build/test-native-phase9-group-excel-contract.py"
 NEEDED = {
+    "lease": (
+        "private const long LeaseOffset = 1L << 50",
+        "OperatingSystem.IsWindows()",
+        "DriveType.Fixed",
+        "FileAttributes.ReparsePoint",
+        "FileMode.Open, FileAccess.ReadWrite",
+        "FileShare.ReadWrite, 1, FileOptions.None",
+        "handle.Lock(LeaseOffset, 1)",
+        "Interlocked.Exchange(ref _handle, null)?.Dispose()",
+    ),
     "recoveryvmtests": (
         "Every_recovery_observation_has_distinct_nonmutating_guidance",
         "Active_observation_is_not_a_recovery_approval_and_is_session_bound",
@@ -112,6 +123,9 @@ NEEDED = {
         "Path.GetFullPath(path)",
     ),
     "journal": (
+        "_lease = ExportDatabaseLease.Acquire(database.DatabasePath, ct)",
+        "_lease is null || _registered",
+        "_lease?.Dispose()",
         "ConcurrentDictionary<string, string> ActiveOperations",
         "ActiveOperations.TryAdd(Id, Path.GetFullPath(database.DatabasePath))",
         "ActiveOperations.TryRemove(Id, out _)",
@@ -130,6 +144,7 @@ NEEDED = {
         "if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)",
     ),
     "individual": (
+        "journal.AcquireLease(ct)",
         "using var journal = new ExportPublicationJournal(database, \"nativeIndividual\");",
         "await journal.BeginAsync(destination, fingerprint, ct)",
         "await journal.PrepareAsync(temporary, ct)",
@@ -171,6 +186,8 @@ NEEDED = {
         "ReportWorkbookCommit.TryDeleteMatchingFile(publication.Path,publication.Hash)",
     ),
     "personneltests": (
+        "NativeExportLeaseRejectsBothAuditedWritersWithoutChangingEvidence",
+        "NativeExportLeaseDoesNotCreateMissingDatabaseAndAllowsDistinctFiles",
         "NativeRecoveryReadbackDiscardsChangedEvidenceBeforeReturning",
         "NativeExportIntentTransactionFaultsPreservePriorFilesAndNeverCommitPartialAudit",
         "CREATE TRIGGER TestRejectNativeIntent BEFORE INSERT ON AppSettings",
@@ -203,6 +220,7 @@ NEEDED = {
         "if (!IsSafeDirectory(folder,_db.DatabasePath,out _))",
     ),
     "source": (
+        "journal.AcquireLease(ct)",
         "using var journal = new ExportPublicationJournal(database, \"nativeGroup\");",
         "await journal.BeginAsync(file, expectedFingerprint, ct)",
         "await journal.PrepareAsync(partial, ct)",
@@ -541,6 +559,21 @@ if __name__ == "__main__":
         ("recovery","audit == (reader.GetInt64(1) != 0)"),
         ("recovery","string.Equals(record, current, StringComparison.Ordinal)"),
         ("personneltests","NativeRecoveryReadbackDiscardsChangedEvidenceBeforeReturning"),
+        ("lease","private const long LeaseOffset = 1L << 50"),
+        ("lease","OperatingSystem.IsWindows()"),
+        ("lease","DriveType.Fixed"),
+        ("lease","FileAttributes.ReparsePoint"),
+        ("lease","FileMode.Open, FileAccess.ReadWrite"),
+        ("lease","FileShare.ReadWrite, 1, FileOptions.None"),
+        ("lease","handle.Lock(LeaseOffset, 1)"),
+        ("lease","Interlocked.Exchange(ref _handle, null)?.Dispose()"),
+        ("journal","_lease = ExportDatabaseLease.Acquire(database.DatabasePath, ct)"),
+        ("journal","_lease is null || _registered"),
+        ("journal","_lease?.Dispose()"),
+        ("source","journal.AcquireLease(ct)"),
+        ("individual","journal.AcquireLease(ct)"),
+        ("personneltests","NativeExportLeaseRejectsBothAuditedWritersWithoutChangingEvidence"),
+        ("personneltests","NativeExportLeaseDoesNotCreateMissingDatabaseAndAllowsDistinctFiles"),
         ("recovery","initial.Role != UserRole.GeneralAdministration"),
         ("recovery","live.SessionNonce != initial.SessionNonce"),
         ("recovery","await Authorize().ConfigureAwait(false);"),

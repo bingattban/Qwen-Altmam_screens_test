@@ -22,6 +22,13 @@ internal sealed class ExportPublicationJournal(AlTamamDbContext database, string
     private static StringComparison DatabasePathComparison => OperatingSystem.IsWindows()
         ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     private bool _registered, _disposed;
+    private ExportDatabaseLease? _lease;
+
+    internal void AcquireLease(CancellationToken ct)
+    {
+        if (_disposed || _lease is not null) throw new InvalidOperationException("Invalid export lease lifecycle.");
+        _lease = ExportDatabaseLease.Acquire(database.DatabasePath, ct);
+    }
 
     internal static HashSet<string> CaptureActiveIds(AlTamamDbContext db)
     {
@@ -43,6 +50,8 @@ internal sealed class ExportPublicationJournal(AlTamamDbContext database, string
             ActiveOperations.TryRemove(Id, out _);
             _registered = false;
         }
+        _lease?.Dispose();
+        _lease = null;
     }
     internal string Id { get; } = Guid.NewGuid().ToString("N");
     private string Key => Prefix + Id;
@@ -51,7 +60,7 @@ internal sealed class ExportPublicationJournal(AlTamamDbContext database, string
 
     internal async Task BeginAsync(string destination, string fingerprint, CancellationToken ct)
     {
-        if (_disposed || _registered || _record is not null || mode is not ("nativeGroup" or "nativeIndividual") ||
+        if (_disposed || _lease is null || _registered || _record is not null || mode is not ("nativeGroup" or "nativeIndividual") ||
             fingerprint.Length != 64 || fingerprint.Any(c => !char.IsAsciiHexDigit(c)) ||
             !Path.IsPathFullyQualified(destination) ||
             !string.Equals(Path.GetExtension(destination), ".xlsx", StringComparison.OrdinalIgnoreCase) ||

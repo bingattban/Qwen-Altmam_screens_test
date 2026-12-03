@@ -921,6 +921,89 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
         Assert.True(_db.HasValidIntegrity());
     }
 
+    [Fact]
+    public async Task NativeExportLeaseRejectsBothAuditedWritersWithoutChangingEvidence()
+    {
+        var individual=new PersonnelIndividualExcelExportService(_db);
+        var group=new PersonnelGroupExcelExportService(_db);
+        var individualRequest=NativeIndividualRequest();
+        var groupRequest=new JsonObject
+        {
+            ["personIds"]=new JsonArray("TST-XLSX-OLD","TST-XLSX-NEW"),
+            ["dateFrom"]="2026-09-01",["dateTo"]="2026-10-31",
+            ["siteId"]="",["statusId"]="",["movementType"]=0
+        };
+        var ct=CancellationToken.None;
+        var ip=await individual.PreviewAsync(individualRequest,_=>Task.CompletedTask,ct);
+        var gp=await group.PreviewAsync(groupRequest,ct);
+        Assert.True(ip.Success,ip.UserMessage);
+        Assert.True(gp.Success,gp.UserMessage);
+        string ih=Assert.IsType<JsonObject>(ip.Data)["fingerprint"]!.GetValue<string>();
+        string gh=Assert.IsType<JsonObject>(gp.Data)["fingerprint"]!.GetValue<string>();
+        var prior=await individual.ExportAuditedAsync(individualRequest,ih,_=>Task.FromResult(Actor),ct);
+        Assert.True(prior.Success,prior.UserMessage);
+        string priorPath=File(Assert.IsType<JsonObject>(prior.Data));
+        byte[] priorBytes=await System.IO.File.ReadAllBytesAsync(priorPath);
+
+        using var connection=_db.CreateOpenConnection();
+        using var query=connection.CreateCommand();
+        async Task<string[]> Hashes()
+        {
+            query.CommandText="SELECT EventHash FROM AuditEvents ORDER BY rowid;";
+            var result=new List<string>();
+            using var rows=await query.ExecuteReaderAsync();
+            while(await rows.ReadAsync())result.Add(rows.GetString(0));
+            return result.ToArray();
+        }
+        string[] before=await Hashes();
+        using (var lease=ExportDatabaseLease.Acquire(_db.DatabasePath,ct))
+        {
+            Assert.Throws<IOException>(()=>ExportDatabaseLease.Acquire(_db.DatabasePath,ct));
+            Assert.ThrowsAny<OperationCanceledException>(()=>
+                ExportDatabaseLease.Acquire(_db.DatabasePath,new CancellationToken(true)));
+            Assert.False((await individual.ExportAuditedAsync(individualRequest,ih,_=>Task.FromResult(Actor),ct)).Success);
+            Assert.False((await group.ExportAuditedAsync(groupRequest,gh,_=>Task.FromResult(Actor),ct)).Success);
+            Assert.Equal(before,await Hashes());
+            Assert.Equal(new[]{priorPath},Directory.GetFiles(_folder));
+            Assert.Equal(priorBytes,await System.IO.File.ReadAllBytesAsync(priorPath));
+            query.CommandText="SELECT COUNT(*) FROM AppSettings WHERE SettingKey LIKE 'NativeExportIntent:%';";
+            Assert.Equal(0L,Convert.ToInt64(await query.ExecuteScalarAsync()));
+        }
+        // Close and reacquire without thread affinity; a fresh preview/export still works.
+        var again=await group.PreviewAsync(groupRequest,ct);
+        Assert.True(again.Success,again.UserMessage);
+        var next=await group.ExportAuditedAsync(groupRequest,
+            Assert.IsType<JsonObject>(again.Data)["fingerprint"]!.GetValue<string>(),
+            _=>Task.FromResult(Actor),ct);
+        Assert.True(next.Success,next.UserMessage);
+        var after=await Hashes();
+        Assert.Equal(before.Length+1,after.Length);
+        Assert.Equal(before,after.Take(before.Length).ToArray());
+        Assert.Equal(priorBytes,await System.IO.File.ReadAllBytesAsync(priorPath));
+        Assert.Equal(2,Directory.GetFiles(_folder).Length);
+        Assert.True(_db.HasValidIntegrity());
+    }
+
+    [Fact]
+    public void NativeExportLeaseDoesNotCreateMissingDatabaseAndAllowsDistinctFiles()
+    {
+        string separate=Path.Combine(_folder,"separate-lock-fixture.db");
+        string missing=Path.Combine(_folder,"missing-lock-fixture.db");
+        Assert.ThrowsAny<IOException>(()=>ExportDatabaseLease.Acquire(missing,CancellationToken.None));
+        Assert.False(System.IO.File.Exists(missing));
+        byte[] fixture=[1,2,3,4];
+        System.IO.File.WriteAllBytes(separate,fixture);
+        try
+        {
+            using(var primary=ExportDatabaseLease.Acquire(_db.DatabasePath,CancellationToken.None))
+            using(var other=ExportDatabaseLease.Acquire(separate,CancellationToken.None))
+                Assert.Throws<IOException>(()=>ExportDatabaseLease.Acquire(separate,CancellationToken.None));
+            using(var reacquired=ExportDatabaseLease.Acquire(separate,CancellationToken.None)){}
+            Assert.Equal(fixture,System.IO.File.ReadAllBytes(separate));
+        }
+        finally { System.IO.File.Delete(separate); }
+    }
+
     public Task DisposeAsync()=>Task.CompletedTask;
     public void Dispose()
     {

@@ -79,6 +79,13 @@ public sealed class PersonnelIndividualExcelExportService(AlTamamDbContext datab
         }
 
         using var journal = new ExportPublicationJournal(database, "nativeIndividual");
+        try { journal.AcquireLease(ct); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or NotSupportedException or System.Security.SecurityException)
+        {
+            return BridgeHelpers.Error(BridgeErrorCodes.ExcelExportFailed,
+                "تعذر حجز قاعدة البيانات للتصدير الآمن؛ قد تكون هناك عملية أخرى أو وحدة تخزين غير مدعومة. أعد المعاينة بعد التحقق.");
+        }
         return await ExportCoreAsync(request, expectedFingerprint, Authorize, ct,
             async (receipt, publicationHash, token) =>
             {
