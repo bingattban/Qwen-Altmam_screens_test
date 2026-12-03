@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using AlTamam.Application.Bridge;
 using AlTamam.Contracts.Bridge;
@@ -20,6 +21,48 @@ internal static class ExportCrashProbe
     private const string Ready = "EXPORT CRASH CHILD READY:";
     private static readonly BridgePrincipal Actor = new("CRASH-FIXTURE-ACTOR","crash-fixture",
         UserRole.GeneralAdministration, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+
+    // Test-only Windows hard-link fixture; do not open SQLCipher through the
+    // alias (SQLite sidecar paths would differ). Exercise only the OS lease.
+    [DllImport("kernel32.dll", EntryPoint="CreateHardLinkW", CharSet=CharSet.Unicode,
+        ExactSpelling=true, SetLastError=true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateHardLink(string linkName,string existingName,IntPtr securityAttributes);
+
+    private static string HardLinkPath(string root)=>Path.Combine(root,"data","fixture-alias.db");
+
+    private static string[] LeaseAliases(string root)=>[
+        Path.Combine(root,"data","FIXTURE.DB"),
+        Path.Combine(root,"data","..","data","fixture.db"),
+        HardLinkPath(root)
+    ];
+
+    private static void RequireAliasesBlocked(string root,CancellationToken ct)
+    {
+        foreach(string alias in LeaseAliases(root))
+        {
+            // Only ERROR_LOCK_VIOLATION is evidence of genuine contention;
+            // a missing alias or access-denied error must fail this test.
+            bool locked=false;
+            try
+            {
+                using var unexpected=ExportDatabaseLease.Acquire(alias,ct);
+            }
+            catch(IOException ex) when((ex.HResult & 0xffff)==33)
+            {
+                locked=true;
+            }
+            Require(locked,"same-file alias rejected with ERROR_LOCK_VIOLATION");
+        }
+    }
+
+    private static void RequireAliasesReacquirable(string root,CancellationToken ct)
+    {
+        foreach(string alias in LeaseAliases(root))
+        {
+            using var lease=ExportDatabaseLease.Acquire(alias,ct);
+        }
+    }
 
     private static void Require(bool condition, string stage)
     {
@@ -100,6 +143,11 @@ internal static class ExportCrashProbe
                     ["filePath"]!.GetValue<string>();
                 priorHash=SHA256.HashData(await File.ReadAllBytesAsync(priorPath));
             }
+            // Establish all aliases before any child owns a handle, and prove
+            // each is usable without contention. Never create another SQLite DB.
+            Require(CreateHardLink(HardLinkPath(root),Path.Combine(root,"data","fixture.db"),IntPtr.Zero),
+                "create genuine NTFS hard-link fixture (Win32 "+Marshal.GetLastWin32Error()+")");
+            RequireAliasesReacquirable(root,CancellationToken.None);
             string[] before=await ReadAuditHashesAsync(root,key);
             Require(before.Length>0,"prior audit exists");
 
@@ -206,6 +254,8 @@ internal static class ExportCrashProbe
         Require(!holder.HasExited,"independent holder still alive");
         var before=await CaptureAsync(root,key,ct);
         Require(before.Intents.Length>0,"holder has durable intent");
+        RequireAliasesBlocked(root,ct);
+        RequireSameEvidence(before,await CaptureAsync(root,key,ct),"alias contenders preserved exact evidence");
         using var db=Open(root,key);
         var individual=new PersonnelIndividualExcelExportService(db);
         var group=new PersonnelGroupExcelExportService(db);
@@ -249,6 +299,8 @@ internal static class ExportCrashProbe
             RequireSameEvidence(before,await CaptureAsync(root,key,ct),"reacquisition alone preserved exact evidence");
         }
         RequireSameEvidence(before,await CaptureAsync(root,key,ct),"lease release preserved exact evidence");
+        RequireAliasesReacquirable(root,ct);
+        RequireSameEvidence(before,await CaptureAsync(root,key,ct),"alias reacquisition preserved exact evidence");
     }
 
     internal static async Task RunChildAsync(string stage)

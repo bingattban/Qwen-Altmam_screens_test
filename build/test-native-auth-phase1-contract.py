@@ -742,6 +742,18 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "e.FullName.EndsWith(\".xml\"))==(groupHolder?4:9)", "Native group holder acceptance evidence missing")
     require("windows_probe", "await ExportCrashProbe.RunChildAsync(\"group-writing\");", "Native group holder acceptance evidence missing")
     require("windows_probe", "await ExportCrashProbe.RunChildAsync(\"group-published\");", "Native group holder acceptance evidence missing")
+    require("crash_probe", "EntryPoint=\"CreateHardLinkW\"", "Native file alias acceptance evidence missing")
+    require("crash_probe", "Require(CreateHardLink(HardLinkPath(root),Path.Combine(root,\"data\",\"fixture.db\"),IntPtr.Zero),", "Native file alias acceptance evidence missing")
+    require("crash_probe", "Path.Combine(root,\"data\",\"FIXTURE.DB\")", "Native file alias acceptance evidence missing")
+    require("crash_probe", "Path.Combine(root,\"data\",\"..\",\"data\",\"fixture.db\")", "Native file alias acceptance evidence missing")
+    require("crash_probe", "using var unexpected=ExportDatabaseLease.Acquire(alias,ct);", "Native file alias acceptance evidence missing")
+    require("crash_probe", "catch(IOException ex) when((ex.HResult & 0xffff)==33)", "Native file alias acceptance evidence missing")
+    require("crash_probe", "Require(locked,\"same-file alias rejected with ERROR_LOCK_VIOLATION\");", "Native file alias acceptance evidence missing")
+    require("crash_probe", "RequireAliasesReacquirable(root,CancellationToken.None);", "Native file alias acceptance evidence missing")
+    require("crash_probe", "RequireAliasesBlocked(root,ct);", "Native file alias acceptance evidence missing")
+    require("crash_probe", "alias contenders preserved exact evidence", "Native file alias acceptance evidence missing")
+    require("crash_probe", "RequireAliasesReacquirable(root,ct);", "Native file alias acceptance evidence missing")
+    require("crash_probe", "alias reacquisition preserved exact evidence", "Native file alias acceptance evidence missing")
     require("crash_probe", "Require(db.HasValidIntegrity()", "Native crash acceptance evidence missing")
     require("crash_probe", "SequenceEqual(before)", "Native crash acceptance evidence missing")
     require("crash_probe", "ExportRecoveryObservation.WritingEvidence", "Native crash acceptance evidence missing")
@@ -1076,6 +1088,18 @@ if __name__ == "__main__":
         ("crash_probe", "e.FullName.EndsWith(\".xml\"))==(groupHolder?4:9)"),
         ("windows_probe", "await ExportCrashProbe.RunChildAsync(\"group-writing\");"),
         ("windows_probe", "await ExportCrashProbe.RunChildAsync(\"group-published\");"),
+        ("crash_probe", "EntryPoint=\"CreateHardLinkW\""),
+        ("crash_probe", "Require(CreateHardLink(HardLinkPath(root),Path.Combine(root,\"data\",\"fixture.db\"),IntPtr.Zero),"),
+        ("crash_probe", "Path.Combine(root,\"data\",\"FIXTURE.DB\")"),
+        ("crash_probe", "Path.Combine(root,\"data\",\"..\",\"data\",\"fixture.db\")"),
+        ("crash_probe", "using var unexpected=ExportDatabaseLease.Acquire(alias,ct);"),
+        ("crash_probe", "catch(IOException ex) when((ex.HResult & 0xffff)==33)"),
+        ("crash_probe", "Require(locked,\"same-file alias rejected with ERROR_LOCK_VIOLATION\");"),
+        ("crash_probe", "RequireAliasesReacquirable(root,CancellationToken.None);"),
+        ("crash_probe", "RequireAliasesBlocked(root,ct);"),
+        ("crash_probe", "alias contenders preserved exact evidence"),
+        ("crash_probe", "RequireAliasesReacquirable(root,ct);"),
+        ("crash_probe", "alias reacquisition preserved exact evidence"),
         ("crash_probe", "Require(db.HasValidIntegrity()"),
         ("crash_probe", "SequenceEqual(before)"),
         ("crash_probe", "ExportRecoveryObservation.WritingEvidence"),
