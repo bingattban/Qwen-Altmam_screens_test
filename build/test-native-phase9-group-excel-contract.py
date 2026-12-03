@@ -367,8 +367,29 @@ FORBIDDEN = {
     "source": ("INSERT INTO", "UPDATE Persons SET", "DELETE FROM AttendanceRecords", "File.Delete(file)"),
     "commit": ("File.Delete(destination)",),
 }
+RECOVERY_GUIDANCE_ERROR = "settingstemplate: recovery row must render ReviewGuidance through an actual TextBlock.Text binding"
+WPF_NS = "{http://schemas.microsoft.com/winfx/2006/xaml/presentation}"
+
+def check_recovery_guidance_binding(source):
+    try:
+        root = ElementTree.fromstring(source)
+    except ElementTree.ParseError:
+        return False
+    controls = [node for node in root.iter(WPF_NS + "ItemsControl")
+                if node.get("ItemsSource") == "{Binding ExportRecovery.Rows}"]
+    if len(controls) != 1:
+        return False
+    templates = controls[0].findall(
+        f"./{WPF_NS}ItemsControl.ItemTemplate/{WPF_NS}DataTemplate")
+    if len(templates) != 1:
+        return False
+    return sum(node.get("Text") == "{Binding ReviewGuidance}"
+               for node in templates[0].iter(WPF_NS + "TextBlock")) == 1
+
 def check(data):
     errors=[]
+    if not check_recovery_guidance_binding(data["settingstemplate"]):
+        errors.append(RECOVERY_GUIDANCE_ERROR)
     for key, terms in NEEDED.items():
         for term in terms:
             if term not in data[key]:
@@ -430,6 +451,25 @@ if __name__ == "__main__":
     bad=check(TEXT)
     if bad:
         raise SystemExit("NATIVE GROUP EXCEL CONTRACT FAIL:\n"+"\n".join(bad))
+    # A literal in a comment, a different property, or a different row cannot satisfy the UI contract.
+    binding = 'Text="{Binding ReviewGuidance}"'
+    row_control = '<ItemsControl ItemsSource="{Binding ExportRecovery.Rows}">'
+    original = TEXT["settingstemplate"]
+    if original.count(binding) != 1 or original.count(row_control) != 1:
+        raise SystemExit("Recovery guidance regression fixture must locate exactly one binding and row control")
+    without_binding = original.replace(binding, 'Text=""')
+    for label, source in (
+        ("comment only", original.replace('<TextBlock ' + binding,
+            '<!-- Binding ReviewGuidance --><TextBlock Text=""')),
+        ("wrong property", original.replace(binding, 'Text="" Tag="{Binding ReviewGuidance}"')),
+        ("outside recovery row", without_binding.replace(row_control,
+            '<TextBlock Text="{Binding ReviewGuidance}"/>' + row_control)),
+    ):
+        if source == original or "Binding ReviewGuidance" not in source:
+            raise SystemExit(f"Invalid recovery guidance negative fixture: {label}")
+        mutated = dict(TEXT, settingstemplate=source)
+        if RECOVERY_GUIDANCE_ERROR not in check(mutated):
+            raise SystemExit(f"Recovery guidance structural mutation unexpectedly passed: {label}")
     for key,term in (
         ("source","publicationHash = ReportWorkbookCommit.VerifyFlushAndMove(partial, file, ct);"),
         ("source","CryptographicOperations.FixedTimeEquals(publicationHash, actualHash)"),
