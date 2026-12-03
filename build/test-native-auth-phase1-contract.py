@@ -721,6 +721,18 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "Require(ready && !child.HasExited", "Native crash acceptance evidence missing")
     require("crash_probe", "await service.ExportAuditedAsync(Request(),fingerprint,Resolve,CancellationToken.None);", "Native crash acceptance evidence missing")
     require("crash_probe", "await Task.Delay(Timeout.Infinite,ct);", "Native crash acceptance evidence missing")
+    require("crash_probe", "await VerifyContendersBlockedAsync(root,key,child,timeout.Token);", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "await VerifyReacquisitionIsNonmutatingAsync(root,key,timeout.Token);", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "independent individual contender rejected by database lease", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "independent group contender rejected by database lease", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "individual contender preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "group contender preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "holder remained alive through both rejections", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "using(var lease=ExportDatabaseLease.Acquire(db.DatabasePath,ct))", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "reacquisition alone preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "lease release preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "before.Intents.SequenceEqual(after.Intents)", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "before.Files.SequenceEqual(after.Files) && before.Audits.SequenceEqual(after.Audits)", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "Require(db.HasValidIntegrity()", "Native crash acceptance evidence missing")
     require("crash_probe", "SequenceEqual(before)", "Native crash acceptance evidence missing")
     require("crash_probe", "ExportRecoveryObservation.WritingEvidence", "Native crash acceptance evidence missing")
@@ -1009,6 +1021,18 @@ if __name__ == "__main__":
         ("crash_probe", "Require(ready && !child.HasExited"),
         ("crash_probe", "await service.ExportAuditedAsync(Request(),fingerprint,Resolve,CancellationToken.None);"),
         ("crash_probe", "await Task.Delay(Timeout.Infinite,ct);"),
+        ("crash_probe", "await VerifyContendersBlockedAsync(root,key,child,timeout.Token);"),
+        ("crash_probe", "await VerifyReacquisitionIsNonmutatingAsync(root,key,timeout.Token);"),
+        ("crash_probe", "independent individual contender rejected by database lease"),
+        ("crash_probe", "independent group contender rejected by database lease"),
+        ("crash_probe", "individual contender preserved exact evidence"),
+        ("crash_probe", "group contender preserved exact evidence"),
+        ("crash_probe", "holder remained alive through both rejections"),
+        ("crash_probe", "using(var lease=ExportDatabaseLease.Acquire(db.DatabasePath,ct))"),
+        ("crash_probe", "reacquisition alone preserved exact evidence"),
+        ("crash_probe", "lease release preserved exact evidence"),
+        ("crash_probe", "before.Intents.SequenceEqual(after.Intents)"),
+        ("crash_probe", "before.Files.SequenceEqual(after.Files) && before.Audits.SequenceEqual(after.Audits)"),
         ("crash_probe", "Require(db.HasValidIntegrity()"),
         ("crash_probe", "SequenceEqual(before)"),
         ("crash_probe", "ExportRecoveryObservation.WritingEvidence"),

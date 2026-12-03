@@ -142,9 +142,11 @@ internal static class ExportCrashProbe
                 if(line==Ready+stage){ready=true;break;}
             }
             Require(ready && !child.HasExited,"child reached exact interruption boundary");
+            await VerifyContendersBlockedAsync(root,key,child,timeout.Token);
             child.Kill(entireProcessTree:true);
             await child.WaitForExitAsync(timeout.Token);
             Require(child.ExitCode!=0,"child terminated abnormally");
+            await VerifyReacquisitionIsNonmutatingAsync(root,key,timeout.Token);
         }
         finally
         {
@@ -156,6 +158,82 @@ internal static class ExportCrashProbe
             // Drain stderr without echoing synthetic credentials or paths.
             await errors.WaitAsync(TimeSpan.FromSeconds(10));
         }
+    }
+
+    // Capture exact retained evidence, file bytes and the immutable audit
+    // chain independently while the child is paused or has exited.
+    private sealed record Evidence(string[] Intents, string[] Files, string[] Audits);
+
+    private static async Task<Evidence> CaptureAsync(string root,string key,CancellationToken ct)
+    {
+        using var db=Open(root,key);
+        using var connection=db.CreateOpenConnection();
+        using var command=connection.CreateCommand();
+        command.CommandText="SELECT SettingKey,SettingValue,UpdatedAtUtc FROM AppSettings WHERE substr(SettingKey,1,length('NativeExportIntent:'))='NativeExportIntent:' ORDER BY SettingKey;";
+        var intents=new List<string>();
+        using(var rows=await command.ExecuteReaderAsync(ct))
+            while(await rows.ReadAsync(ct))
+                intents.Add(new JsonArray(rows.GetString(0),rows.GetString(1),rows.GetString(2)).ToJsonString());
+        var files=new List<string>();
+        foreach(string path in Directory.GetFiles(Path.Combine(root,"reports")).OrderBy(x=>x,StringComparer.Ordinal))
+            files.Add(Path.GetFileName(path)+":"+Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(path,ct))));
+        return new Evidence(intents.ToArray(),files.ToArray(),await ReadAuditHashesAsync(root,key));
+    }
+
+    private static void RequireSameEvidence(Evidence before,Evidence after,string stage)
+    {
+        Require(before.Intents.SequenceEqual(after.Intents) &&
+            before.Files.SequenceEqual(after.Files) && before.Audits.SequenceEqual(after.Audits),stage);
+    }
+
+    private static async Task VerifyContendersBlockedAsync(string root,string key,Process holder,CancellationToken ct)
+    {
+        Require(!holder.HasExited,"independent holder still alive");
+        var before=await CaptureAsync(root,key,ct);
+        Require(before.Intents.Length>0,"holder has durable intent");
+        using var db=Open(root,key);
+        var individual=new PersonnelIndividualExcelExportService(db);
+        var group=new PersonnelGroupExcelExportService(db);
+        var groupRequest=new JsonObject
+        {
+            ["personIds"]=new JsonArray("PER-CRASH-FIXTURE"),
+            ["dateFrom"]="2026-10-01",["dateTo"]="2026-10-31",
+            ["siteId"]="",["statusId"]="",["movementType"]=0
+        };
+        string individualFingerprint=await PreviewAsync(individual,ct);
+        var groupPreview=await group.PreviewAsync(groupRequest,ct);
+        Require(groupPreview.Success,"contending group preview valid");
+        string groupFingerprint=(groupPreview.Data as JsonObject ??
+            throw new InvalidOperationException("Group preview is not JSON"))["fingerprint"]!.GetValue<string>();
+        // The real audited services must reject because of the common lease,
+        // not an unrelated invalid request, missing folder or denied principal.
+        var individualResult=await individual.ExportAuditedAsync(Request(),individualFingerprint,
+            _=>Task.FromResult(Actor),ct);
+        Require(!individualResult.Success &&
+            individualResult.UserMessage.Contains("تعذر حجز قاعدة البيانات للتصدير الآمن",StringComparison.Ordinal),
+            "independent individual contender rejected by database lease");
+        RequireSameEvidence(before,await CaptureAsync(root,key,ct),"individual contender preserved exact evidence");
+        var groupResult=await group.ExportAuditedAsync(groupRequest,groupFingerprint,
+            _=>Task.FromResult(Actor),ct);
+        Require(!groupResult.Success &&
+            groupResult.UserMessage.Contains("تعذر حجز قاعدة البيانات للتصدير الآمن",StringComparison.Ordinal),
+            "independent group contender rejected by database lease");
+        RequireSameEvidence(before,await CaptureAsync(root,key,ct),"group contender preserved exact evidence");
+        Require(!holder.HasExited,"holder remained alive through both rejections");
+    }
+
+    private static async Task VerifyReacquisitionIsNonmutatingAsync(string root,string key,CancellationToken ct)
+    {
+        var before=await CaptureAsync(root,key,ct);
+        Require(before.Intents.Length>0,"retained evidence after process death");
+        using var db=Open(root,key);
+        using(var lease=ExportDatabaseLease.Acquire(db.DatabasePath,ct))
+        {
+            // No mutating reconciliation service exists yet. Acquiring the
+            // primitive alone must preserve all evidence and audit rows.
+            RequireSameEvidence(before,await CaptureAsync(root,key,ct),"reacquisition alone preserved exact evidence");
+        }
+        RequireSameEvidence(before,await CaptureAsync(root,key,ct),"lease release preserved exact evidence");
     }
 
     internal static async Task RunChildAsync(string stage)
