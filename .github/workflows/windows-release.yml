@@ -674,6 +674,27 @@ jobs:
               if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains($mixedMarker)) {
                 throw "Mixed architecture lease probe failed: $errors"
               }
+              # Audited mixed-bitness crash fixture: both publication boundaries
+              # and both contender services; one holder mode per direction.
+              $auditedMarker = if ($env:RUNTIME -eq 'win-x86') { 'NATIVE MIXED AUDITED PASS: parent=32 holder=64 mode=group' } else { 'NATIVE MIXED AUDITED PASS: parent=64 holder=32 mode=individual' }
+              $stdout = Join-Path $probe 'mixed-audited.stdout.txt'
+              $stderr = Join-Path $probe 'mixed-audited.stderr.txt'
+              $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--export-mixed-audited' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (-not $process.WaitForExit(240000)) {
+                try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+                finally {
+                  foreach ($log in @($stdout, $stderr)) {
+                    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
+                  }
+                }
+                throw 'Mixed audited export probe timed out after 240 seconds'
+              }
+              $output = Get-Content -LiteralPath $stdout -Raw
+              $errors = Get-Content -LiteralPath $stderr -Raw
+              Write-Host $output
+              if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains($auditedMarker)) {
+                throw "Mixed audited export probe failed: $errors"
+              }
             }
             elseif ($env:NATIVE_SCENARIO -eq 'movements') {
               # Fresh SQLCipher fixture with real prior workbooks and movement chain.
