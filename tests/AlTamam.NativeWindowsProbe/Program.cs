@@ -58,6 +58,14 @@ internal static class Program
                 {
                     await ExportCrashProbe.RunAsync();
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--export-crash-individual" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunFixtureAsync(groupHolder:false);
+                }
+                else if (startup.Args.SequenceEqual(new[] { "--export-crash-group" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunFixtureAsync(groupHolder:true);
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--export-crash-child-writing" }, StringComparer.Ordinal))
                 {
                     await ExportCrashProbe.RunChildAsync("writing");
@@ -65,6 +73,14 @@ internal static class Program
                 else if (startup.Args.SequenceEqual(new[] { "--export-crash-child-published" }, StringComparer.Ordinal))
                 {
                     await ExportCrashProbe.RunChildAsync("published");
+                }
+                else if (startup.Args.SequenceEqual(new[] { "--export-crash-child-group-writing" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunChildAsync("group-writing");
+                }
+                else if (startup.Args.SequenceEqual(new[] { "--export-crash-child-group-published" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunChildAsync("group-published");
                 }
                 else if (startup.Args.Length == 0)
                 {
