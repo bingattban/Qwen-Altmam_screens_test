@@ -21,6 +21,7 @@ SOURCES = {
     "group_view": "src/AlTamam.NativeDesktop/Views/NativePersonnelGroupReportView.xaml",
     "admin_vm": "src/AlTamam.NativePresentation/AdministrationPageViewModel.cs",
     "windows_probe": "tests/AlTamam.NativeWindowsProbe/Program.cs",
+    "crash_probe": "tests/AlTamam.NativeWindowsProbe/ExportCrashProbe.cs",
     "native_app": "src/AlTamam.NativeDesktop/App.xaml.cs",
     "backend": "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs",
     "vm": "src/AlTamam.NativePresentation/NativeShellViewModel.cs",
@@ -713,6 +714,26 @@ def check(files: dict[str, str]) -> list[str]:
         problems.append("Grouped readback must return actual comparison result")
     if files["release"].find("-ArgumentList '--return'") < files["release"].find('throw "Native bulk attendance probe failed: $errors"'):
         problems.append("Return scenario branch must retain existing bulk evidence checks")
+    require("crash_probe", "await KillAtBoundaryAsync(root,key,\"writing\");", "Native crash acceptance evidence missing")
+    require("crash_probe", "await KillAtBoundaryAsync(root,key,\"published\");", "Native crash acceptance evidence missing")
+    require("crash_probe", "child.Kill(entireProcessTree:true);", "Native crash acceptance evidence missing")
+    require("crash_probe", "await child.WaitForExitAsync(timeout.Token);", "Native crash acceptance evidence missing")
+    require("crash_probe", "Require(ready && !child.HasExited", "Native crash acceptance evidence missing")
+    require("crash_probe", "await service.ExportAuditedAsync(Request(),fingerprint,Resolve,CancellationToken.None);", "Native crash acceptance evidence missing")
+    require("crash_probe", "await Task.Delay(Timeout.Infinite,ct);", "Native crash acceptance evidence missing")
+    require("crash_probe", "Require(db.HasValidIntegrity()", "Native crash acceptance evidence missing")
+    require("crash_probe", "SequenceEqual(before)", "Native crash acceptance evidence missing")
+    require("crash_probe", "ExportRecoveryObservation.WritingEvidence", "Native crash acceptance evidence missing")
+    require("crash_probe", "ExportRecoveryObservation.MatchingPublication", "Native crash acceptance evidence missing")
+    require("crash_probe", "==record[\"sha256\"]!.GetValue<string>()", "Native crash acceptance evidence missing")
+    require("crash_probe", "NATIVE EXPORT CRASH PROBE PASS: killed child writing and published evidence verified", "Native crash acceptance evidence missing")
+    require("windows_probe", "await ExportCrashProbe.RunAsync();", "Native crash acceptance evidence missing")
+    require("windows_probe", "await ExportCrashProbe.RunChildAsync(\"writing\");", "Native crash acceptance evidence missing")
+    require("windows_probe", "await ExportCrashProbe.RunChildAsync(\"published\");", "Native crash acceptance evidence missing")
+    require("release", "-ArgumentList '--export-crash'", "Native crash acceptance evidence missing")
+    require("release", "$process.WaitForExit(240000)", "Native crash acceptance evidence missing")
+    require("release", "Native export crash probe failed: $errors", "Native crash acceptance evidence missing")
+    require("release", "NATIVE EXPORT CRASH PROBE PASS: killed child writing and published evidence verified", "Native crash acceptance evidence missing")
     release = files["release"]
     native = release.split("  native-acceptance:\n", 1)[-1].split("  package:\n", 1)[0]
     package = release.split("  package:\n", 1)[-1].split("  package-acceptance:\n", 1)[0]
@@ -720,7 +741,7 @@ def check(files: dict[str, str]) -> list[str]:
         "  native-acceptance:\n",
         "scenario: [primary, bulk, movements, return]",
         "NATIVE_SCENARIO: ${{ matrix.scenario }}",
-        "runtime: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '[\"win-x86\",\"win-x64\"]' || '[\"win-x86\"]') }}",
+        "runtime: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '[\"win-x86\",\"win-x64\"]' || '[\"win-x86\"]') }}",
         "if ($env:NATIVE_SCENARIO -eq 'primary') {",
         "elseif ($env:NATIVE_SCENARIO -eq 'bulk') {",
         "elseif ($env:NATIVE_SCENARIO -eq 'movements') {",
@@ -981,6 +1002,26 @@ if __name__ == "__main__":
         ("release", "NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified"),
         ("release", "NATIVE RETURN PROBE PASS: original identity and historical records"),
         ("release", "-ArgumentList '--return'"),
+        ("crash_probe", "await KillAtBoundaryAsync(root,key,\"writing\");"),
+        ("crash_probe", "await KillAtBoundaryAsync(root,key,\"published\");"),
+        ("crash_probe", "child.Kill(entireProcessTree:true);"),
+        ("crash_probe", "await child.WaitForExitAsync(timeout.Token);"),
+        ("crash_probe", "Require(ready && !child.HasExited"),
+        ("crash_probe", "await service.ExportAuditedAsync(Request(),fingerprint,Resolve,CancellationToken.None);"),
+        ("crash_probe", "await Task.Delay(Timeout.Infinite,ct);"),
+        ("crash_probe", "Require(db.HasValidIntegrity()"),
+        ("crash_probe", "SequenceEqual(before)"),
+        ("crash_probe", "ExportRecoveryObservation.WritingEvidence"),
+        ("crash_probe", "ExportRecoveryObservation.MatchingPublication"),
+        ("crash_probe", "==record[\"sha256\"]!.GetValue<string>()"),
+        ("crash_probe", "NATIVE EXPORT CRASH PROBE PASS: killed child writing and published evidence verified"),
+        ("windows_probe", "await ExportCrashProbe.RunAsync();"),
+        ("windows_probe", "await ExportCrashProbe.RunChildAsync(\"writing\");"),
+        ("windows_probe", "await ExportCrashProbe.RunChildAsync(\"published\");"),
+        ("release", "-ArgumentList '--export-crash'"),
+        ("release", "$process.WaitForExit(240000)"),
+        ("release", "Native export crash probe failed: $errors"),
+        ("release", "NATIVE EXPORT CRASH PROBE PASS: killed child writing and published evidence verified"),
         ("release", "$process.WaitForExit(420000)"),
         ("release", "Native isolated return probe timed out after 420 seconds; see last stage above"),
         ("windows_probe", "private static async Task<bool> CountsMatchAsync("),

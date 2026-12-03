@@ -1,8 +1,9 @@
 name: Windows Release Packages (Phase 15)
 
-# Every PR and main push runs the full tests, then produces a development x86 Portable ZIP.
-# Explicit full dispatch or a v* tag produces all four packages and requires all four
-# genuine acceptance jobs and independent SHA-256 evidence. Development is NOT release evidence.
+# Every PR runs all tests, then builds all four unsigned CI candidates and verifies
+# each package and its independent SHA-256 evidence before merge. Main pushes use
+# development x86 Portable; explicit full dispatch or a v* tag also builds all four.
+# Development and PR candidates are NOT final release or owner acceptance evidence.
 # Publishing a GitHub Release is intentionally NOT done here: 15.08 requires the
 # explicit owner approval under Phase 15.08; this workflow only uploads CI
 # artifacts for review. No code signing occurs unless the owner provisions the
@@ -42,7 +43,7 @@ env:
   DOTNET_NOLOGO: 'true'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   CONFIGURATION: Release
-  BUILD_MODE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && 'full' || 'development' }}
+  BUILD_MODE: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && 'full' || 'development' }}
   RELEASE_VERSION: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full' && inputs.version) || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('0.0.{0}-ci', github.run_number)) }}
   # PR builds test github.sha (synthetic merge ref), but record the source PR head independently.
   ALTAMAM_SOURCE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -520,7 +521,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runtime: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '["win-x86","win-x64"]' || '["win-x86"]') }}
+        runtime: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '["win-x86","win-x64"]' || '["win-x86"]') }}
         scenario: [primary, bulk, movements, return]
     env:
       RUNTIME: ${{ matrix.runtime }}
@@ -610,6 +611,25 @@ jobs:
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified')) {
                 throw "Native bulk attendance probe failed: $errors"
               }
+              # Independent child-process crash fixture; no production failpoints.
+              $stdout = Join-Path $probe 'crash.stdout.txt'
+              $stderr = Join-Path $probe 'crash.stderr.txt'
+              $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--export-crash' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (-not $process.WaitForExit(240000)) {
+                try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+                finally {
+                  foreach ($log in @($stdout, $stderr)) {
+                    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
+                  }
+                }
+                throw 'Native export crash probe timed out after 240 seconds'
+              }
+              $output = Get-Content -LiteralPath $stdout -Raw
+              $errors = Get-Content -LiteralPath $stderr -Raw
+              Write-Host $output
+              if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('NATIVE EXPORT CRASH PROBE PASS: killed child writing and published evidence verified')) {
+                throw "Native export crash probe failed: $errors"
+              }
             }
             elseif ($env:NATIVE_SCENARIO -eq 'movements') {
               # Fresh SQLCipher fixture with real prior workbooks and movement chain.
@@ -688,7 +708,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '[{"arch":"Windows-32bit","runtime":"win-x86"},{"arch":"Windows-64bit","runtime":"win-x64"}]' || '[{"arch":"Windows-32bit","runtime":"win-x86"}]') }}
+        include: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '[{"arch":"Windows-32bit","runtime":"win-x86"},{"arch":"Windows-64bit","runtime":"win-x64"}]' || '[{"arch":"Windows-32bit","runtime":"win-x86"}]') }}
     env:
       # win-x86 is the .NET runtime identifier for REAL 32-bit Windows.
       # Customer-facing package names are ONLY Windows-32bit / Windows-64bit.
@@ -935,7 +955,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '[{"arch":"Windows-32bit","mode":"Portable"},{"arch":"Windows-32bit","mode":"Installer"},{"arch":"Windows-64bit","mode":"Portable"},{"arch":"Windows-64bit","mode":"Installer"}]' || '[{"arch":"Windows-32bit","mode":"Portable"}]') }}
+        include: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')) && '[{"arch":"Windows-32bit","mode":"Portable"},{"arch":"Windows-32bit","mode":"Installer"},{"arch":"Windows-64bit","mode":"Portable"},{"arch":"Windows-64bit","mode":"Installer"}]' || '[{"arch":"Windows-32bit","mode":"Portable"}]') }}
     env:
       RUNTIME: ${{ matrix.arch == 'Windows-32bit' && 'win-x86' || 'win-x64' }}
     steps:

@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FULL = "(github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')"
+MANUAL_FULL = "(github.event_name == 'workflow_dispatch' && inputs.build_mode == 'full') || startsWith(github.ref, 'refs/tags/v')"
+FULL = "github.event_name == 'pull_request' || " + MANUAL_FULL
 ARCHS = [{"arch":"Windows-32bit","runtime":"win-x86"}, {"arch":"Windows-64bit","runtime":"win-x64"}]
 ACCEPTANCE = [{"arch":a["arch"],"mode":m} for a in ARCHS for m in ("Portable","Installer")]
 COMMIT = "a" * 40
@@ -62,7 +63,10 @@ class BuildModes(unittest.TestCase):
         audit=job(release,"handover-evidence")
         self.assertIn("if: env.BUILD_MODE == 'full'",step(audit,"Independently hash four actual binaries"))
         self.assertIn("if: env.BUILD_MODE == 'development'",step(audit,"Independently verify development ZIP"))
-        self.assertIn("if: "+FULL,job(release,"clean-windows-acceptance"))
+        self.assertIn("if: "+MANUAL_FULL+"\n",job(release,"clean-windows-acceptance"))
+        self.assertNotIn("pull_request",job(release,"clean-windows-acceptance").split("name:",1)[0])
+        self.assertIn("github.event_name != 'pull_request'",step(package,"Optional signing"))
+        self.assertIn("github.event_name != 'pull_request'",step(package,"Sign compiled Windows Installer"))
         self.assertIn("BLOCKED: no Windows-UI acceptance tests",job(release,"clean-windows-acceptance"))
         acceptance=job(release,"package-acceptance")
         self.assertIn("if: env.BUILD_MODE == 'full'",step(acceptance,"Download full Installer"))

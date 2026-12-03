@@ -54,6 +54,18 @@ internal static class Program
                     await RunArchivedReturnAsync(app);
                     Console.WriteLine("NATIVE RETURN PROBE PASS: original identity and historical records");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--export-crash" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunAsync();
+                }
+                else if (startup.Args.SequenceEqual(new[] { "--export-crash-child-writing" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunChildAsync("writing");
+                }
+                else if (startup.Args.SequenceEqual(new[] { "--export-crash-child-published" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunChildAsync("published");
+                }
                 else if (startup.Args.Length == 0)
                 {
                     await RunAsync(app);
