@@ -754,6 +754,18 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "alias contenders preserved exact evidence", "Native file alias acceptance evidence missing")
     require("crash_probe", "RequireAliasesReacquirable(root,ct);", "Native file alias acceptance evidence missing")
     require("crash_probe", "alias reacquisition preserved exact evidence", "Native file alias acceptance evidence missing")
+    require("crash_probe", "await VerifyUnsafeLeasePathsAsync(root,key);", "Native lease unsafe path/access acceptance missing")
+    require("crash_probe", "Arguments=$\"/d /c mklink /J \\\"{junction}\\\" \\\"{data}\\\"\"", "Native lease unsafe path/access acceptance missing")
+    require("crash_probe", "(File.GetAttributes(junction)&FileAttributes.ReparsePoint)!=0", "Native lease unsafe path/access acceptance missing")
+    require("crash_probe", "using var unexpected=ExportDatabaseLease.Acquire(redirected,ct);", "Native lease unsafe path/access acceptance missing")
+    require("crash_probe", "catch(IOException ex) when(ex.Message==\"Reparse paths are not supported for export exclusion.\")", "Native lease unsafe path/access acceptance missing")
+    require("crash_probe", "Require(reparseRejected,\"database reparse ancestor rejected explicitly while idle\");", "Native lease unsafe path/access acceptance missing")
+    require("crash_probe", "Directory.Delete(junction,recursive:false)", "Native lease unsafe path/access acceptance missing")
+    require("crash_probe", "new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)", "Native lease unsafe path/access acceptance missing")
+    require("crash_probe", "catch(IOException ex) when((ex.HResult&0xffff)==32)", "Native lease unsafe path/access acceptance missing")
+    require("crash_probe", "Require(sharingRejected,\"incompatible database handle rejected with ERROR_SHARING_VIOLATION\");", "Native lease unsafe path/access acceptance missing")
+    require("crash_probe", "using(var recovered=ExportDatabaseLease.Acquire(path,ct))", "Native lease unsafe path/access acceptance missing")
+    require("crash_probe", "unsupported paths and unavailable handles preserve exact evidence", "Native lease unsafe path/access acceptance missing")
     require("crash_probe", "Require(db.HasValidIntegrity()", "Native crash acceptance evidence missing")
     require("crash_probe", "SequenceEqual(before)", "Native crash acceptance evidence missing")
     require("crash_probe", "ExportRecoveryObservation.WritingEvidence", "Native crash acceptance evidence missing")
@@ -1100,6 +1112,18 @@ if __name__ == "__main__":
         ("crash_probe", "alias contenders preserved exact evidence"),
         ("crash_probe", "RequireAliasesReacquirable(root,ct);"),
         ("crash_probe", "alias reacquisition preserved exact evidence"),
+        ("crash_probe", "await VerifyUnsafeLeasePathsAsync(root,key);"),
+        ("crash_probe", "Arguments=$\"/d /c mklink /J \\\"{junction}\\\" \\\"{data}\\\"\""),
+        ("crash_probe", "(File.GetAttributes(junction)&FileAttributes.ReparsePoint)!=0"),
+        ("crash_probe", "using var unexpected=ExportDatabaseLease.Acquire(redirected,ct);"),
+        ("crash_probe", "catch(IOException ex) when(ex.Message==\"Reparse paths are not supported for export exclusion.\")"),
+        ("crash_probe", "Require(reparseRejected,\"database reparse ancestor rejected explicitly while idle\");"),
+        ("crash_probe", "Directory.Delete(junction,recursive:false)"),
+        ("crash_probe", "new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)"),
+        ("crash_probe", "catch(IOException ex) when((ex.HResult&0xffff)==32)"),
+        ("crash_probe", "Require(sharingRejected,\"incompatible database handle rejected with ERROR_SHARING_VIOLATION\");"),
+        ("crash_probe", "using(var recovered=ExportDatabaseLease.Acquire(path,ct))"),
+        ("crash_probe", "unsupported paths and unavailable handles preserve exact evidence"),
         ("crash_probe", "Require(db.HasValidIntegrity()"),
         ("crash_probe", "SequenceEqual(before)"),
         ("crash_probe", "ExportRecoveryObservation.WritingEvidence"),
