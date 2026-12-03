@@ -777,6 +777,27 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "original database DACL restored exactly", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial and lease retry preserve database bytes", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial preserves exact export evidence", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "internal static async Task RunMixedLeaseAsync()", "Mixed architecture lease acceptance missing")
+    require("crash_probe", "start.ArgumentList.Add(\"--export-mixed-lease-child\");", "Mixed architecture lease acceptance missing")
+    require("crash_probe", "ready==\"MIXED LEASE CHILD READY:\"+childBits && !child.HasExited", "Mixed architecture lease acceptance missing")
+    require("crash_probe", "mixed architecture canonical ERROR_LOCK_VIOLATION", "Mixed architecture lease acceptance missing")
+    require("crash_probe", "mixed architecture contention preserves evidence", "Mixed architecture lease acceptance missing")
+    require("crash_probe", "opposite holder terminated abnormally", "Mixed architecture lease acceptance missing")
+    require("crash_probe", "mixed architecture reacquisition preserves evidence", "Mixed architecture lease acceptance missing")
+    require("crash_probe", "mixed architecture preserves exact database bytes", "Mixed architecture lease acceptance missing")
+    require("crash_probe", "mixed architecture SQLCipher integrity", "Mixed architecture lease acceptance missing")
+    require("crash_probe", "if(stage==\"mixed-lease\")", "Mixed architecture lease acceptance missing")
+    require("crash_probe", "Console.WriteLine(\"MIXED LEASE CHILD READY:\"+(Environment.Is64BitProcess?\"64\":\"32\"));", "Mixed architecture lease acceptance missing")
+    require("windows_probe", "await ExportCrashProbe.RunMixedLeaseAsync();", "Mixed architecture lease acceptance missing")
+    require("windows_probe", "await ExportCrashProbe.RunChildAsync(\"mixed-lease\");", "Mixed architecture lease acceptance missing")
+    require("release", "$oppositeRuntime = if ($env:RUNTIME -eq 'win-x86') { 'win-x64' } else { 'win-x86' }", "Mixed architecture lease acceptance missing")
+    require("release", "-r $oppositeRuntime --self-contained true", "Mixed architecture lease acceptance missing")
+    require("release", "-ArgumentList '--export-mixed-lease'", "Mixed architecture lease acceptance missing")
+    require("release", "NATIVE MIXED LEASE PASS: parent=32 holder=64", "Mixed architecture lease acceptance missing")
+    require("release", "NATIVE MIXED LEASE PASS: parent=64 holder=32", "Mixed architecture lease acceptance missing")
+    require("release", "$process.WaitForExit(120000)", "Mixed architecture lease acceptance missing")
+    require("release", "-not $output.Contains($mixedMarker)", "Mixed architecture lease acceptance missing")
+    require("release", "throw \"Mixed architecture lease probe failed: $errors\"", "Mixed architecture lease acceptance missing")
     require("crash_probe", "baseline.SetAccessRuleProtection(isProtected:true,preserveInheritance:false);", "Native lease DACL denial acceptance missing")
     require("crash_probe", "baseline.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,AccessControlType.Allow));", "Native lease DACL denial acceptance missing")
     require("crash_probe", "file.SetAccessControl(baseline);", "Native lease DACL denial acceptance missing")
@@ -1156,6 +1177,27 @@ if __name__ == "__main__":
         ("crash_probe", "original database DACL restored exactly"),
         ("crash_probe", "ACL denial and lease retry preserve database bytes"),
         ("crash_probe", "ACL denial preserves exact export evidence"),
+        ("crash_probe", "internal static async Task RunMixedLeaseAsync()"),
+        ("crash_probe", "start.ArgumentList.Add(\"--export-mixed-lease-child\");"),
+        ("crash_probe", "ready==\"MIXED LEASE CHILD READY:\"+childBits && !child.HasExited"),
+        ("crash_probe", "mixed architecture canonical ERROR_LOCK_VIOLATION"),
+        ("crash_probe", "mixed architecture contention preserves evidence"),
+        ("crash_probe", "opposite holder terminated abnormally"),
+        ("crash_probe", "mixed architecture reacquisition preserves evidence"),
+        ("crash_probe", "mixed architecture preserves exact database bytes"),
+        ("crash_probe", "mixed architecture SQLCipher integrity"),
+        ("crash_probe", "if(stage==\"mixed-lease\")"),
+        ("crash_probe", "Console.WriteLine(\"MIXED LEASE CHILD READY:\"+(Environment.Is64BitProcess?\"64\":\"32\"));"),
+        ("windows_probe", "await ExportCrashProbe.RunMixedLeaseAsync();"),
+        ("windows_probe", "await ExportCrashProbe.RunChildAsync(\"mixed-lease\");"),
+        ("release", "$oppositeRuntime = if ($env:RUNTIME -eq 'win-x86') { 'win-x64' } else { 'win-x86' }"),
+        ("release", "-r $oppositeRuntime --self-contained true"),
+        ("release", "-ArgumentList '--export-mixed-lease'"),
+        ("release", "NATIVE MIXED LEASE PASS: parent=32 holder=64"),
+        ("release", "NATIVE MIXED LEASE PASS: parent=64 holder=32"),
+        ("release", "$process.WaitForExit(120000)"),
+        ("release", "-not $output.Contains($mixedMarker)"),
+        ("release", "throw \"Mixed architecture lease probe failed: $errors\""),
         ("crash_probe", "baseline.SetAccessRuleProtection(isProtected:true,preserveInheritance:false);"),
         ("crash_probe", "baseline.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,AccessControlType.Allow));"),
         ("crash_probe", "file.SetAccessControl(baseline);"),
