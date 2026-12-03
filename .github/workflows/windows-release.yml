@@ -649,6 +649,31 @@ jobs:
               if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('NATIVE GROUP HOLDER PROBE PASS')) {
                 throw "Native group export crash probe failed: $errors"
               }
+              # Both bitness directions use test executables only, never customer packages.
+              $opposite = Join-Path $probe 'opposite'
+              $oppositeRuntime = if ($env:RUNTIME -eq 'win-x86') { 'win-x64' } else { 'win-x86' }
+              $mixedMarker = if ($env:RUNTIME -eq 'win-x86') { 'NATIVE MIXED LEASE PASS: parent=32 holder=64' } else { 'NATIVE MIXED LEASE PASS: parent=64 holder=32' }
+              dotnet publish tests/AlTamam.NativeWindowsProbe/AlTamam.NativeWindowsProbe.csproj -c $env:CONFIGURATION -r $oppositeRuntime --self-contained true -p:PublishSingleFile=false -o $opposite
+              if ($LASTEXITCODE -ne 0) { throw 'Opposite native probe publish failed' }
+              $env:ALTAMAM_TEST_OPPOSITE_PROBE = Join-Path $opposite 'AlTamam.NativeWindowsProbe.exe'
+              $stdout = Join-Path $probe 'mixed-lease.stdout.txt'
+              $stderr = Join-Path $probe 'mixed-lease.stderr.txt'
+              $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--export-mixed-lease' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (-not $process.WaitForExit(120000)) {
+                try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+                finally {
+                  foreach ($log in @($stdout, $stderr)) {
+                    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
+                  }
+                }
+                throw 'Mixed architecture lease probe timed out after 120 seconds'
+              }
+              $output = Get-Content -LiteralPath $stdout -Raw
+              $errors = Get-Content -LiteralPath $stderr -Raw
+              Write-Host $output
+              if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains($mixedMarker)) {
+                throw "Mixed architecture lease probe failed: $errors"
+              }
             }
             elseif ($env:NATIVE_SCENARIO -eq 'movements') {
               # Fresh SQLCipher fixture with real prior workbooks and movement chain.
