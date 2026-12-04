@@ -22,6 +22,7 @@ SOURCES = {
     "admin_vm": "src/AlTamam.NativePresentation/AdministrationPageViewModel.cs",
     "windows_probe": "tests/AlTamam.NativeWindowsProbe/Program.cs",
     "crash_probe": "tests/AlTamam.NativeWindowsProbe/ExportCrashProbe.cs",
+    "fat32_fixture": "build/test-native-export-fat32-vhd.ps1",
     "native_app": "src/AlTamam.NativeDesktop/App.xaml.cs",
     "backend": "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs",
     "vm": "src/AlTamam.NativePresentation/NativeShellViewModel.cs",
@@ -777,6 +778,25 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "original database DACL restored exactly", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial and lease retry preserve database bytes", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial preserves exact export evidence", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "internal static async Task RunFat32StorageAsync()", "Real FAT32 storage acceptance missing")
+    require("crash_probe", "drive.DriveType==DriveType.Fixed && drive.DriveFormat==\"FAT32\"", "Real FAT32 storage acceptance missing")
+    require("crash_probe", "actual fixed FAT32 volume rejected by production lease", "Real FAT32 storage acceptance missing")
+    require("crash_probe", "FAT32 rejection preserves bytes", "Real FAT32 storage acceptance missing")
+    require("crash_probe", "byte[] after=await File.ReadAllBytesAsync(path,ct);", "FAT32 asynchronous readback evidence missing")
+    require("crash_probe", "Require(before.SequenceEqual(after),\"FAT32 rejection preserves bytes\");", "FAT32 asynchronous readback evidence missing")
+    require("crash_probe", "FAT32 rejection leaves no open handle", "Real FAT32 storage acceptance missing")
+    require("windows_probe", "await ExportCrashProbe.RunFat32StorageAsync();", "Real FAT32 storage acceptance missing")
+    require("release", "./build/test-native-export-fat32-vhd.ps1 -ProbeExe", "Real FAT32 storage acceptance missing")
+    require("fat32_fixture", "$env:RUNNER_ENVIRONMENT -ne 'github-hosted'", "Real FAT32 storage acceptance missing")
+    require("fat32_fixture", "$priorNumbers -contains $disk.Number -or $disk.IsBoot -or $disk.IsSystem", "Real FAT32 storage acceptance missing")
+    require("fat32_fixture", "$disk.PartitionStyle -ne 'RAW' -or $disk.BusType -ne 'File Backed Virtual' -or $disk.Size -ne 128MB", "Real FAT32 storage acceptance missing")
+    require("fat32_fixture", "$image | Get-Disk -ErrorAction Stop", "Real FAT32 storage acceptance missing")
+    require("fat32_fixture", "$partition.DiskNumber -ne $disk.Number", "Real FAT32 storage acceptance missing")
+    require("fat32_fixture", "$partition | Format-Volume -FileSystem FAT32", "Real FAT32 storage acceptance missing")
+    require("fat32_fixture", "$process.WaitForExit(60000)", "Real FAT32 storage acceptance missing")
+    require("fat32_fixture", "$process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('NATIVE FAT32 STORAGE PASS')", "Real FAT32 storage acceptance missing")
+    require("fat32_fixture", "Dismount-DiskImage -ImagePath $imagePath -ErrorAction Stop", "Real FAT32 storage acceptance missing")
+    require("fat32_fixture", "NATIVE FAT32 VHD CLEANUP PASS", "Real FAT32 storage acceptance missing")
     require("crash_probe", "await VerifyStorageBoundariesAsync(root,key);", "Storage boundary acceptance missing")
     require("crash_probe", "storage fixture resides on fixed NTFS", "Storage boundary acceptance missing")
     require("crash_probe", "string unc=@\"\\\\localhost\\\"+driveRoot[0]+@\"$\\\"+path[driveRoot.Length..];", "Storage boundary acceptance missing")
@@ -1219,6 +1239,25 @@ if __name__ == "__main__":
         ("crash_probe", "original database DACL restored exactly"),
         ("crash_probe", "ACL denial and lease retry preserve database bytes"),
         ("crash_probe", "ACL denial preserves exact export evidence"),
+        ("crash_probe", "internal static async Task RunFat32StorageAsync()"),
+        ("crash_probe", "drive.DriveType==DriveType.Fixed && drive.DriveFormat==\"FAT32\""),
+        ("crash_probe", "actual fixed FAT32 volume rejected by production lease"),
+        ("crash_probe", "FAT32 rejection preserves bytes"),
+        ("crash_probe", "byte[] after=await File.ReadAllBytesAsync(path,ct);"),
+        ("crash_probe", "Require(before.SequenceEqual(after),\"FAT32 rejection preserves bytes\");"),
+        ("crash_probe", "FAT32 rejection leaves no open handle"),
+        ("windows_probe", "await ExportCrashProbe.RunFat32StorageAsync();"),
+        ("release", "./build/test-native-export-fat32-vhd.ps1 -ProbeExe"),
+        ("fat32_fixture", "$env:RUNNER_ENVIRONMENT -ne 'github-hosted'"),
+        ("fat32_fixture", "$priorNumbers -contains $disk.Number -or $disk.IsBoot -or $disk.IsSystem"),
+        ("fat32_fixture", "$disk.PartitionStyle -ne 'RAW' -or $disk.BusType -ne 'File Backed Virtual' -or $disk.Size -ne 128MB"),
+        ("fat32_fixture", "$image | Get-Disk -ErrorAction Stop"),
+        ("fat32_fixture", "$partition.DiskNumber -ne $disk.Number"),
+        ("fat32_fixture", "$partition | Format-Volume -FileSystem FAT32"),
+        ("fat32_fixture", "$process.WaitForExit(60000)"),
+        ("fat32_fixture", "$process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('NATIVE FAT32 STORAGE PASS')"),
+        ("fat32_fixture", "Dismount-DiskImage -ImagePath $imagePath -ErrorAction Stop"),
+        ("fat32_fixture", "NATIVE FAT32 VHD CLEANUP PASS"),
         ("crash_probe", "await VerifyStorageBoundariesAsync(root,key);"),
         ("crash_probe", "storage fixture resides on fixed NTFS"),
         ("crash_probe", "string unc=@\"\\\\localhost\\\"+driveRoot[0]+@\"$\\\"+path[driveRoot.Length..];"),
