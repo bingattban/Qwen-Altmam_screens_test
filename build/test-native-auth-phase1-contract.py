@@ -732,6 +732,17 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "group contender preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "holder remained alive through both rejections", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "using(var lease=ExportDatabaseLease.Acquire(db.DatabasePath,ct))", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", "await VerifyLeasedRecoveryReadbackAsync(db,root,key,before,ct);", "Leased read-only recovery integration missing")
+    require("crash_probe", "leased recovery readback covers exact pending intents", "Leased read-only recovery integration missing")
+    require("crash_probe", "leased recovery matches each genuine interrupted operation", "Leased read-only recovery integration missing")
+    require("crash_probe", "leased recovery resolves principal repeatedly", "Leased read-only recovery integration missing")
+    require("crash_probe", "authorized leased recovery readback preserves evidence", "Leased read-only recovery integration missing")
+    require("crash_probe", "++replacedCalls>=calls?replacement:Actor", "Leased read-only recovery integration missing")
+    require("crash_probe", "leased recovery rejects late session replacement", "Leased read-only recovery integration missing")
+    require("crash_probe", "replaced leased recovery session preserves evidence", "Leased read-only recovery integration missing")
+    require("crash_probe", "leased recovery rejects cancelled readback", "Leased read-only recovery integration missing")
+    require("crash_probe", "cancelled leased recovery readback preserves evidence", "Leased read-only recovery integration missing")
+    require("crash_probe", "NATIVE LEASED RECOVERY READBACK PASS", "Leased read-only recovery integration missing")
     require("crash_probe", "reacquisition alone preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "lease release preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "before.Intents.SequenceEqual(after.Intents)", "Native cross-process exclusion acceptance evidence missing")
@@ -1243,6 +1254,17 @@ if __name__ == "__main__":
         ("crash_probe", "group contender preserved exact evidence"),
         ("crash_probe", "holder remained alive through both rejections"),
         ("crash_probe", "using(var lease=ExportDatabaseLease.Acquire(db.DatabasePath,ct))"),
+        ("crash_probe", "await VerifyLeasedRecoveryReadbackAsync(db,root,key,before,ct);"),
+        ("crash_probe", "leased recovery readback covers exact pending intents"),
+        ("crash_probe", "leased recovery matches each genuine interrupted operation"),
+        ("crash_probe", "leased recovery resolves principal repeatedly"),
+        ("crash_probe", "authorized leased recovery readback preserves evidence"),
+        ("crash_probe", "++replacedCalls>=calls?replacement:Actor"),
+        ("crash_probe", "leased recovery rejects late session replacement"),
+        ("crash_probe", "replaced leased recovery session preserves evidence"),
+        ("crash_probe", "leased recovery rejects cancelled readback"),
+        ("crash_probe", "cancelled leased recovery readback preserves evidence"),
+        ("crash_probe", "NATIVE LEASED RECOVERY READBACK PASS"),
         ("crash_probe", "reacquisition alone preserved exact evidence"),
         ("crash_probe", "lease release preserved exact evidence"),
         ("crash_probe", "before.Intents.SequenceEqual(after.Intents)"),
