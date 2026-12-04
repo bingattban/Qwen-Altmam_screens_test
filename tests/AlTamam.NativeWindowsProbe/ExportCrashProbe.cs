@@ -211,7 +211,9 @@ internal static class ExportCrashProbe
         catch(IOException ex) when(ex.Message=="Native export exclusion requires a fixed NTFS volume.")
         { rejected=true; }
         Require(rejected,"actual fixed FAT32 volume rejected by production lease");
-        Require(before.SequenceEqual(await File.ReadAllBytesAsync(path,ct)),"FAT32 rejection preserves bytes");
+        // Complete asynchronous IO before constructing any comparison span.
+        byte[] after=await File.ReadAllBytesAsync(path,ct);
+        Require(before.SequenceEqual(after),"FAT32 rejection preserves bytes");
         using(var reopened=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
             Require(reopened.Length==before.Length,"FAT32 rejection leaves no open handle");
         Console.WriteLine("NATIVE FAT32 STORAGE PASS");
