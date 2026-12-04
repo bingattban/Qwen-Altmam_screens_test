@@ -3221,3 +3221,7 @@ Base `9da942eeb81d0e96537be43c6c906370323a67ad`: PR #247 merged after exact-head
 ### S4b.3b.8c.6c — synchronize recovery contract and negative mutations
 
 Core 47410402818 failed in the Phase 9 group Excel static guard before compilation: the prior exact call signature lacked row.UpdatedAt. Synchronize both the required guard and its negative mutation with the new signature; explicitly require the timestamp in both SQL projections, captured row, revalidation signature and ordinal comparison, and anchor the new SQLCipher regression. Preserve all existing fail-closed checks. Reviewed direct and mutation literals against the changed reader and regression source; full Windows execution pending. No production change in this correction, no schema or packaging change.
+
+### S4b.3b.8c.6c — xUnit analyzer compilation correction
+
+Core 47412333361 and Release 47412333440 passed static preflight; all eight native WPF acceptance legs passed. Solution compilation failed with xUnit2031 at ExportRecoveryTimestampTests.cs:82 (Assert.Single over Where), with subsequent missing artifacts and cancelled Release shards. Use Assert.Single(collection, predicate), retaining the exact cardinality assertion and all timestamp, independent-row and fresh-readback checks. Require the corrected overload in the static contract and its negative mutation. TreatWarningsAsErrors and all analyzers, test filters, timeouts, package gates and production behavior remain unchanged. Windows CI pending; no tests bypassed.

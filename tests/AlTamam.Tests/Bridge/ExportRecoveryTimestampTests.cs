@@ -79,7 +79,7 @@ public sealed class ExportRecoveryTimestampTests
             Assert.Equal(2, stale.Items.Count);
             Assert.False(stale.MoreAvailable);
             Assert.Null(stale.NextCursor);
-            var changed = Assert.Single(stale.Items.Where(item => item.OperationId == id));
+            var changed = Assert.Single(stale.Items, item => item.OperationId == id);
             Assert.Equal(ExportRecoveryObservation.Unavailable, changed.Observation);
             Assert.Empty(changed.Mode);
             Assert.Empty(changed.FileName);

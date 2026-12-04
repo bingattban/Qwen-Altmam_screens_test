@@ -94,6 +94,7 @@ NEEDED = {
     "recoverytimestamp": (
         "Timestamp_only_change_after_observation_suppresses_stale_details",
         "UPDATE AppSettings SET UpdatedAtUtc=$after",
+        "Assert.Single(stale.Items, item => item.OperationId == id)",
         "Assert.Equal(ExportRecoveryObservation.Unavailable, changed.Observation);",
         "Assert.Empty(changed.Mode);",
         "Assert.Empty(changed.FileName);",
@@ -576,6 +577,7 @@ if __name__ == "__main__":
         ("recovery","s.UpdatedAtUtc"),
         ("recoverytimestamp","Timestamp_only_change_after_observation_suppresses_stale_details"),
         ("recoverytimestamp","UPDATE AppSettings SET UpdatedAtUtc=$after"),
+        ("recoverytimestamp","Assert.Single(stale.Items, item => item.OperationId == id)"),
         ("recoverytimestamp","Assert.Equal(ExportRecoveryObservation.Unavailable, changed.Observation);"),
         ("recoverytimestamp","Assert.Empty(changed.Mode);"),
         ("recoverytimestamp","Assert.Empty(changed.FileName);"),
