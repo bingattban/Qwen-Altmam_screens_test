@@ -219,6 +219,49 @@ internal static class ExportCrashProbe
         Console.WriteLine("NATIVE FAT32 STORAGE PASS");
     }
 
+    // Real NTFS VHD: positive admission, OS write protection, and recovery.
+    internal static async Task RunReadOnlyNtfsStorageAsync()
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        CancellationToken ct=timeout.Token;
+        string path=Environment.GetEnvironmentVariable("ALTAMAM_TEST_READONLY_NTFS_PATH")??"";
+        string mode=Environment.GetEnvironmentVariable("ALTAMAM_TEST_READONLY_NTFS_MODE")??"";
+        Require(mode is "writable" or "readonly" or "restored","valid NTFS fixture mode");
+        Require(Path.IsPathFullyQualified(path) && Path.GetFileName(path)=="altamam-readonly-ntfs-fixture.db" &&
+            File.Exists(path),"mounted NTFS fixture exists");
+        var drive=new DriveInfo(Path.GetPathRoot(path)!);
+        Require(drive.DriveType==DriveType.Fixed && drive.DriveFormat=="NTFS" &&
+            drive.VolumeLabel=="ALTAMAMRO","actual fixed NTFS test volume verified");
+        byte[] before=await File.ReadAllBytesAsync(path,ct);
+        Require(before.SequenceEqual(new byte[]{1,2,3,4,5,6,7,8}),"NTFS fixture sentinel");
+        if(mode=="readonly")
+        {
+            // Independent OS baseline: read/write open must really be denied,
+            // not merely the lease's own filesystem admission rule.
+            int osError=0;
+            try { using var direct=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite); }
+            catch(Exception ex) when((ex is IOException or UnauthorizedAccessException) && (ex.HResult&0xffff) is (5 or 19))
+            { osError=ex.HResult&0xffff; }
+            Require(osError!=0,"OS denies write access on read-only NTFS");
+            bool denied=false;
+            try { using var unexpected=ExportDatabaseLease.Acquire(path,ct); }
+            catch(Exception ex) when((ex is IOException or UnauthorizedAccessException) && (ex.HResult&0xffff)==osError)
+            { denied=true; }
+            Require(denied,"lease rejected with independently observed OS error");
+            using(var reopened=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None))
+                Require(reopened.Length==before.Length,"readonly rejection releases handle");
+        }
+        else
+        {
+            using(var accepted=ExportDatabaseLease.Acquire(path,ct)) { }
+            using(var reopened=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+                Require(reopened.Length==before.Length,"writable NTFS admission releases handle");
+        }
+        byte[] after=await File.ReadAllBytesAsync(path,ct);
+        Require(before.SequenceEqual(after),"NTFS fixture bytes preserved in every mode");
+        Console.WriteLine("NATIVE READONLY NTFS PASS: "+mode);
+    }
+
     // Change only the DACL of the parent-owned synthetic fixture, never production.
     private static async Task VerifyAclDenialAsync(string root,string key)
     {
