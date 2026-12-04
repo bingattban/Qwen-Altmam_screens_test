@@ -57,7 +57,7 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
         // A numeric rowid cursor works even when the stored key is malformed.
         // It is only a live traversal position, never a recovery authorization.
         var activeAtStart = ExportPublicationJournal.CaptureActiveIds(database);
-        var records = new List<(long RowId, string Key, string? Record, bool Audit)>();
+        var records = new List<(long RowId, string Key, string? Record, bool Audit, string UpdatedAt)>();
         using (var connection = database.CreateOpenConnection())
         using (var command = connection.CreateCommand())
         {
@@ -67,7 +67,8 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
                        EXISTS(SELECT 1 FROM AuditEvents a
                          WHERE a.OperationCode='PERSONNEL_EXCEL_EXPORT'
                            AND (a.TargetEntityId=substr(s.SettingKey,length($prefix)+1)
-                             OR a.CorrelationId=substr(s.SettingKey,length($prefix)+1)))
+                             OR a.CorrelationId=substr(s.SettingKey,length($prefix)+1))),
+                       s.UpdatedAtUtc
                 FROM AppSettings s
                 WHERE substr(s.SettingKey,1,length($prefix))=$prefix
                   AND ($after IS NULL OR s.rowid>$after)
@@ -79,7 +80,7 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
             using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
                 records.Add((reader.GetInt64(0), reader.GetString(1),
-                    reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3) != 0));
+                    reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3) != 0, reader.GetString(4)));
         }
 
         var items = new List<ExportRecoveryItem>();
@@ -103,7 +104,7 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
             await Authorize().ConfigureAwait(false);
             string currentFolder = await new OutputDirectorySettings(database).GetAsync(ct).ConfigureAwait(false);
             if (!string.Equals(configured, currentFolder, StringComparison.Ordinal) ||
-                !await EvidenceStillMatchesAsync(row.RowId, row.Key, row.Record, row.Audit, ct).ConfigureAwait(false))
+                !await EvidenceStillMatchesAsync(row.RowId, row.Key, row.Record, row.Audit, row.UpdatedAt, ct).ConfigureAwait(false))
                 observation = new(observation.OperationId, "", "", observation.OperationId.Length == 0
                     ? ExportRecoveryObservation.InvalidEvidence : ExportRecoveryObservation.Unavailable);
             if (Guid.TryParseExact(id, "N", out _) && ExportPublicationJournal.IsActive(database, id))
@@ -116,7 +117,7 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
             more ? records[PageLimit - 1].RowId : null);
     }
 
-    private async Task<bool> EvidenceStillMatchesAsync(long rowId, string key, string? record, bool audit, CancellationToken ct)
+    private async Task<bool> EvidenceStillMatchesAsync(long rowId, string key, string? record, bool audit, string updatedAt, CancellationToken ct)
     {
         using var connection = database.CreateOpenConnection();
         using var command = connection.CreateCommand();
@@ -125,7 +126,8 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
                    EXISTS(SELECT 1 FROM AuditEvents a
                      WHERE a.OperationCode='PERSONNEL_EXCEL_EXPORT'
                        AND (a.TargetEntityId=substr(s.SettingKey,length($prefix)+1)
-                         OR a.CorrelationId=substr(s.SettingKey,length($prefix)+1)))
+                         OR a.CorrelationId=substr(s.SettingKey,length($prefix)+1))),
+                   s.UpdatedAtUtc
             FROM AppSettings s WHERE s.rowid=$rowId AND s.SettingKey=$key;
             """;
         command.Parameters.AddWithValue("$prefix", ExportPublicationJournal.Prefix);
@@ -135,7 +137,8 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
         if (!await reader.ReadAsync(ct).ConfigureAwait(false)) return false;
         string? current = reader.IsDBNull(0) ? null : reader.GetString(0);
         return string.Equals(record, current, StringComparison.Ordinal) &&
-            audit == (reader.GetInt64(1) != 0);
+            audit == (reader.GetInt64(1) != 0) &&
+            string.Equals(updatedAt, reader.GetString(2), StringComparison.Ordinal);
     }
 
     private async Task<ExportRecoveryItem> ObserveAsync(string key, string? raw,
