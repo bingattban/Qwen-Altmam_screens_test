@@ -777,6 +777,19 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "original database DACL restored exactly", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial and lease retry preserve database bytes", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial preserves exact export evidence", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "internal static async Task RunMixedAuditedReverseAsync()", "Reverse mixed audited export acceptance missing")
+    require("crash_probe", "reverse mixed audited opposite probe exists", "Reverse mixed audited export acceptance missing")
+    require("crash_probe", "bool groupHolder=Environment.Is64BitProcess;", "Reverse mixed audited export acceptance missing")
+    require("crash_probe", "NATIVE MIXED AUDITED REVERSE PASS: parent=64 holder=32 mode=group", "Reverse mixed audited export acceptance missing")
+    require("crash_probe", "NATIVE MIXED AUDITED REVERSE PASS: parent=32 holder=64 mode=individual", "Reverse mixed audited export acceptance missing")
+    require("windows_probe", "startup.Args.SequenceEqual(new[] { \"--export-mixed-audited-reverse\" }, StringComparer.Ordinal)", "Reverse mixed audited export acceptance missing")
+    require("windows_probe", "await ExportCrashProbe.RunMixedAuditedReverseAsync();", "Reverse mixed audited export acceptance missing")
+    require("release", "-ArgumentList '--export-mixed-audited-reverse'", "Reverse mixed audited export acceptance missing")
+    require("release", "NATIVE MIXED AUDITED REVERSE PASS: parent=32 holder=64 mode=individual", "Reverse mixed audited export acceptance missing")
+    require("release", "NATIVE MIXED AUDITED REVERSE PASS: parent=64 holder=32 mode=group", "Reverse mixed audited export acceptance missing")
+    require("release", "Reverse mixed audited export probe timed out after 240 seconds", "Reverse mixed audited export acceptance missing")
+    require("release", "-not $output.Contains($reverseMarker)", "Reverse mixed audited export acceptance missing")
+    require("release", "throw \"Reverse mixed audited export probe failed: $errors\"", "Reverse mixed audited export acceptance missing")
     require("crash_probe", "internal static async Task RunMixedAuditedAsync()", "Mixed audited export acceptance missing")
     require("crash_probe", "bool groupHolder=!Environment.Is64BitProcess;", "Mixed audited export acceptance missing")
     require("crash_probe", "await RunFixtureAsync(groupHolder,opposite);", "Mixed audited export acceptance missing")
@@ -1192,6 +1205,19 @@ if __name__ == "__main__":
         ("crash_probe", "original database DACL restored exactly"),
         ("crash_probe", "ACL denial and lease retry preserve database bytes"),
         ("crash_probe", "ACL denial preserves exact export evidence"),
+        ("crash_probe", "internal static async Task RunMixedAuditedReverseAsync()"),
+        ("crash_probe", "reverse mixed audited opposite probe exists"),
+        ("crash_probe", "bool groupHolder=Environment.Is64BitProcess;"),
+        ("crash_probe", "NATIVE MIXED AUDITED REVERSE PASS: parent=64 holder=32 mode=group"),
+        ("crash_probe", "NATIVE MIXED AUDITED REVERSE PASS: parent=32 holder=64 mode=individual"),
+        ("windows_probe", "startup.Args.SequenceEqual(new[] { \"--export-mixed-audited-reverse\" }, StringComparer.Ordinal)"),
+        ("windows_probe", "await ExportCrashProbe.RunMixedAuditedReverseAsync();"),
+        ("release", "-ArgumentList '--export-mixed-audited-reverse'"),
+        ("release", "NATIVE MIXED AUDITED REVERSE PASS: parent=32 holder=64 mode=individual"),
+        ("release", "NATIVE MIXED AUDITED REVERSE PASS: parent=64 holder=32 mode=group"),
+        ("release", "Reverse mixed audited export probe timed out after 240 seconds"),
+        ("release", "-not $output.Contains($reverseMarker)"),
+        ("release", "throw \"Reverse mixed audited export probe failed: $errors\""),
         ("crash_probe", "internal static async Task RunMixedAuditedAsync()"),
         ("crash_probe", "bool groupHolder=!Environment.Is64BitProcess;"),
         ("crash_probe", "await RunFixtureAsync(groupHolder,opposite);"),
