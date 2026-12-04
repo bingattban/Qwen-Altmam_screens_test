@@ -782,6 +782,8 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "drive.DriveType==DriveType.Fixed && drive.DriveFormat==\"FAT32\"", "Real FAT32 storage acceptance missing")
     require("crash_probe", "actual fixed FAT32 volume rejected by production lease", "Real FAT32 storage acceptance missing")
     require("crash_probe", "FAT32 rejection preserves bytes", "Real FAT32 storage acceptance missing")
+    require("crash_probe", "byte[] after=await File.ReadAllBytesAsync(path,ct);", "FAT32 asynchronous readback evidence missing")
+    require("crash_probe", "Require(before.SequenceEqual(after),\"FAT32 rejection preserves bytes\");", "FAT32 asynchronous readback evidence missing")
     require("crash_probe", "FAT32 rejection leaves no open handle", "Real FAT32 storage acceptance missing")
     require("windows_probe", "await ExportCrashProbe.RunFat32StorageAsync();", "Real FAT32 storage acceptance missing")
     require("release", "./build/test-native-export-fat32-vhd.ps1 -ProbeExe", "Real FAT32 storage acceptance missing")
@@ -1241,6 +1243,8 @@ if __name__ == "__main__":
         ("crash_probe", "drive.DriveType==DriveType.Fixed && drive.DriveFormat==\"FAT32\""),
         ("crash_probe", "actual fixed FAT32 volume rejected by production lease"),
         ("crash_probe", "FAT32 rejection preserves bytes"),
+        ("crash_probe", "byte[] after=await File.ReadAllBytesAsync(path,ct);"),
+        ("crash_probe", "Require(before.SequenceEqual(after),\"FAT32 rejection preserves bytes\");"),
         ("crash_probe", "FAT32 rejection leaves no open handle"),
         ("windows_probe", "await ExportCrashProbe.RunFat32StorageAsync();"),
         ("release", "./build/test-native-export-fat32-vhd.ps1 -ProbeExe"),
