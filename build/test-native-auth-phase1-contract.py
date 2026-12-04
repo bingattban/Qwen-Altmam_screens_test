@@ -742,6 +742,20 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "replaced leased recovery session preserves evidence", "Leased read-only recovery integration missing")
     require("crash_probe", "leased recovery rejects cancelled readback", "Leased read-only recovery integration missing")
     require("crash_probe", "cancelled leased recovery readback preserves evidence", "Leased read-only recovery integration missing")
+    require("crash_probe", "await VerifyLeasedStaleEvidenceAsync(db,root,key,before,snapshot,ct);", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "synthetic changed intent differs from original", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "WHERE SettingKey=$key AND SettingValue=$expected AND UpdatedAtUtc=$timestamp;", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "synthetic intent exact compare-and-swap", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "if(++calls==3)", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "synthetic intent changed after observation", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "stale leased readback retains pagination shape", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "leased stale evidence suppresses filename and mode", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "leased stale evidence does not hide independent intents", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "stale readback preserves files audits and all unrelated intents", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "fresh leased readback accepts reobserved valid evidence", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "if(changedApplied) await ReplaceAsync(changed,original,CancellationToken.None);", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "leased stale fixture restores exact durable evidence", "Leased stale recovery evidence integration missing")
+    require("crash_probe", "NATIVE LEASED STALE EVIDENCE PASS", "Leased stale recovery evidence integration missing")
     require("crash_probe", "NATIVE LEASED RECOVERY READBACK PASS", "Leased read-only recovery integration missing")
     require("crash_probe", "reacquisition alone preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "lease release preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
@@ -1264,6 +1278,20 @@ if __name__ == "__main__":
         ("crash_probe", "replaced leased recovery session preserves evidence"),
         ("crash_probe", "leased recovery rejects cancelled readback"),
         ("crash_probe", "cancelled leased recovery readback preserves evidence"),
+        ("crash_probe", "await VerifyLeasedStaleEvidenceAsync(db,root,key,before,snapshot,ct);"),
+        ("crash_probe", "synthetic changed intent differs from original"),
+        ("crash_probe", "WHERE SettingKey=$key AND SettingValue=$expected AND UpdatedAtUtc=$timestamp;"),
+        ("crash_probe", "synthetic intent exact compare-and-swap"),
+        ("crash_probe", "if(++calls==3)"),
+        ("crash_probe", "synthetic intent changed after observation"),
+        ("crash_probe", "stale leased readback retains pagination shape"),
+        ("crash_probe", "leased stale evidence suppresses filename and mode"),
+        ("crash_probe", "leased stale evidence does not hide independent intents"),
+        ("crash_probe", "stale readback preserves files audits and all unrelated intents"),
+        ("crash_probe", "fresh leased readback accepts reobserved valid evidence"),
+        ("crash_probe", "if(changedApplied) await ReplaceAsync(changed,original,CancellationToken.None);"),
+        ("crash_probe", "leased stale fixture restores exact durable evidence"),
+        ("crash_probe", "NATIVE LEASED STALE EVIDENCE PASS"),
         ("crash_probe", "NATIVE LEASED RECOVERY READBACK PASS"),
         ("crash_probe", "reacquisition alone preserved exact evidence"),
         ("crash_probe", "lease release preserved exact evidence"),
