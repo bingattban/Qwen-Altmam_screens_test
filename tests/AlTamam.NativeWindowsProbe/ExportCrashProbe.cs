@@ -753,10 +753,71 @@ internal static class ExportCrashProbe
             // No mutating reconciliation service exists yet. Acquiring the
             // primitive alone must preserve all evidence and audit rows.
             RequireSameEvidence(before,await CaptureAsync(root,key,ct),"reacquisition alone preserved exact evidence");
+            await VerifyLeasedRecoveryReadbackAsync(db,root,key,before,ct);
         }
         RequireSameEvidence(before,await CaptureAsync(root,key,ct),"lease release preserved exact evidence");
         RequireAliasesReacquirable(root,ct);
         RequireSameEvidence(before,await CaptureAsync(root,key,ct),"alias reacquisition preserved exact evidence");
+    }
+
+    // Real reader integration under the reacquired lease; no writer or
+    // resolution approval is implied by successful readback.
+    private static async Task VerifyLeasedRecoveryReadbackAsync(AlTamamDbContext db,
+        string root,string key,Evidence before,CancellationToken ct)
+    {
+        var reader=new ExportPublicationRecoveryReader(db);
+        int calls=0;
+        var snapshot=await reader.ReadAsync(_=>
+        {
+            calls++;
+            return Task.FromResult(Actor);
+        },ct);
+        Require(!snapshot.MoreAvailable && snapshot.NextCursor is null &&
+            snapshot.Items.Count==before.Intents.Length,
+            "leased recovery readback covers exact pending intents");
+        foreach(string serialized in before.Intents)
+        {
+            var row=JsonNode.Parse(serialized)!.AsArray();
+            var record=JsonNode.Parse(row[1]!.GetValue<string>())!.AsObject();
+            string id=record["id"]!.GetValue<string>();
+            string mode=record["mode"]!.GetValue<string>();
+            string name=Path.GetFileName(record["destination"]!.GetValue<string>());
+            string state=record["state"]!.GetValue<string>();
+            Require(state is "writing" or "prepared","leased readback retained valid journal state");
+            var expected=state=="writing"?ExportRecoveryObservation.WritingEvidence:
+                ExportRecoveryObservation.MatchingPublication;
+            Require(snapshot.Items.Count(item=>item.OperationId==id && item.Mode==mode &&
+                item.FileName==name && item.Observation==expected)==1,
+                "leased recovery matches each genuine interrupted operation");
+        }
+        Require(calls>=2,"leased recovery resolves principal repeatedly");
+        RequireSameEvidence(before,await CaptureAsync(root,key,ct),
+            "authorized leased recovery readback preserves evidence");
+        // Replace the live session at the final authorization callback after
+        // inspection. The real reader must not expose even a valid snapshot.
+        var replacement=new BridgePrincipal(Actor.UserId,Actor.Username,Actor.Role,
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        int replacedCalls=0;
+        bool replacedDenied=false;
+        try
+        {
+            await reader.ReadAsync(_=>Task.FromResult(++replacedCalls>=calls?replacement:Actor),ct);
+        }
+        catch(UnauthorizedAccessException ex) when(ex.Message=="Export reconciliation principal changed.")
+        { replacedDenied=true; }
+        Require(replacedDenied && replacedCalls==calls,"leased recovery rejects late session replacement");
+        RequireSameEvidence(before,await CaptureAsync(root,key,ct),
+            "replaced leased recovery session preserves evidence");
+        using var cancelled=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cancelled.Cancel();
+        bool cancelledDenied=false;
+        try { await reader.ReadAsync(_=>Task.FromResult(Actor),cancelled.Token); }
+        catch(OperationCanceledException ex) when(ex.CancellationToken==cancelled.Token)
+        { cancelledDenied=true; }
+        Require(cancelledDenied,"leased recovery rejects cancelled readback");
+        RequireSameEvidence(before,await CaptureAsync(root,key,ct),
+            "cancelled leased recovery readback preserves evidence");
+        Console.WriteLine("NATIVE LEASED RECOVERY READBACK PASS");
     }
 
     internal static async Task RunChildAsync(string stage)
