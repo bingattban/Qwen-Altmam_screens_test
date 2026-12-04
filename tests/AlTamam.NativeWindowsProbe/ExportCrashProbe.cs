@@ -131,6 +131,68 @@ internal static class ExportCrashProbe
             "unsupported paths and unavailable handles preserve exact evidence");
     }
 
+    // Test path admission before opening any unsupported remote/device path.
+    // No share is contacted or created, and no physical disk is modified.
+    private static async Task VerifyStorageBoundariesAsync(string root,string key)
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct=timeout.Token;
+        string path=Path.Combine(root,"data","fixture.db");
+        var before=await CaptureAsync(root,key,ct);
+        byte[] hash=SHA256.HashData(await File.ReadAllBytesAsync(path,ct));
+        string driveRoot=Path.GetPathRoot(path)!;
+        var drive=new DriveInfo(driveRoot);
+        Require(drive.DriveType==DriveType.Fixed &&
+            string.Equals(drive.DriveFormat,"NTFS",StringComparison.OrdinalIgnoreCase),
+            "storage fixture resides on fixed NTFS");
+        // The UNC forms must be rejected before contacting any network share.
+        string unc=@"\\localhost\"+driveRoot[0]+@"$\"+path[driveRoot.Length..];
+        string extended=@"\\?\"+path;
+        string extendedUnc=@"\\?\UNC\"+unc[2..];
+        foreach(string unsupported in new[]{unc,extended,extendedUnc})
+        {
+            bool rejected=false;
+            try { using var unexpected=ExportDatabaseLease.Acquire(unsupported,ct); }
+            catch(IOException ex) when(ex.Message=="Native export exclusion requires a local database.")
+            { rejected=true; }
+            Require(rejected,"UNC and extended namespace rejected before opening");
+        }
+        string empty=Path.Combine(root,"data","empty-boundary.db");
+        string missing=Path.Combine(root,"data","missing-boundary.db");
+        Require(!File.Exists(empty) && !File.Exists(missing),"storage boundary files initially absent");
+        try
+        {
+            await File.WriteAllBytesAsync(empty,Array.Empty<byte>(),ct);
+            bool emptyRejected=false;
+            try { using var unexpected=ExportDatabaseLease.Acquire(empty,ct); }
+            catch(IOException ex) when(ex.Message=="Invalid database size for native export exclusion.")
+            { emptyRejected=true; }
+            Require(emptyRejected && new FileInfo(empty).Length==0,"zero-length database rejected without growth");
+            // Confirm the failure closed its handle; no deletion or replacement
+            // of the empty test file is allowed to conceal a leaked handle.
+            using(var reopened=new FileStream(empty,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+                Require(reopened.Length==0,"empty fixture failure releases handle");
+            bool missingRejected=false;
+            try { using var unexpected=ExportDatabaseLease.Acquire(missing,ct); }
+            catch(IOException) { missingRejected=true; }
+            Require(missingRejected && !File.Exists(missing),"missing database rejected without creating file");
+            using var cancelled=new CancellationTokenSource();
+            cancelled.Cancel();
+            bool cancellationObserved=false;
+            try { using var unexpected=ExportDatabaseLease.Acquire(path,cancelled.Token); }
+            catch(OperationCanceledException ex) when(ex.CancellationToken==cancelled.Token)
+            { cancellationObserved=true; }
+            Require(cancellationObserved,"pre-cancelled lease acquisition fails closed");
+            using(var recovered=ExportDatabaseLease.Acquire(path,ct)) { }
+            RequireAliasesReacquirable(root,ct);
+        }
+        finally { if(File.Exists(empty)) File.Delete(empty); }
+        Require(!File.Exists(missing),"missing fixture stays absent");
+        Require(SHA256.HashData(await File.ReadAllBytesAsync(path,ct)).SequenceEqual(hash),
+            "storage boundary rejection preserves original database bytes");
+        RequireSameEvidence(before,await CaptureAsync(root,key,ct),"storage boundary rejection preserves exact export evidence");
+    }
+
     // Change only the DACL of the parent-owned synthetic fixture, never production.
     private static async Task VerifyAclDenialAsync(string root,string key)
     {
@@ -365,6 +427,7 @@ internal static class ExportCrashProbe
                 "create genuine NTFS hard-link fixture (Win32 "+Marshal.GetLastWin32Error()+")");
             RequireAliasesReacquirable(root,CancellationToken.None);
             await VerifyUnsafeLeasePathsAsync(root,key);
+            await VerifyStorageBoundariesAsync(root,key);
             await VerifyAclDenialAsync(root,key);
             string[] before=await ReadAuditHashesAsync(root,key);
             Require(before.Length>0,"prior audit exists");
