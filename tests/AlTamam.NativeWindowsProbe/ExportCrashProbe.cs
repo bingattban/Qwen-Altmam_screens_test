@@ -298,6 +298,18 @@ internal static class ExportCrashProbe
             : "NATIVE MIXED AUDITED PASS: parent=32 holder=64 mode=group");
     }
 
+    // Complement the accepted mixed holder modes with their exact reverse.
+    internal static async Task RunMixedAuditedReverseAsync()
+    {
+        string opposite=Environment.GetEnvironmentVariable("ALTAMAM_TEST_OPPOSITE_PROBE")??"";
+        Require(Path.IsPathFullyQualified(opposite) && File.Exists(opposite),"reverse mixed audited opposite probe exists");
+        bool groupHolder=Environment.Is64BitProcess;
+        await RunFixtureAsync(groupHolder,opposite);
+        Console.WriteLine(Environment.Is64BitProcess
+            ? "NATIVE MIXED AUDITED REVERSE PASS: parent=64 holder=32 mode=group"
+            : "NATIVE MIXED AUDITED REVERSE PASS: parent=32 holder=64 mode=individual");
+    }
+
     internal static async Task RunFixtureAsync(bool groupHolder,string? opposite=null)
     {
         Console.WriteLine($"NATIVE CRASH STAGE: {DateTimeOffset.UtcNow:O} fixture {(groupHolder?"group":"individual")} started");
