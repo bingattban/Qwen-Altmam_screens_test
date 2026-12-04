@@ -239,14 +239,26 @@ internal static class ExportCrashProbe
             // Independent OS baseline: read/write open must really be denied,
             // not merely the lease's own filesystem admission rule.
             int osError=0;
-            try { using var direct=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite); }
-            catch(Exception ex) when((ex is IOException or UnauthorizedAccessException) && (ex.HResult&0xffff) is (5 or 19))
-            { osError=ex.HResult&0xffff; }
+            try
+            {
+                using var direct=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite);
+                Console.WriteLine("READONLY NTFS OS OPEN: unexpectedly succeeded");
+            }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+            {
+                osError=ex.HResult&0xffff;
+                Console.WriteLine("READONLY NTFS OS OPEN: error="+osError);
+                Require(osError is (5 or 19),"expected access denied or write-protect OS error");
+            }
             Require(osError!=0,"OS denies write access on read-only NTFS");
             bool denied=false;
             try { using var unexpected=ExportDatabaseLease.Acquire(path,ct); }
-            catch(Exception ex) when((ex is IOException or UnauthorizedAccessException) && (ex.HResult&0xffff)==osError)
-            { denied=true; }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+            {
+                int leaseError=ex.HResult&0xffff;
+                Console.WriteLine("READONLY NTFS LEASE: error="+leaseError);
+                denied=leaseError==osError;
+            }
             Require(denied,"lease rejected with independently observed OS error");
             using(var reopened=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None))
                 Require(reopened.Length==before.Length,"readonly rejection releases handle");
