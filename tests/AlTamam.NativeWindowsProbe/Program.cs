@@ -98,6 +98,10 @@ internal static class Program
                 {
                     await ExportCrashProbe.RunMixedAuditedReverseAsync();
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--export-fat32-storage" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunFat32StorageAsync();
+                }
                 else if (startup.Args.Length == 0)
                 {
                     await RunAsync(app);
