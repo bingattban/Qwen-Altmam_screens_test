@@ -777,6 +777,20 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "original database DACL restored exactly", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial and lease retry preserve database bytes", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial preserves exact export evidence", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "await VerifyStorageBoundariesAsync(root,key);", "Storage boundary acceptance missing")
+    require("crash_probe", "storage fixture resides on fixed NTFS", "Storage boundary acceptance missing")
+    require("crash_probe", "string unc=@\"\\\\localhost\\\"+driveRoot[0]+@\"$\\\"+path[driveRoot.Length..];", "Storage boundary acceptance missing")
+    require("crash_probe", "string extended=@\"\\\\?\\\"+path;", "Storage boundary acceptance missing")
+    require("crash_probe", "string extendedUnc=@\"\\\\?\\UNC\\\"+unc[2..];", "Storage boundary acceptance missing")
+    require("crash_probe", "foreach(string unsupported in new[]{unc,extended,extendedUnc})", "Storage boundary acceptance missing")
+    require("crash_probe", "UNC and extended namespace rejected before opening", "Storage boundary acceptance missing")
+    require("crash_probe", "zero-length database rejected without growth", "Storage boundary acceptance missing")
+    require("crash_probe", "empty fixture failure releases handle", "Storage boundary acceptance missing")
+    require("crash_probe", "missing database rejected without creating file", "Storage boundary acceptance missing")
+    require("crash_probe", "pre-cancelled lease acquisition fails closed", "Storage boundary acceptance missing")
+    require("crash_probe", "missing fixture stays absent", "Storage boundary acceptance missing")
+    require("crash_probe", "storage boundary rejection preserves original database bytes", "Storage boundary acceptance missing")
+    require("crash_probe", "storage boundary rejection preserves exact export evidence", "Storage boundary acceptance missing")
     require("crash_probe", "internal static async Task RunMixedAuditedReverseAsync()", "Reverse mixed audited export acceptance missing")
     require("crash_probe", "reverse mixed audited opposite probe exists", "Reverse mixed audited export acceptance missing")
     require("crash_probe", "bool groupHolder=Environment.Is64BitProcess;", "Reverse mixed audited export acceptance missing")
@@ -1205,6 +1219,20 @@ if __name__ == "__main__":
         ("crash_probe", "original database DACL restored exactly"),
         ("crash_probe", "ACL denial and lease retry preserve database bytes"),
         ("crash_probe", "ACL denial preserves exact export evidence"),
+        ("crash_probe", "await VerifyStorageBoundariesAsync(root,key);"),
+        ("crash_probe", "storage fixture resides on fixed NTFS"),
+        ("crash_probe", "string unc=@\"\\\\localhost\\\"+driveRoot[0]+@\"$\\\"+path[driveRoot.Length..];"),
+        ("crash_probe", "string extended=@\"\\\\?\\\"+path;"),
+        ("crash_probe", "string extendedUnc=@\"\\\\?\\UNC\\\"+unc[2..];"),
+        ("crash_probe", "foreach(string unsupported in new[]{unc,extended,extendedUnc})"),
+        ("crash_probe", "UNC and extended namespace rejected before opening"),
+        ("crash_probe", "zero-length database rejected without growth"),
+        ("crash_probe", "empty fixture failure releases handle"),
+        ("crash_probe", "missing database rejected without creating file"),
+        ("crash_probe", "pre-cancelled lease acquisition fails closed"),
+        ("crash_probe", "missing fixture stays absent"),
+        ("crash_probe", "storage boundary rejection preserves original database bytes"),
+        ("crash_probe", "storage boundary rejection preserves exact export evidence"),
         ("crash_probe", "internal static async Task RunMixedAuditedReverseAsync()"),
         ("crash_probe", "reverse mixed audited opposite probe exists"),
         ("crash_probe", "bool groupHolder=Environment.Is64BitProcess;"),
