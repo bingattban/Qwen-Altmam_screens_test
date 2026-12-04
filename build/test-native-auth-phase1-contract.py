@@ -782,6 +782,16 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "internal static async Task RunReadOnlyNtfsStorageAsync()", "Read-only NTFS storage acceptance missing")
     require("crash_probe", "actual fixed NTFS test volume verified", "Read-only NTFS storage acceptance missing")
     require("crash_probe", "OS denies write access on read-only NTFS", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "Mount-DiskImage -ImagePath $imagePath -StorageType VHD -Access ReadWrite -ErrorAction Stop", "Read-only NTFS remount acceptance missing")
+    require("readonly_ntfs_fixture", "VHD detach before remount failed", "Read-only NTFS remount acceptance missing")
+    require("readonly_ntfs_fixture", "$actualPartition[0].Offset -ne $partitionOffset", "Read-only NTFS remount acceptance missing")
+    require("readonly_ntfs_fixture", "$actualPartition[0].Size -ne $partitionSize", "Read-only NTFS remount acceptance missing")
+    require("readonly_ntfs_fixture", "$actualVolume[0].FileSystemLabel -ne 'ALTAMAMRO'", "Read-only NTFS remount acceptance missing")
+    require("readonly_ntfs_fixture", "$priorNumbers -contains $current[0].Number -or $current[0].IsBoot -or $current[0].IsSystem", "Read-only NTFS remount acceptance missing")
+    require("crash_probe", "Require(osError is (5 or 19),\"expected access denied or write-protect OS error\");", "Read-only NTFS remount acceptance missing")
+    require("crash_probe", "Console.WriteLine(\"READONLY NTFS OS OPEN: unexpectedly succeeded\");", "Read-only NTFS remount acceptance missing")
+    require("crash_probe", "Console.WriteLine(\"READONLY NTFS OS OPEN: error=\"+osError);", "Read-only NTFS remount acceptance missing")
+    require("crash_probe", "denied=leaseError==osError;", "Read-only NTFS remount acceptance missing")
     require("crash_probe", "lease rejected with independently observed OS error", "Read-only NTFS storage acceptance missing")
     require("crash_probe", "readonly rejection releases handle", "Read-only NTFS storage acceptance missing")
     require("crash_probe", "writable NTFS admission releases handle", "Read-only NTFS storage acceptance missing")
@@ -793,7 +803,7 @@ def check(files: dict[str, str]) -> list[str]:
     require("readonly_ntfs_fixture", "$partition | Format-Volume -FileSystem NTFS", "Read-only NTFS storage acceptance missing")
     require("readonly_ntfs_fixture", "foreach ($mode in @('writable','readonly','restored'))", "Read-only NTFS storage acceptance missing")
     require("readonly_ntfs_fixture", "Refusing read-only change outside the original VHD fixture", "Read-only NTFS storage acceptance missing")
-    require("readonly_ntfs_fixture", "$mapped[0] | Set-Disk -IsReadOnly $readOnly -ErrorAction Stop", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "Mount-DiskImage -ImagePath $imagePath -StorageType VHD -Access ReadOnly -ErrorAction Stop", "Read-only NTFS storage acceptance missing")
     require("readonly_ntfs_fixture", "$current[0].IsReadOnly -ne $readOnly", "Read-only NTFS storage acceptance missing")
     require("readonly_ntfs_fixture", "$output.Contains(\"NATIVE READONLY NTFS PASS: $mode\")", "Read-only NTFS storage acceptance missing")
     require("readonly_ntfs_fixture", "Dismount-DiskImage -ImagePath $imagePath -ErrorAction Stop", "Read-only NTFS storage acceptance missing")
@@ -1262,6 +1272,16 @@ if __name__ == "__main__":
         ("crash_probe", "internal static async Task RunReadOnlyNtfsStorageAsync()"),
         ("crash_probe", "actual fixed NTFS test volume verified"),
         ("crash_probe", "OS denies write access on read-only NTFS"),
+        ("readonly_ntfs_fixture", "Mount-DiskImage -ImagePath $imagePath -StorageType VHD -Access ReadWrite -ErrorAction Stop"),
+        ("readonly_ntfs_fixture", "VHD detach before remount failed"),
+        ("readonly_ntfs_fixture", "$actualPartition[0].Offset -ne $partitionOffset"),
+        ("readonly_ntfs_fixture", "$actualPartition[0].Size -ne $partitionSize"),
+        ("readonly_ntfs_fixture", "$actualVolume[0].FileSystemLabel -ne 'ALTAMAMRO'"),
+        ("readonly_ntfs_fixture", "$priorNumbers -contains $current[0].Number -or $current[0].IsBoot -or $current[0].IsSystem"),
+        ("crash_probe", "Require(osError is (5 or 19),\"expected access denied or write-protect OS error\");"),
+        ("crash_probe", "Console.WriteLine(\"READONLY NTFS OS OPEN: unexpectedly succeeded\");"),
+        ("crash_probe", "Console.WriteLine(\"READONLY NTFS OS OPEN: error=\"+osError);"),
+        ("crash_probe", "denied=leaseError==osError;"),
         ("crash_probe", "lease rejected with independently observed OS error"),
         ("crash_probe", "readonly rejection releases handle"),
         ("crash_probe", "writable NTFS admission releases handle"),
@@ -1273,7 +1293,7 @@ if __name__ == "__main__":
         ("readonly_ntfs_fixture", "$partition | Format-Volume -FileSystem NTFS"),
         ("readonly_ntfs_fixture", "foreach ($mode in @('writable','readonly','restored'))"),
         ("readonly_ntfs_fixture", "Refusing read-only change outside the original VHD fixture"),
-        ("readonly_ntfs_fixture", "$mapped[0] | Set-Disk -IsReadOnly $readOnly -ErrorAction Stop"),
+        ("readonly_ntfs_fixture", "Mount-DiskImage -ImagePath $imagePath -StorageType VHD -Access ReadOnly -ErrorAction Stop"),
         ("readonly_ntfs_fixture", "$current[0].IsReadOnly -ne $readOnly"),
         ("readonly_ntfs_fixture", "$output.Contains(\"NATIVE READONLY NTFS PASS: $mode\")"),
         ("readonly_ntfs_fixture", "Dismount-DiskImage -ImagePath $imagePath -ErrorAction Stop"),
