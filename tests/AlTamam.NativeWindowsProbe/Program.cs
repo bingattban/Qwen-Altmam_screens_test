@@ -94,6 +94,10 @@ internal static class Program
                 {
                     await ExportCrashProbe.RunMixedAuditedAsync();
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--export-mixed-audited-reverse" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunMixedAuditedReverseAsync();
+                }
                 else if (startup.Args.Length == 0)
                 {
                     await RunAsync(app);
