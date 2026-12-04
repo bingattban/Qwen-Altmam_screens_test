@@ -33,27 +33,48 @@ try {
     $fixturePath = Join-Path $fixtureRoot 'altamam-readonly-ntfs-fixture.db'
     if (Test-Path -LiteralPath $fixturePath) { throw 'Unexpected preexisting fixture' }
     [IO.File]::WriteAllBytes($fixturePath,[byte[]](1,2,3,4,5,6,7,8))
-    $env:ALTAMAM_TEST_READONLY_NTFS_PATH = $fixturePath
-    # Re-resolve the exact image before every state change; never select by a
-    # drive letter or by an unverified disk number.
+    # Attach with access enforced by the virtual disk provider, rather than
+    # toggling the disk attribute on an already mounted filesystem.
+    $partitionNumber = $partition.PartitionNumber
+    $partitionOffset = $partition.Offset
+    $partitionSize = $partition.Size
     foreach ($mode in @('writable','readonly','restored')) {
         $mapped = @(Get-DiskImage -ImagePath $imagePath -ErrorAction Stop | Get-Disk -ErrorAction Stop)
-        if ($mapped.Count -ne 1 -or $mapped[0].Number -ne $disk.Number -or
-            $priorNumbers -contains $mapped[0].Number -or $mapped[0].IsBoot -or $mapped[0].IsSystem -or
+        if ($mapped.Count -ne 1 -or $priorNumbers -contains $mapped[0].Number -or
+            $mapped[0].IsBoot -or $mapped[0].IsSystem -or
             $mapped[0].BusType -ne 'File Backed Virtual' -or $mapped[0].Size -ne 128MB) {
             throw 'Refusing read-only change outside the original VHD fixture'
         }
         $readOnly = $mode -eq 'readonly'
         if ($mode -ne 'writable') {
-            $mapped[0] | Set-Disk -IsReadOnly $readOnly -ErrorAction Stop
+            Dismount-DiskImage -ImagePath $imagePath -ErrorAction Stop | Out-Null
+            if ((Get-DiskImage -ImagePath $imagePath -ErrorAction Stop).Attached) { throw 'VHD detach before remount failed' }
+            if ($readOnly) {
+                Mount-DiskImage -ImagePath $imagePath -StorageType VHD -Access ReadOnly -ErrorAction Stop | Out-Null
+            } else {
+                Mount-DiskImage -ImagePath $imagePath -StorageType VHD -Access ReadWrite -ErrorAction Stop | Out-Null
+            }
         }
-        $current = @(Get-DiskImage -ImagePath $imagePath -ErrorAction Stop | Get-Disk -ErrorAction Stop)
-        if ($current.Count -ne 1 -or $current[0].Number -ne $disk.Number -or
+        $attached = Get-DiskImage -ImagePath $imagePath -ErrorAction Stop
+        $current = @($attached | Get-Disk -ErrorAction Stop)
+        if (-not $attached.Attached -or $current.Count -ne 1 -or
+            $priorNumbers -contains $current[0].Number -or $current[0].IsBoot -or $current[0].IsSystem -or
+            $current[0].BusType -ne 'File Backed Virtual' -or $current[0].Size -ne 128MB -or
             $current[0].IsReadOnly -ne $readOnly) { throw 'VHD read-only state not verified' }
-        $actualPartition = @($current[0] | Get-Partition -ErrorAction Stop | Where-Object DriveLetter -eq $partition.DriveLetter)
-        if ($actualPartition.Count -ne 1 -or -not (Test-Path -LiteralPath $fixturePath -PathType Leaf)) {
-            throw 'Original NTFS fixture path not available'
+        $actualPartition = @($current[0] | Get-Partition -ErrorAction Stop | Where-Object PartitionNumber -eq $partitionNumber)
+        if ($actualPartition.Count -ne 1 -or $actualPartition[0].Offset -ne $partitionOffset -or
+            $actualPartition[0].Size -ne $partitionSize -or -not $actualPartition[0].DriveLetter) {
+            throw 'Original NTFS fixture partition not available'
         }
+        $actualVolume = @($actualPartition[0] | Get-Volume -ErrorAction Stop)
+        if ($actualVolume.Count -ne 1 -or $actualVolume[0].FileSystem -ne 'NTFS' -or
+            $actualVolume[0].FileSystemLabel -ne 'ALTAMAMRO' -or $actualVolume[0].DriveLetter -ne $actualPartition[0].DriveLetter) {
+            throw 'Original NTFS fixture volume not verified'
+        }
+        $fixturePath = Join-Path "$($actualPartition[0].DriveLetter):\" 'altamam-readonly-ntfs-fixture.db'
+        if (-not (Test-Path -LiteralPath $fixturePath -PathType Leaf)) { throw 'Original NTFS fixture path not available' }
+        $env:ALTAMAM_TEST_READONLY_NTFS_PATH = $fixturePath
+        Write-Host "NTFS fixture mode=$mode verified disk IsReadOnly=$($current[0].IsReadOnly)"
         $env:ALTAMAM_TEST_READONLY_NTFS_MODE = $mode
         $stdout = Join-Path $root "$mode.stdout.txt"
         $stderr = Join-Path $root "$mode.stderr.txt"
