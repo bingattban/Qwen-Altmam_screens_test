@@ -777,6 +777,18 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "catch(UnauthorizedAccessException ex) when((ex.HResult&0xffff)==5)", "Native lease DACL denial acceptance missing")
     require("crash_probe", "database write DACL rejected with ERROR_ACCESS_DENIED", "Native lease DACL denial acceptance missing")
     require("crash_probe", "restore.SetSecurityDescriptorSddlForm(originalDacl,section);", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "await VerifyInheritedAclDenialAsync(root,key);", "Inherited ACL acceptance missing")
+    require("crash_probe", "InheritanceFlags.ObjectInherit,PropagationFlags.InheritOnly,AccessControlType.Deny", "Inherited ACL acceptance missing")
+    require("crash_probe", "inherited write deny ACE propagated to existing child", "Inherited ACL acceptance missing")
+    require("crash_probe", "independent inherited ACL OS write open denied", "Inherited ACL acceptance missing")
+    require("crash_probe", "inherited ACL lease denied with ERROR_ACCESS_DENIED", "Inherited ACL acceptance missing")
+    require("crash_probe", "inherited ACL denial releases handle", "Inherited ACL acceptance missing")
+    require("crash_probe", "inherited ACL parent DACL restored exactly", "Inherited ACL acceptance missing")
+    require("crash_probe", "inherited ACL child DACL restored exactly", "Inherited ACL acceptance missing")
+    require("crash_probe", "inherited ACL restored admission releases handle", "Inherited ACL acceptance missing")
+    require("crash_probe", "inherited ACL recovery preserves sentinel bytes", "Inherited ACL acceptance missing")
+    require("crash_probe", "inherited ACL fixture preserves exact export evidence", "Inherited ACL acceptance missing")
+    require("crash_probe", "NATIVE INHERITED ACL PASS", "Inherited ACL acceptance missing")
     require("crash_probe", "original database DACL restored exactly", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial and lease retry preserve database bytes", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial preserves exact export evidence", "Native lease DACL denial acceptance missing")
@@ -1276,6 +1288,18 @@ if __name__ == "__main__":
         ("crash_probe", "catch(UnauthorizedAccessException ex) when((ex.HResult&0xffff)==5)"),
         ("crash_probe", "database write DACL rejected with ERROR_ACCESS_DENIED"),
         ("crash_probe", "restore.SetSecurityDescriptorSddlForm(originalDacl,section);"),
+        ("crash_probe", "await VerifyInheritedAclDenialAsync(root,key);"),
+        ("crash_probe", "InheritanceFlags.ObjectInherit,PropagationFlags.InheritOnly,AccessControlType.Deny"),
+        ("crash_probe", "inherited write deny ACE propagated to existing child"),
+        ("crash_probe", "independent inherited ACL OS write open denied"),
+        ("crash_probe", "inherited ACL lease denied with ERROR_ACCESS_DENIED"),
+        ("crash_probe", "inherited ACL denial releases handle"),
+        ("crash_probe", "inherited ACL parent DACL restored exactly"),
+        ("crash_probe", "inherited ACL child DACL restored exactly"),
+        ("crash_probe", "inherited ACL restored admission releases handle"),
+        ("crash_probe", "inherited ACL recovery preserves sentinel bytes"),
+        ("crash_probe", "inherited ACL fixture preserves exact export evidence"),
+        ("crash_probe", "NATIVE INHERITED ACL PASS"),
         ("crash_probe", "original database DACL restored exactly"),
         ("crash_probe", "ACL denial and lease retry preserve database bytes"),
         ("crash_probe", "ACL denial preserves exact export evidence"),
