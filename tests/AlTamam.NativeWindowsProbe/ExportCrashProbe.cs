@@ -193,6 +193,30 @@ internal static class ExportCrashProbe
         RequireSameEvidence(before,await CaptureAsync(root,key,ct),"storage boundary rejection preserves exact export evidence");
     }
 
+    // A genuine mounted FAT32 VHD, created and owned by the CI fixture.
+    internal static async Task RunFat32StorageAsync()
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        CancellationToken ct=timeout.Token;
+        string path=Environment.GetEnvironmentVariable("ALTAMAM_TEST_FAT32_PATH")??"";
+        Require(Path.IsPathFullyQualified(path) && Path.GetFileName(path)=="altamam-fat32-fixture.db" &&
+            File.Exists(path),"mounted FAT32 fixture exists");
+        var drive=new DriveInfo(Path.GetPathRoot(path)!);
+        Require(drive.DriveType==DriveType.Fixed && drive.DriveFormat=="FAT32" &&
+            drive.VolumeLabel=="ALTAMAMTEST","actual fixed FAT32 test volume verified");
+        byte[] before=await File.ReadAllBytesAsync(path,ct);
+        Require(before.SequenceEqual(new byte[]{1,2,3,4,5,6,7,8}),"FAT32 fixture sentinel");
+        bool rejected=false;
+        try { using var unexpected=ExportDatabaseLease.Acquire(path,ct); }
+        catch(IOException ex) when(ex.Message=="Native export exclusion requires a fixed NTFS volume.")
+        { rejected=true; }
+        Require(rejected,"actual fixed FAT32 volume rejected by production lease");
+        Require(before.SequenceEqual(await File.ReadAllBytesAsync(path,ct)),"FAT32 rejection preserves bytes");
+        using(var reopened=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+            Require(reopened.Length==before.Length,"FAT32 rejection leaves no open handle");
+        Console.WriteLine("NATIVE FAT32 STORAGE PASS");
+    }
+
     // Change only the DACL of the parent-owned synthetic fixture, never production.
     private static async Task VerifyAclDenialAsync(string root,string key)
     {
