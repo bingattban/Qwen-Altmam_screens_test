@@ -719,6 +719,8 @@ jobs:
               # Real non-NTFS admission; the script may only format its own fresh VHD.
               ./build/test-native-export-fat32-vhd.ps1 -ProbeExe (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe')
               if ($LASTEXITCODE -ne 0) { throw 'FAT32 VHD acceptance failed' }
+              ./build/test-native-export-readonly-ntfs-vhd.ps1 -ProbeExe (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe')
+              if ($LASTEXITCODE -ne 0) { throw 'Read-only NTFS VHD acceptance failed' }
             }
             elseif ($env:NATIVE_SCENARIO -eq 'movements') {
               # Fresh SQLCipher fixture with real prior workbooks and movement chain.
