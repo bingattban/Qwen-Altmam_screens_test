@@ -334,6 +334,87 @@ internal static class ExportCrashProbe
         RequireSameEvidence(before,await CaptureAsync(root,key,ct),"ACL denial preserves exact export evidence");
     }
 
+    // Exercise real inherited NTFS permissions on a separate disposable child.
+    // Never modify the ACL of the live database or its containing directory.
+    private static async Task VerifyInheritedAclDenialAsync(string root,string key)
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct=timeout.Token;
+        var evidence=await CaptureAsync(root,key,ct);
+        string folder=Path.Combine(root,"inherited-acl-"+Guid.NewGuid().ToString("N"));
+        Require(!Directory.Exists(folder),"inherited ACL fixture initially absent");
+        var parent=Directory.CreateDirectory(folder);
+        using var identity=WindowsIdentity.GetCurrent();
+        SecurityIdentifier sid=identity.User ?? throw new InvalidOperationException("Missing fixture user SID");
+        const AccessControlSections section=AccessControlSections.Access;
+        string path=Path.Combine(folder,"inherited-fixture.db");
+        byte[] sentinel=[11,22,33,44,55,66,77,88];
+        try
+        {
+            var baseline=new DirectorySecurity();
+            baseline.SetAccessRuleProtection(isProtected:true,preserveInheritance:false);
+            baseline.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,
+                PropagationFlags.None,AccessControlType.Allow));
+            parent.SetAccessControl(baseline);
+            string parentDacl=parent.GetAccessControl(section).GetSecurityDescriptorSddlForm(section);
+            await File.WriteAllBytesAsync(path,sentinel,ct);
+            var file=new FileInfo(path);
+            var original=file.GetAccessControl(section);
+            Require(!original.AreAccessRulesProtected && original.AreAccessRulesCanonical,
+                "child inherits canonical parent ACL");
+            string childDacl=original.GetSecurityDescriptorSddlForm(section);
+            using(var accepted=ExportDatabaseLease.Acquire(path,ct)) { }
+            try
+            {
+                var deniedParent=parent.GetAccessControl(section);
+                deniedParent.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.WriteData,
+                    InheritanceFlags.ObjectInherit,PropagationFlags.InheritOnly,AccessControlType.Deny));
+                parent.SetAccessControl(deniedParent);
+                // Require actual propagation to the already existing child.
+                var child=file.GetAccessControl(section);
+                Require(!child.AreAccessRulesProtected && child.AreAccessRulesCanonical &&
+                    child.GetAccessRules(false,true,typeof(SecurityIdentifier)).OfType<FileSystemAccessRule>()
+                        .Any(rule=>rule.IsInherited && rule.IdentityReference.Equals(sid) &&
+                            rule.AccessControlType==AccessControlType.Deny &&
+                            (rule.FileSystemRights&FileSystemRights.WriteData)!=0),
+                    "inherited write deny ACE propagated to existing child");
+                byte[] readable=await File.ReadAllBytesAsync(path,ct);
+                Require(sentinel.SequenceEqual(readable),"inherited ACL denial preserves read access");
+                bool osDenied=false;
+                try { using var direct=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite); }
+                catch(UnauthorizedAccessException ex) when((ex.HResult&0xffff)==5) { osDenied=true; }
+                Require(osDenied,"independent inherited ACL OS write open denied");
+                bool leaseDenied=false;
+                try { using var unexpected=ExportDatabaseLease.Acquire(path,ct); }
+                catch(UnauthorizedAccessException ex) when((ex.HResult&0xffff)==5) { leaseDenied=true; }
+                Require(leaseDenied,"inherited ACL lease denied with ERROR_ACCESS_DENIED");
+                using(var readOnly=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None))
+                    Require(readOnly.Length==sentinel.Length,"inherited ACL denial releases handle");
+            }
+            finally
+            {
+                var restoreParent=new DirectorySecurity();
+                restoreParent.SetSecurityDescriptorSddlForm(parentDacl,section);
+                restoreParent.SetAccessRuleProtection(isProtected:true,preserveInheritance:false);
+                parent.SetAccessControl(restoreParent);
+            }
+            Require(parent.GetAccessControl(section).GetSecurityDescriptorSddlForm(section)==parentDacl,
+                "inherited ACL parent DACL restored exactly");
+            Require(file.GetAccessControl(section).GetSecurityDescriptorSddlForm(section)==childDacl,
+                "inherited ACL child DACL restored exactly");
+            using(var recovered=ExportDatabaseLease.Acquire(path,ct)) { }
+            using(var exclusive=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+                Require(exclusive.Length==sentinel.Length,"inherited ACL restored admission releases handle");
+            byte[] restoredBytes=await File.ReadAllBytesAsync(path,ct);
+            Require(sentinel.SequenceEqual(restoredBytes),"inherited ACL recovery preserves sentinel bytes");
+        }
+        finally { Directory.Delete(folder,recursive:true); }
+        RequireSameEvidence(evidence,await CaptureAsync(root,key,ct),
+            "inherited ACL fixture preserves exact export evidence");
+        Console.WriteLine("NATIVE INHERITED ACL PASS");
+    }
+
     // Test-only cross-bitness kernel exclusion on one isolated encrypted database.
     // The child holds the real production lease; it never opens SQLite or exports.
     internal static async Task RunMixedLeaseAsync()
@@ -515,6 +596,7 @@ internal static class ExportCrashProbe
             await VerifyUnsafeLeasePathsAsync(root,key);
             await VerifyStorageBoundariesAsync(root,key);
             await VerifyAclDenialAsync(root,key);
+            await VerifyInheritedAclDenialAsync(root,key);
             string[] before=await ReadAuditHashesAsync(root,key);
             Require(before.Length>0,"prior audit exists");
 
