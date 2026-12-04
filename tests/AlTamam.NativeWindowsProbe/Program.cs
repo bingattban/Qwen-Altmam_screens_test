@@ -90,6 +90,10 @@ internal static class Program
                 {
                     await ExportCrashProbe.RunChildAsync("mixed-lease");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--export-mixed-audited" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunMixedAuditedAsync();
+                }
                 else if (startup.Args.Length == 0)
                 {
                     await RunAsync(app);

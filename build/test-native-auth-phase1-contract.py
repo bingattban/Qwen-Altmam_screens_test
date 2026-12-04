@@ -714,11 +714,11 @@ def check(files: dict[str, str]) -> list[str]:
         problems.append("Grouped readback must return actual comparison result")
     if files["release"].find("-ArgumentList '--return'") < files["release"].find('throw "Native bulk attendance probe failed: $errors"'):
         problems.append("Return scenario branch must retain existing bulk evidence checks")
-    require("crash_probe", "await KillAtBoundaryAsync(root,key,\"writing\");", "Native crash acceptance evidence missing")
-    require("crash_probe", "await KillAtBoundaryAsync(root,key,\"published\");", "Native crash acceptance evidence missing")
+    require("crash_probe", "await KillAtBoundaryAsync(root,key,\"writing\",opposite);", "Native crash acceptance evidence missing")
+    require("crash_probe", "await KillAtBoundaryAsync(root,key,\"published\",opposite);", "Native crash acceptance evidence missing")
     require("crash_probe", "child.Kill(entireProcessTree:true);", "Native crash acceptance evidence missing")
     require("crash_probe", "await child.WaitForExitAsync(timeout.Token);", "Native crash acceptance evidence missing")
-    require("crash_probe", "Require(ready && !child.HasExited", "Native crash acceptance evidence missing")
+    require("crash_probe", "if(line==Ready+stage){ready=true;break;}", "Native crash acceptance evidence missing")
     require("crash_probe", "await service.ExportAuditedAsync(Request(),fingerprint,Resolve,CancellationToken.None);", "Native crash acceptance evidence missing")
     require("crash_probe", "await Task.Delay(Timeout.Infinite,ct);", "Native crash acceptance evidence missing")
     require("crash_probe", "await VerifyContendersBlockedAsync(root,key,child,timeout.Token);", "Native cross-process exclusion acceptance evidence missing")
@@ -735,8 +735,8 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "before.Files.SequenceEqual(after.Files) && before.Audits.SequenceEqual(after.Audits)", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "await RunFixtureAsync(groupHolder:false);", "Native group holder acceptance evidence missing")
     require("crash_probe", "await RunFixtureAsync(groupHolder:true);", "Native group holder acceptance evidence missing")
-    require("crash_probe", "await KillAtBoundaryAsync(root,key,\"group-writing\");", "Native group holder acceptance evidence missing")
-    require("crash_probe", "await KillAtBoundaryAsync(root,key,\"group-published\");", "Native group holder acceptance evidence missing")
+    require("crash_probe", "await KillAtBoundaryAsync(root,key,\"group-writing\",opposite);", "Native group holder acceptance evidence missing")
+    require("crash_probe", "await KillAtBoundaryAsync(root,key,\"group-published\",opposite);", "Native group holder acceptance evidence missing")
     require("crash_probe", "await group.ExportAuditedAsync(request,fingerprint,Resolve,CancellationToken.None);", "Native group holder acceptance evidence missing")
     require("crash_probe", "record[\"mode\"]!.GetValue<string>()==(groupHolder?\"nativeGroup\":\"nativeIndividual\")", "Native group holder acceptance evidence missing")
     require("crash_probe", "e.FullName.EndsWith(\".xml\"))==(groupHolder?4:9)", "Native group holder acceptance evidence missing")
@@ -777,6 +777,21 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "original database DACL restored exactly", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial and lease retry preserve database bytes", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial preserves exact export evidence", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "internal static async Task RunMixedAuditedAsync()", "Mixed audited export acceptance missing")
+    require("crash_probe", "bool groupHolder=!Environment.Is64BitProcess;", "Mixed audited export acceptance missing")
+    require("crash_probe", "await RunFixtureAsync(groupHolder,opposite);", "Mixed audited export acceptance missing")
+    require("crash_probe", "new ProcessStartInfo(opposite ?? Environment.ProcessPath ??", "Mixed audited export acceptance missing")
+    require("crash_probe", "string expectedBits=(Environment.Is64BitProcess==(opposite is null))?\"64\":\"32\";", "Mixed audited export acceptance missing")
+    require("crash_probe", "Require(!bitnessVerified && line==\"EXPORT CRASH CHILD BITS:\"+expectedBits,", "Mixed audited export acceptance missing")
+    require("crash_probe", "Require(ready && bitnessVerified && !child.HasExited,\"child reached exact interruption boundary\");", "Mixed audited export acceptance missing")
+    require("crash_probe", "Console.WriteLine(\"EXPORT CRASH CHILD BITS:\"+(Environment.Is64BitProcess?\"64\":\"32\"));", "Mixed audited export acceptance missing")
+    require("windows_probe", "await ExportCrashProbe.RunMixedAuditedAsync();", "Mixed audited export acceptance missing")
+    require("release", "-ArgumentList '--export-mixed-audited'", "Mixed audited export acceptance missing")
+    require("release", "NATIVE MIXED AUDITED PASS: parent=32 holder=64 mode=group", "Mixed audited export acceptance missing")
+    require("release", "NATIVE MIXED AUDITED PASS: parent=64 holder=32 mode=individual", "Mixed audited export acceptance missing")
+    require("release", "Mixed audited export probe timed out after 240 seconds", "Mixed audited export acceptance missing")
+    require("release", "-not $output.Contains($auditedMarker)", "Mixed audited export acceptance missing")
+    require("release", "throw \"Mixed audited export probe failed: $errors\"", "Mixed audited export acceptance missing")
     require("crash_probe", "internal static async Task RunMixedLeaseAsync()", "Mixed architecture lease acceptance missing")
     require("crash_probe", "start.ArgumentList.Add(\"--export-mixed-lease-child\");", "Mixed architecture lease acceptance missing")
     require("crash_probe", "ready==\"MIXED LEASE CHILD READY:\"+childBits && !child.HasExited", "Mixed architecture lease acceptance missing")
@@ -1114,11 +1129,11 @@ if __name__ == "__main__":
         ("release", "NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified"),
         ("release", "NATIVE RETURN PROBE PASS: original identity and historical records"),
         ("release", "-ArgumentList '--return'"),
-        ("crash_probe", "await KillAtBoundaryAsync(root,key,\"writing\");"),
-        ("crash_probe", "await KillAtBoundaryAsync(root,key,\"published\");"),
+        ("crash_probe", "await KillAtBoundaryAsync(root,key,\"writing\",opposite);"),
+        ("crash_probe", "await KillAtBoundaryAsync(root,key,\"published\",opposite);"),
         ("crash_probe", "child.Kill(entireProcessTree:true);"),
         ("crash_probe", "await child.WaitForExitAsync(timeout.Token);"),
-        ("crash_probe", "Require(ready && !child.HasExited"),
+        ("crash_probe", "if(line==Ready+stage){ready=true;break;}"),
         ("crash_probe", "await service.ExportAuditedAsync(Request(),fingerprint,Resolve,CancellationToken.None);"),
         ("crash_probe", "await Task.Delay(Timeout.Infinite,ct);"),
         ("crash_probe", "await VerifyContendersBlockedAsync(root,key,child,timeout.Token);"),
@@ -1135,8 +1150,8 @@ if __name__ == "__main__":
         ("crash_probe", "before.Files.SequenceEqual(after.Files) && before.Audits.SequenceEqual(after.Audits)"),
         ("crash_probe", "await RunFixtureAsync(groupHolder:false);"),
         ("crash_probe", "await RunFixtureAsync(groupHolder:true);"),
-        ("crash_probe", "await KillAtBoundaryAsync(root,key,\"group-writing\");"),
-        ("crash_probe", "await KillAtBoundaryAsync(root,key,\"group-published\");"),
+        ("crash_probe", "await KillAtBoundaryAsync(root,key,\"group-writing\",opposite);"),
+        ("crash_probe", "await KillAtBoundaryAsync(root,key,\"group-published\",opposite);"),
         ("crash_probe", "await group.ExportAuditedAsync(request,fingerprint,Resolve,CancellationToken.None);"),
         ("crash_probe", "record[\"mode\"]!.GetValue<string>()==(groupHolder?\"nativeGroup\":\"nativeIndividual\")"),
         ("crash_probe", "e.FullName.EndsWith(\".xml\"))==(groupHolder?4:9)"),
@@ -1177,6 +1192,21 @@ if __name__ == "__main__":
         ("crash_probe", "original database DACL restored exactly"),
         ("crash_probe", "ACL denial and lease retry preserve database bytes"),
         ("crash_probe", "ACL denial preserves exact export evidence"),
+        ("crash_probe", "internal static async Task RunMixedAuditedAsync()"),
+        ("crash_probe", "bool groupHolder=!Environment.Is64BitProcess;"),
+        ("crash_probe", "await RunFixtureAsync(groupHolder,opposite);"),
+        ("crash_probe", "new ProcessStartInfo(opposite ?? Environment.ProcessPath ??"),
+        ("crash_probe", "string expectedBits=(Environment.Is64BitProcess==(opposite is null))?\"64\":\"32\";"),
+        ("crash_probe", "Require(!bitnessVerified && line==\"EXPORT CRASH CHILD BITS:\"+expectedBits,"),
+        ("crash_probe", "Require(ready && bitnessVerified && !child.HasExited,\"child reached exact interruption boundary\");"),
+        ("crash_probe", "Console.WriteLine(\"EXPORT CRASH CHILD BITS:\"+(Environment.Is64BitProcess?\"64\":\"32\"));"),
+        ("windows_probe", "await ExportCrashProbe.RunMixedAuditedAsync();"),
+        ("release", "-ArgumentList '--export-mixed-audited'"),
+        ("release", "NATIVE MIXED AUDITED PASS: parent=32 holder=64 mode=group"),
+        ("release", "NATIVE MIXED AUDITED PASS: parent=64 holder=32 mode=individual"),
+        ("release", "Mixed audited export probe timed out after 240 seconds"),
+        ("release", "-not $output.Contains($auditedMarker)"),
+        ("release", "throw \"Mixed audited export probe failed: $errors\""),
         ("crash_probe", "internal static async Task RunMixedLeaseAsync()"),
         ("crash_probe", "start.ArgumentList.Add(\"--export-mixed-lease-child\");"),
         ("crash_probe", "ready==\"MIXED LEASE CHILD READY:\"+childBits && !child.HasExited"),
