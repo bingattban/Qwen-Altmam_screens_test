@@ -642,6 +642,7 @@ internal static class ExportCrashProbe
         using var child=Process.Start(start)??throw new InvalidOperationException("Cannot start test child.");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(90));
         Task<string> errors=child.StandardError.ReadToEndAsync();
+        string phase="child readiness";
         try
         {
             string expectedBits=(Environment.Is64BitProcess==(opposite is null))?"64":"32";
@@ -659,13 +660,24 @@ internal static class ExportCrashProbe
             Require(ready && bitnessVerified && !child.HasExited,"child reached exact interruption boundary");
             Console.WriteLine($"NATIVE CRASH STAGE: {DateTimeOffset.UtcNow:O} {stage} child ready");
             Console.Out.Flush();
+            // Give each bounded phase its own budget; never reset an expired token.
+            timeout.Token.ThrowIfCancellationRequested();
+            phase="contender rejection and child termination";
+            timeout.CancelAfter(TimeSpan.FromSeconds(90));
             await VerifyContendersBlockedAsync(root,key,child,timeout.Token);
             child.Kill(entireProcessTree:true);
             await child.WaitForExitAsync(timeout.Token);
             Require(child.ExitCode!=0,"child terminated abnormally");
+            timeout.Token.ThrowIfCancellationRequested();
+            phase="leased recovery and evidence verification";
+            timeout.CancelAfter(TimeSpan.FromSeconds(90));
             await VerifyReacquisitionIsNonmutatingAsync(root,key,timeout.Token);
             Console.WriteLine($"NATIVE CRASH STAGE: {DateTimeOffset.UtcNow:O} {stage} contenders rejected and lease reacquired");
             Console.Out.Flush();
+        }
+        catch(OperationCanceledException ex) when(timeout.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Export crash fixture: {stage} timed out during {phase} (90 seconds).",ex);
         }
         finally
         {

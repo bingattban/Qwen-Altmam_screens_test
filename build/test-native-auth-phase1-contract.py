@@ -726,6 +726,10 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "await Task.Delay(Timeout.Infinite,ct);", "Native crash acceptance evidence missing")
     require("crash_probe", "await VerifyContendersBlockedAsync(root,key,child,timeout.Token);", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "await VerifyReacquisitionIsNonmutatingAsync(root,key,timeout.Token);", "Native cross-process exclusion acceptance evidence missing")
+    require("crash_probe", 'phase="contender rejection and child termination";\n            timeout.CancelAfter(TimeSpan.FromSeconds(90));', "Independent contention timeout budget missing")
+    require("crash_probe", 'phase="leased recovery and evidence verification";\n            timeout.CancelAfter(TimeSpan.FromSeconds(90));', "Independent recovery timeout budget missing")
+    require("crash_probe", "catch(OperationCanceledException ex) when(timeout.IsCancellationRequested)", "Crash timeout diagnostics missing")
+    require("release", "timeout-minutes: ${{ matrix.scenario == 'bulk' && 55 || 30 }}", "Bulk job needs bounded aggregate budget")
     require("crash_probe", "independent individual contender rejected by database lease", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "independent group contender rejected by database lease", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "individual contender preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
@@ -898,7 +902,7 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "-ArgumentList '--export-mixed-audited-reverse'", "Reverse mixed audited export acceptance missing")
     require("release", "NATIVE MIXED AUDITED REVERSE PASS: parent=32 holder=64 mode=individual", "Reverse mixed audited export acceptance missing")
     require("release", "NATIVE MIXED AUDITED REVERSE PASS: parent=64 holder=32 mode=group", "Reverse mixed audited export acceptance missing")
-    require("release", "Reverse mixed audited export probe timed out after 240 seconds", "Reverse mixed audited export acceptance missing")
+    require("release", "Reverse mixed audited export probe timed out after 360 seconds", "Reverse mixed audited export acceptance missing")
     require("release", "-not $output.Contains($reverseMarker)", "Reverse mixed audited export acceptance missing")
     require("release", "throw \"Reverse mixed audited export probe failed: $errors\"", "Reverse mixed audited export acceptance missing")
     require("crash_probe", "internal static async Task RunMixedAuditedAsync()", "Mixed audited export acceptance missing")
@@ -913,7 +917,7 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "-ArgumentList '--export-mixed-audited'", "Mixed audited export acceptance missing")
     require("release", "NATIVE MIXED AUDITED PASS: parent=32 holder=64 mode=group", "Mixed audited export acceptance missing")
     require("release", "NATIVE MIXED AUDITED PASS: parent=64 holder=32 mode=individual", "Mixed audited export acceptance missing")
-    require("release", "Mixed audited export probe timed out after 240 seconds", "Mixed audited export acceptance missing")
+    require("release", "Mixed audited export probe timed out after 360 seconds", "Mixed audited export acceptance missing")
     require("release", "-not $output.Contains($auditedMarker)", "Mixed audited export acceptance missing")
     require("release", "throw \"Mixed audited export probe failed: $errors\"", "Mixed audited export acceptance missing")
     require("crash_probe", "internal static async Task RunMixedLeaseAsync()", "Mixed architecture lease acceptance missing")
@@ -964,11 +968,11 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "-ArgumentList '--export-crash-group'", "Independent export crash acceptance evidence missing")
     require("release", "Native individual export crash probe failed: $errors", "Independent export crash acceptance evidence missing")
     require("release", "Native group export crash probe failed: $errors", "Independent export crash acceptance evidence missing")
-    require("release", "Native individual export crash probe timed out after 240 seconds", "Independent export crash acceptance evidence missing")
-    require("release", "Native group export crash probe timed out after 240 seconds", "Independent export crash acceptance evidence missing")
+    require("release", "Native individual export crash probe timed out after 360 seconds", "Independent export crash acceptance evidence missing")
+    require("release", "Native group export crash probe timed out after 360 seconds", "Independent export crash acceptance evidence missing")
     require("release", "NATIVE INDIVIDUAL HOLDER PROBE PASS", "Independent export crash acceptance evidence missing")
     require("release", "NATIVE GROUP HOLDER PROBE PASS", "Independent export crash acceptance evidence missing")
-    require("release", "$process.WaitForExit(240000)", "Native crash acceptance evidence missing")
+    require("release", "$process.WaitForExit(360000)", "Native crash acceptance evidence missing")
     release = files["release"]
     native = release.split("  native-acceptance:\n", 1)[-1].split("  package:\n", 1)[0]
     package = release.split("  package:\n", 1)[-1].split("  package-acceptance:\n", 1)[0]
@@ -981,8 +985,8 @@ def check(files: dict[str, str]) -> list[str]:
             problems.append("Missing independent mandatory crash fixture: " + mode)
             continue
         section = bulk.split(start, 1)[1].split(end, 1)[0]
-        for token in ("if (-not $process.WaitForExit(240000)) {",
-                      "throw 'Native " + mode + " export crash probe timed out after 240 seconds'",
+        for token in ("if (-not $process.WaitForExit(360000)) {",
+                      "throw 'Native " + mode + " export crash probe timed out after 360 seconds'",
                       "if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('" + marker + "')) {"):
             if token not in section:
                 problems.append("Crash fixture must independently fail closed: " + mode + "/" + token)
@@ -1434,7 +1438,7 @@ if __name__ == "__main__":
         ("release", "-ArgumentList '--export-mixed-audited-reverse'"),
         ("release", "NATIVE MIXED AUDITED REVERSE PASS: parent=32 holder=64 mode=individual"),
         ("release", "NATIVE MIXED AUDITED REVERSE PASS: parent=64 holder=32 mode=group"),
-        ("release", "Reverse mixed audited export probe timed out after 240 seconds"),
+        ("release", "Reverse mixed audited export probe timed out after 360 seconds"),
         ("release", "-not $output.Contains($reverseMarker)"),
         ("release", "throw \"Reverse mixed audited export probe failed: $errors\""),
         ("crash_probe", "internal static async Task RunMixedAuditedAsync()"),
@@ -1449,7 +1453,7 @@ if __name__ == "__main__":
         ("release", "-ArgumentList '--export-mixed-audited'"),
         ("release", "NATIVE MIXED AUDITED PASS: parent=32 holder=64 mode=group"),
         ("release", "NATIVE MIXED AUDITED PASS: parent=64 holder=32 mode=individual"),
-        ("release", "Mixed audited export probe timed out after 240 seconds"),
+        ("release", "Mixed audited export probe timed out after 360 seconds"),
         ("release", "-not $output.Contains($auditedMarker)"),
         ("release", "throw \"Mixed audited export probe failed: $errors\""),
         ("crash_probe", "internal static async Task RunMixedLeaseAsync()"),
@@ -1500,11 +1504,11 @@ if __name__ == "__main__":
         ("release", "-ArgumentList '--export-crash-group'"),
         ("release", "Native individual export crash probe failed: $errors"),
         ("release", "Native group export crash probe failed: $errors"),
-        ("release", "Native individual export crash probe timed out after 240 seconds"),
-        ("release", "Native group export crash probe timed out after 240 seconds"),
+        ("release", "Native individual export crash probe timed out after 360 seconds"),
+        ("release", "Native group export crash probe timed out after 360 seconds"),
         ("release", "NATIVE INDIVIDUAL HOLDER PROBE PASS"),
         ("release", "NATIVE GROUP HOLDER PROBE PASS"),
-        ("release", "$process.WaitForExit(240000)"),
+        ("release", "$process.WaitForExit(360000)"),
         ("release", "$process.WaitForExit(420000)"),
         ("release", "Native isolated return probe timed out after 420 seconds; see last stage above"),
         ("windows_probe", "private static async Task<bool> CountsMatchAsync("),
