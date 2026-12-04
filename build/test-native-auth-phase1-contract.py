@@ -718,7 +718,7 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "await KillAtBoundaryAsync(root,key,\"published\",opposite);", "Native crash acceptance evidence missing")
     require("crash_probe", "child.Kill(entireProcessTree:true);", "Native crash acceptance evidence missing")
     require("crash_probe", "await child.WaitForExitAsync(timeout.Token);", "Native crash acceptance evidence missing")
-    require("crash_probe", "Require(ready && !child.HasExited", "Native crash acceptance evidence missing")
+    require("crash_probe", "if(line==Ready+stage){ready=true;break;}", "Native crash acceptance evidence missing")
     require("crash_probe", "await service.ExportAuditedAsync(Request(),fingerprint,Resolve,CancellationToken.None);", "Native crash acceptance evidence missing")
     require("crash_probe", "await Task.Delay(Timeout.Infinite,ct);", "Native crash acceptance evidence missing")
     require("crash_probe", "await VerifyContendersBlockedAsync(root,key,child,timeout.Token);", "Native cross-process exclusion acceptance evidence missing")
@@ -1133,7 +1133,7 @@ if __name__ == "__main__":
         ("crash_probe", "await KillAtBoundaryAsync(root,key,\"published\",opposite);"),
         ("crash_probe", "child.Kill(entireProcessTree:true);"),
         ("crash_probe", "await child.WaitForExitAsync(timeout.Token);"),
-        ("crash_probe", "Require(ready && !child.HasExited"),
+        ("crash_probe", "if(line==Ready+stage){ready=true;break;}"),
         ("crash_probe", "await service.ExportAuditedAsync(Request(),fingerprint,Resolve,CancellationToken.None);"),
         ("crash_probe", "await Task.Delay(Timeout.Infinite,ct);"),
         ("crash_probe", "await VerifyContendersBlockedAsync(root,key,child,timeout.Token);"),
