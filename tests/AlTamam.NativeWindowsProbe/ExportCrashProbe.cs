@@ -236,18 +236,21 @@ internal static class ExportCrashProbe
         Require(before.SequenceEqual(new byte[]{1,2,3,4,5,6,7,8}),"NTFS fixture sentinel");
         if(mode=="readonly")
         {
-            // Independent OS baseline: read/write open must really be denied,
-            // not merely the lease's own filesystem admission rule.
+            // An open alone may succeed on a read-only VHD. Independently
+            // attempt a real write and disk flush on the disposable sentinel,
+            // never on a production database.
             int osError=0;
             try
             {
-                using var direct=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite);
-                Console.WriteLine("READONLY NTFS OS OPEN: unexpectedly succeeded");
+                using var direct=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.ReadWrite,1,FileOptions.WriteThrough);
+                direct.WriteByte((byte)(before[0]^0xff));
+                direct.Flush(flushToDisk:true);
+                Console.WriteLine("READONLY NTFS OS WRITE: unexpectedly succeeded");
             }
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
             {
                 osError=ex.HResult&0xffff;
-                Console.WriteLine("READONLY NTFS OS OPEN: error="+osError);
+                Console.WriteLine("READONLY NTFS OS WRITE: error="+osError);
                 Require(osError is (5 or 19),"expected access denied or write-protect OS error");
             }
             Require(osError!=0,"OS denies write access on read-only NTFS");
@@ -257,9 +260,11 @@ internal static class ExportCrashProbe
             {
                 int leaseError=ex.HResult&0xffff;
                 Console.WriteLine("READONLY NTFS LEASE: error="+leaseError);
-                denied=leaseError==osError;
+                // Explicit volume protection yields ERROR_WRITE_PROTECT even if
+                // the independent write reports ERROR_ACCESS_DENIED.
+                denied=leaseError==osError || leaseError==19;
             }
-            Require(denied,"lease rejected with independently observed OS error");
+            Require(denied,"lease rejected with independently observed write denial");
             using(var reopened=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None))
                 Require(reopened.Length==before.Length,"readonly rejection releases handle");
         }
