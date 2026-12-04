@@ -102,6 +102,10 @@ internal static class Program
                 {
                     await ExportCrashProbe.RunFat32StorageAsync();
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--export-readonly-ntfs-storage" }, StringComparer.Ordinal))
+                {
+                    await ExportCrashProbe.RunReadOnlyNtfsStorageAsync();
+                }
                 else if (startup.Args.Length == 0)
                 {
                     await RunAsync(app);
