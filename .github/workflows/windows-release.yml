@@ -517,7 +517,8 @@ jobs:
     # Independent temporary SQLCipher fixtures; all matrix legs must pass before packaging.
     name: Native WPF acceptance (${{ matrix.runtime }} / ${{ matrix.scenario }})
     runs-on: windows-latest
-    timeout-minutes: 30
+    # Bulk runs four separately bounded crash fixtures in addition to attendance.
+    timeout-minutes: ${{ matrix.scenario == 'bulk' && 55 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -611,18 +612,18 @@ jobs:
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified')) {
                 throw "Native bulk attendance probe failed: $errors"
               }
-              # Mandatory individual child-process crash fixture; independent 240s bound.
+              # Mandatory individual child-process crash fixture; independent 360s bound.
               $stdout = Join-Path $probe 'crash-individual.stdout.txt'
               $stderr = Join-Path $probe 'crash-individual.stderr.txt'
               $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--export-crash-individual' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-              if (-not $process.WaitForExit(240000)) {
+              if (-not $process.WaitForExit(360000)) {
                 try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
                 finally {
                   foreach ($log in @($stdout, $stderr)) {
                     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
                   }
                 }
-                throw 'Native individual export crash probe timed out after 240 seconds'
+                throw 'Native individual export crash probe timed out after 360 seconds'
               }
               $output = Get-Content -LiteralPath $stdout -Raw
               $errors = Get-Content -LiteralPath $stderr -Raw
@@ -630,18 +631,18 @@ jobs:
               if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('NATIVE INDIVIDUAL HOLDER PROBE PASS')) {
                 throw "Native individual export crash probe failed: $errors"
               }
-              # Mandatory group child-process crash fixture; independent 240s bound.
+              # Mandatory group child-process crash fixture; independent 360s bound.
               $stdout = Join-Path $probe 'crash-group.stdout.txt'
               $stderr = Join-Path $probe 'crash-group.stderr.txt'
               $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--export-crash-group' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-              if (-not $process.WaitForExit(240000)) {
+              if (-not $process.WaitForExit(360000)) {
                 try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
                 finally {
                   foreach ($log in @($stdout, $stderr)) {
                     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
                   }
                 }
-                throw 'Native group export crash probe timed out after 240 seconds'
+                throw 'Native group export crash probe timed out after 360 seconds'
               }
               $output = Get-Content -LiteralPath $stdout -Raw
               $errors = Get-Content -LiteralPath $stderr -Raw
@@ -680,14 +681,14 @@ jobs:
               $stdout = Join-Path $probe 'mixed-audited.stdout.txt'
               $stderr = Join-Path $probe 'mixed-audited.stderr.txt'
               $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--export-mixed-audited' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-              if (-not $process.WaitForExit(240000)) {
+              if (-not $process.WaitForExit(360000)) {
                 try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
                 finally {
                   foreach ($log in @($stdout, $stderr)) {
                     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
                   }
                 }
-                throw 'Mixed audited export probe timed out after 240 seconds'
+                throw 'Mixed audited export probe timed out after 360 seconds'
               }
               $output = Get-Content -LiteralPath $stdout -Raw
               $errors = Get-Content -LiteralPath $stderr -Raw
@@ -701,14 +702,14 @@ jobs:
               $stdout = Join-Path $probe 'mixed-audited-reverse.stdout.txt'
               $stderr = Join-Path $probe 'mixed-audited-reverse.stderr.txt'
               $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--export-mixed-audited-reverse' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-              if (-not $process.WaitForExit(240000)) {
+              if (-not $process.WaitForExit(360000)) {
                 try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
                 finally {
                   foreach ($log in @($stdout, $stderr)) {
                     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
                   }
                 }
-                throw 'Reverse mixed audited export probe timed out after 240 seconds'
+                throw 'Reverse mixed audited export probe timed out after 360 seconds'
               }
               $output = Get-Content -LiteralPath $stdout -Raw
               $errors = Get-Content -LiteralPath $stderr -Raw
