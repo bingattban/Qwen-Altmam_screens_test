@@ -22,7 +22,9 @@ SOURCES = {
     "admin_vm": "src/AlTamam.NativePresentation/AdministrationPageViewModel.cs",
     "windows_probe": "tests/AlTamam.NativeWindowsProbe/Program.cs",
     "crash_probe": "tests/AlTamam.NativeWindowsProbe/ExportCrashProbe.cs",
+    "export_lease": "src/AlTamam.Application/Bridge/ExportDatabaseLease.cs",
     "fat32_fixture": "build/test-native-export-fat32-vhd.ps1",
+    "readonly_ntfs_fixture": "build/test-native-export-readonly-ntfs-vhd.ps1",
     "native_app": "src/AlTamam.NativeDesktop/App.xaml.cs",
     "backend": "src/AlTamam.NativeDesktop/Auth/NativeSqlCipherAuthenticationBackend.cs",
     "vm": "src/AlTamam.NativePresentation/NativeShellViewModel.cs",
@@ -778,6 +780,44 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", "original database DACL restored exactly", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial and lease retry preserve database bytes", "Native lease DACL denial acceptance missing")
     require("crash_probe", "ACL denial preserves exact export evidence", "Native lease DACL denial acceptance missing")
+    require("crash_probe", "internal static async Task RunReadOnlyNtfsStorageAsync()", "Read-only NTFS storage acceptance missing")
+    require("crash_probe", "actual fixed NTFS test volume verified", "Read-only NTFS storage acceptance missing")
+    require("crash_probe", "FileOptions.WriteThrough);", "Read-only NTFS write-through and actual handle volume admission required")
+    require("crash_probe", "direct.WriteByte((byte)(before[0]^0xff));", "Read-only NTFS write-through and actual handle volume admission required")
+    require("crash_probe", "direct.Flush(flushToDisk:true);", "Read-only NTFS write-through and actual handle volume admission required")
+    require("export_lease", "FileReadOnlyVolume = 0x00080000;", "Read-only NTFS write-through and actual handle volume admission required")
+    require("export_lease", "GetVolumeInformationByHandleW", "Read-only NTFS write-through and actual handle volume admission required")
+    require("export_lease", "RequireWritableVolume(handle.SafeFileHandle);", "Read-only NTFS write-through and actual handle volume admission required")
+    require("export_lease", "if ((flags & FileReadOnlyVolume) != 0)", "Read-only NTFS write-through and actual handle volume admission required")
+    require("export_lease", "WriteProtectHResult = unchecked((int)0x80070013);", "Read-only NTFS write-through and actual handle volume admission required")
+    require("export_lease", "Marshal.GetHRForLastWin32Error()", "Read-only NTFS write-through and actual handle volume admission required")
+    require("crash_probe", "OS denies write access on read-only NTFS", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "Mount-DiskImage -ImagePath $imagePath -StorageType VHD -Access ReadWrite -ErrorAction Stop", "Read-only NTFS remount acceptance missing")
+    require("readonly_ntfs_fixture", "VHD detach before remount failed", "Read-only NTFS remount acceptance missing")
+    require("readonly_ntfs_fixture", "$actualPartition[0].Offset -ne $partitionOffset", "Read-only NTFS remount acceptance missing")
+    require("readonly_ntfs_fixture", "$actualPartition[0].Size -ne $partitionSize", "Read-only NTFS remount acceptance missing")
+    require("readonly_ntfs_fixture", "$actualVolume[0].FileSystemLabel -ne 'ALTAMAMRO'", "Read-only NTFS remount acceptance missing")
+    require("readonly_ntfs_fixture", "$priorNumbers -contains $current[0].Number -or $current[0].IsBoot -or $current[0].IsSystem", "Read-only NTFS remount acceptance missing")
+    require("crash_probe", "Require(osError is (5 or 19),\"expected access denied or write-protect OS error\");", "Read-only NTFS remount acceptance missing")
+    require("crash_probe", "Console.WriteLine(\"READONLY NTFS OS WRITE: unexpectedly succeeded\");", "Read-only NTFS remount acceptance missing")
+    require("crash_probe", "Console.WriteLine(\"READONLY NTFS OS WRITE: error=\"+osError);", "Read-only NTFS remount acceptance missing")
+    require("crash_probe", "denied=leaseError==osError || leaseError==19;", "Read-only NTFS remount acceptance missing")
+    require("crash_probe", "lease rejected with independently observed write denial", "Read-only NTFS storage acceptance missing")
+    require("crash_probe", "readonly rejection releases handle", "Read-only NTFS storage acceptance missing")
+    require("crash_probe", "writable NTFS admission releases handle", "Read-only NTFS storage acceptance missing")
+    require("crash_probe", "NTFS fixture bytes preserved in every mode", "Read-only NTFS storage acceptance missing")
+    require("windows_probe", "await ExportCrashProbe.RunReadOnlyNtfsStorageAsync();", "Read-only NTFS storage acceptance missing")
+    require("release", "./build/test-native-export-readonly-ntfs-vhd.ps1 -ProbeExe", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "$env:RUNNER_ENVIRONMENT -ne 'github-hosted'", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "$priorNumbers -contains $disk.Number -or $disk.IsBoot -or $disk.IsSystem", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "$partition | Format-Volume -FileSystem NTFS", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "foreach ($mode in @('writable','readonly','restored'))", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "Refusing read-only change outside the original VHD fixture", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "Mount-DiskImage -ImagePath $imagePath -StorageType VHD -Access ReadOnly -ErrorAction Stop", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "$current[0].IsReadOnly -ne $readOnly", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "$output.Contains(\"NATIVE READONLY NTFS PASS: $mode\")", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "Dismount-DiskImage -ImagePath $imagePath -ErrorAction Stop", "Read-only NTFS storage acceptance missing")
+    require("readonly_ntfs_fixture", "NATIVE READONLY NTFS VHD CLEANUP PASS", "Read-only NTFS storage acceptance missing")
     require("crash_probe", "internal static async Task RunFat32StorageAsync()", "Real FAT32 storage acceptance missing")
     require("crash_probe", "drive.DriveType==DriveType.Fixed && drive.DriveFormat==\"FAT32\"", "Real FAT32 storage acceptance missing")
     require("crash_probe", "actual fixed FAT32 volume rejected by production lease", "Real FAT32 storage acceptance missing")
@@ -1239,6 +1279,44 @@ if __name__ == "__main__":
         ("crash_probe", "original database DACL restored exactly"),
         ("crash_probe", "ACL denial and lease retry preserve database bytes"),
         ("crash_probe", "ACL denial preserves exact export evidence"),
+        ("crash_probe", "internal static async Task RunReadOnlyNtfsStorageAsync()"),
+        ("crash_probe", "actual fixed NTFS test volume verified"),
+        ("crash_probe", "FileOptions.WriteThrough);"),
+        ("crash_probe", "direct.WriteByte((byte)(before[0]^0xff));"),
+        ("crash_probe", "direct.Flush(flushToDisk:true);"),
+        ("export_lease", "FileReadOnlyVolume = 0x00080000;"),
+        ("export_lease", "GetVolumeInformationByHandleW"),
+        ("export_lease", "RequireWritableVolume(handle.SafeFileHandle);"),
+        ("export_lease", "if ((flags & FileReadOnlyVolume) != 0)"),
+        ("export_lease", "WriteProtectHResult = unchecked((int)0x80070013);"),
+        ("export_lease", "Marshal.GetHRForLastWin32Error()"),
+        ("crash_probe", "OS denies write access on read-only NTFS"),
+        ("readonly_ntfs_fixture", "Mount-DiskImage -ImagePath $imagePath -StorageType VHD -Access ReadWrite -ErrorAction Stop"),
+        ("readonly_ntfs_fixture", "VHD detach before remount failed"),
+        ("readonly_ntfs_fixture", "$actualPartition[0].Offset -ne $partitionOffset"),
+        ("readonly_ntfs_fixture", "$actualPartition[0].Size -ne $partitionSize"),
+        ("readonly_ntfs_fixture", "$actualVolume[0].FileSystemLabel -ne 'ALTAMAMRO'"),
+        ("readonly_ntfs_fixture", "$priorNumbers -contains $current[0].Number -or $current[0].IsBoot -or $current[0].IsSystem"),
+        ("crash_probe", "Require(osError is (5 or 19),\"expected access denied or write-protect OS error\");"),
+        ("crash_probe", "Console.WriteLine(\"READONLY NTFS OS WRITE: unexpectedly succeeded\");"),
+        ("crash_probe", "Console.WriteLine(\"READONLY NTFS OS WRITE: error=\"+osError);"),
+        ("crash_probe", "denied=leaseError==osError || leaseError==19;"),
+        ("crash_probe", "lease rejected with independently observed write denial"),
+        ("crash_probe", "readonly rejection releases handle"),
+        ("crash_probe", "writable NTFS admission releases handle"),
+        ("crash_probe", "NTFS fixture bytes preserved in every mode"),
+        ("windows_probe", "await ExportCrashProbe.RunReadOnlyNtfsStorageAsync();"),
+        ("release", "./build/test-native-export-readonly-ntfs-vhd.ps1 -ProbeExe"),
+        ("readonly_ntfs_fixture", "$env:RUNNER_ENVIRONMENT -ne 'github-hosted'"),
+        ("readonly_ntfs_fixture", "$priorNumbers -contains $disk.Number -or $disk.IsBoot -or $disk.IsSystem"),
+        ("readonly_ntfs_fixture", "$partition | Format-Volume -FileSystem NTFS"),
+        ("readonly_ntfs_fixture", "foreach ($mode in @('writable','readonly','restored'))"),
+        ("readonly_ntfs_fixture", "Refusing read-only change outside the original VHD fixture"),
+        ("readonly_ntfs_fixture", "Mount-DiskImage -ImagePath $imagePath -StorageType VHD -Access ReadOnly -ErrorAction Stop"),
+        ("readonly_ntfs_fixture", "$current[0].IsReadOnly -ne $readOnly"),
+        ("readonly_ntfs_fixture", "$output.Contains(\"NATIVE READONLY NTFS PASS: $mode\")"),
+        ("readonly_ntfs_fixture", "Dismount-DiskImage -ImagePath $imagePath -ErrorAction Stop"),
+        ("readonly_ntfs_fixture", "NATIVE READONLY NTFS VHD CLEANUP PASS"),
         ("crash_probe", "internal static async Task RunFat32StorageAsync()"),
         ("crash_probe", "drive.DriveType==DriveType.Fixed && drive.DriveFormat==\"FAT32\""),
         ("crash_probe", "actual fixed FAT32 volume rejected by production lease"),
