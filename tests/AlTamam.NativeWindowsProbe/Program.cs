@@ -3131,8 +3131,81 @@ internal static class Program
                     "return group reads and previews preserve durable records and audit");
                 await ProbeEmptyGroupWorkbookAsync(presenter, vm, db, outputFolder, originalId, priorDate);
                 await ProbeMultiPageGroupAsync(presenter, vm, db, outputFolder, actor.UserId);
-                // The Dashboard still holds a populated snapshot from the same
-                // 102-person fixture, even while Administration is displayed.
+                // Only after the existing 102-person report/paging assertions
+                // have completed, seed a separate archived read fixture. This
+                // is not a production archive operation or a new archive API.
+                const string archivedProbeId = "PER-ARCHIVE-LOOKUP-PROBE";
+                const string archivedProbeNumber = "925901";
+                const string archivedProbeName = "ARCHIVED PROBE";
+                using (var archiveConnection = db.CreateOpenConnection())
+                using (var archiveTransaction = archiveConnection.BeginTransaction())
+                using (var archiveCommand = archiveConnection.CreateCommand())
+                {
+                    archiveCommand.Transaction = archiveTransaction;
+                    archiveCommand.CommandText = """
+                        INSERT INTO Persons(PersonId,CurrentVisibleName,NormalizedName,CurrentServiceNumberA,
+                            NormalizedServiceNumberA,FirstRecordedLocalDate,FirstRecordedAtUtc,OrganizationalStatus,ActiveFlag,RowVersion)
+                        VALUES($id,$name,$name,$number,$date,$now,4,0,1);
+                        INSERT INTO PersonIdentityHistory(PersonId,NameSnapshot,ServiceNumberASnapshot,ValidFromLocalDate,
+                            ValidToLocalDate,ChangedByUserId,RecordedAtUtc,Reason)
+                        VALUES($id,$name,$number,$date,NULL,$actor,$now,'Synthetic archived lookup fixture');
+                        """;
+                    archiveCommand.Parameters.AddWithValue("$id", archivedProbeId);
+                    archiveCommand.Parameters.AddWithValue("$name", archivedProbeName);
+                    archiveCommand.Parameters.AddWithValue("$number", archivedProbeNumber);
+                    archiveCommand.Parameters.AddWithValue("$date", priorDate);
+                    archiveCommand.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+                    archiveCommand.Parameters.AddWithValue("$actor", actor.UserId);
+                    await archiveCommand.ExecuteNonQueryAsync();
+                    archiveTransaction.Commit();
+                }
+                Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-LOOKUP-PROBE' AND ActiveFlag=0 AND OrganizationalStatus=4;") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='PER-ARCHIVE-LOOKUP-PROBE';") == 0 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 103,
+                    "archived lookup fixture has durable inactive identity without assignment");
+                await RecordProbeOperatorActionAsync(vm, "unified archived lookup before logout");
+                vm.NavigateCommand.Execute(NativeScreen.Dashboard);
+                var archivedDashboard = vm.Dashboard;
+                await WaitForAsync(() => ReferenceEquals(presenter.Content, archivedDashboard) &&
+                    archivedDashboard.IsDataConnected && !archivedDashboard.IsLoading &&
+                    FindVisual<NativeDashboardView>(presenter) is { IsLoaded: true, IsVisible: true });
+                var archivedView = FindVisual<NativeDashboardView>(presenter)!;
+                Require(archivedDashboard.TotalForce == 102 && archivedDashboard.TotalRows == 102 &&
+                    archivedDashboard.Rows.Count == 100 &&
+                    archivedDashboard.Rows.All(x => x.PersonId != archivedProbeId),
+                    "archived lookup excludes synthetic archive from active dashboard");
+                long archiveLookupAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                var archivedLookup = archivedDashboard.PersonLookup;
+                ExecuteBoundButton(archivedView, archivedLookup.OpenCommand);
+                await WaitForAsync(() => archivedLookup.IsOpen &&
+                    FindVisible<TextBox>(archivedView, t =>
+                        System.Windows.Automation.AutomationProperties.GetName(t) ==
+                            "البحث الموحد بالاسم أو الرقم (ع)") is not null);
+                EnterText(archivedView, "البحث الموحد بالاسم أو الرقم (ع)", archivedProbeNumber);
+                ExecuteBoundButton(archivedView, archivedLookup.SearchCommand);
+                await WaitForAsync(() => !archivedLookup.IsBusy);
+                Require(archivedLookup.Rows.Count == 1 &&
+                    archivedLookup.Rows[0] is { OrganizationalStatus: 4, StatusLabel: "مؤرشف", SiteName: "غير محدد" } &&
+                    archivedLookup.Rows[0].PersonId == archivedProbeId &&
+                    archivedLookup.Rows[0].ServiceNumberA == archivedProbeNumber &&
+                    archivedLookup.Rows[0].Name == archivedProbeName,
+                    "archived lookup exact number returns canonical archived identity");
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var archivedLookupGrid = FindVisible<DataGrid>(archivedView, g =>
+                    ReferenceEquals(g.ItemsSource, archivedLookup.Rows));
+                Require(archivedLookupGrid is not null, "archived lookup bound grid exists");
+                RequireGrid(archivedLookupGrid!, new[] { "الرقم (ع)", "الاسم", "الموقع", "الوضع التنظيمي" }, 4, 1);
+                Require(archivedLookupGrid!.FlowDirection == FlowDirection.RightToLeft &&
+                    archivedLookupGrid.Items[0] is NativePersonLookupRow archiveResult &&
+                    archiveResult.PersonId == archivedProbeId && archiveResult.OrganizationalStatus == 4,
+                    "archived lookup actual RTL read-only grid contains original identity");
+                Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 103 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-LOOKUP-PROBE' AND ActiveFlag=0 AND OrganizationalStatus=4;") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == archiveLookupAudits,
+                    "archived lookup preserves durable personnel attendance movement and audit");
+                // Leave the populated lookup open deliberately for logout.
                 var logoutDashboard = vm.Dashboard;
                 Require(logoutDashboard.IsDataConnected && logoutDashboard.TotalForce == 102 &&
                     logoutDashboard.TotalRows == 102 && logoutDashboard.Rows.Count == 100 &&
@@ -3160,6 +3233,14 @@ internal static class Program
                     !logoutDashboard.PreviousPageCommand.CanExecute(null) &&
                     !vm.NavigateCommand.CanExecute(NativeScreen.Dashboard),
                     "dashboard logout denies all read and navigation commands");
+                Require(!archivedLookup.IsOpen && !archivedLookup.IsBusy &&
+                    archivedLookup.Rows.Count == 0 && archivedLookup.Term.Length == 0 &&
+                    archivedLookup.Notice.Length == 0 &&
+                    !archivedLookup.OpenCommand.CanExecute(null) &&
+                    !archivedLookup.SearchCommand.CanExecute(null) &&
+                    !archivedLookup.CloseCommand.CanExecute(null),
+                    "archived lookup logout scrubs populated results and denies stale commands");
+                Console.WriteLine("NATIVE ARCHIVED PERSON LOOKUP LOGOUT ACCEPTANCE PASS");
                 Console.WriteLine("NATIVE DASHBOARD LOGOUT PRIVACY ACCEPTANCE PASS");
                 Require(!vm.IsAuthenticated && !admin.IsDataConnected && admin.Rows.Count == 0 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
