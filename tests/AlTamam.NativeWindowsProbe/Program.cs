@@ -709,6 +709,55 @@ internal static class Program
         Require(monthly.PersonId == personId && monthly.Days[DateTime.Today.Day - 1].Symbol == symbol &&
             !string.IsNullOrWhiteSpace(symbol), "monthly cell matches durable revised attendance");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified");
+        await RecordProbeOperatorActionAsync(vm, "dashboard status filters after durable revision");
+        vm.NavigateCommand.Execute(NativeScreen.Dashboard);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Dashboard) &&
+            vm.Dashboard.IsDataConnected && !vm.Dashboard.IsLoading &&
+            FindVisual<NativeDashboardView>(presenter) is { IsLoaded: true, IsVisible: true });
+        var statusDashboard = FindVisual<NativeDashboardView>(presenter)!;
+        var statusGrid = (DataGrid)statusDashboard.FindName("PersonnelGrid");
+        var dashboardPage = vm.Dashboard;
+        Require(dashboardPage.TotalForce == 1 && dashboardPage.Rows.Count == 1 &&
+            dashboardPage.Rows[0].PersonId == personId && dashboardPage.Rows[0].StatusName == revisedLabel,
+            "dashboard reflects durable revised absence");
+        Require(dashboardPage.Counters.Single(x => x.StatusId == "STS-ABSENT").Count == 1 &&
+            dashboardPage.Counters.Single(x => x.StatusId == "STS-PRESENT").Count == 0,
+            "dashboard counters match durable absence and zero presence");
+
+        async Task FilterDashboardAsync(string statusId, int expectedRows)
+        {
+            await RecordProbeOperatorActionAsync(vm, "dashboard filter " + statusId);
+            var button = FindVisible<Button>(statusDashboard, b =>
+                ReferenceEquals(b.Command, dashboardPage.SelectStatusCommand) &&
+                b.CommandParameter is string parameter && parameter == statusId);
+            Require(button is { IsEnabled: true } && dashboardPage.SelectStatusCommand.CanExecute(statusId),
+                "visible dashboard status card command");
+            button!.Command.Execute(button.CommandParameter);
+            await WaitForAsync(() => dashboardPage.IsDataConnected && !dashboardPage.IsLoading &&
+                dashboardPage.SelectedStatusId == statusId && dashboardPage.Rows.Count == expectedRows &&
+                dashboardPage.TotalRows == expectedRows && statusGrid.Items.Count == expectedRows);
+            Require(dashboardPage.Page == 1 && dashboardPage.TotalForce == 1 &&
+                dashboardPage.Counters.Single(x => x.StatusId == statusId).IsSelected &&
+                dashboardPage.Counters.Count(x => x.IsSelected) == 1,
+                "dashboard selected card and independent total force");
+            RequireGrid(statusGrid, new[] { "الرقم", "الرقم (ع)", "الاسم", "الموقع", "الحالة" },
+                5 + dashboardPage.CustomColumns.Count, expectedRows);
+            if (expectedRows == 1)
+                Require(statusGrid.Items[0] is NativeDashboardRow filtered && filtered.PersonId == personId &&
+                    filtered.StatusName == revisedLabel, "filtered dashboard shows canonical absence");
+        }
+
+        await FilterDashboardAsync("STS-ABSENT", 1);
+        await FilterDashboardAsync("STS-PRESENT", 0);
+        await FilterDashboardAsync("", 1);
+        Require(await CountsMatchAsync(db,
+            ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;", 1),
+            ("SELECT COUNT(*) FROM AttendanceRecords;", 1),
+            ("SELECT COUNT(*) FROM AttendanceRevisions;", 1),
+            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';", 1)),
+            "dashboard status filtering preserves attendance and audit");
+        Console.WriteLine("NATIVE DASHBOARD STATUS FILTER ACCEPTANCE PASS");
+
     }
 
     private static void EnterRangeDate(ContentControl presenter, string automationName, DateTime value)
