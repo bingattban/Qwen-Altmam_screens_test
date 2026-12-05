@@ -2462,6 +2462,68 @@ internal static class Program
                 ("SELECT COUNT(*) FROM AttendanceRecords;", 3),
                 ("SELECT COUNT(*) FROM AttendanceRevisions;", 2)),
             "external movement durable readback proves inactive identity and preserved historical attendance");
+
+        // Reuse the canonically transferred person; a same-day historical
+        // attendance row may still appear in the temporal dashboard roster.
+        // The standalone search must not change that roster or its totals.
+        await RecordProbeOperatorActionAsync(vm, "unified lookup externally transferred person");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA='923452' AND ActiveFlag=0 AND OrganizationalStatus=2;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923452' AND a.ValidToLocalDate IS NULL;") == 0,
+            "external lookup begins with durable inactive identity and closed assignment");
+        vm.NavigateCommand.Execute(NativeScreen.Dashboard);
+        var externalDashboard = vm.Dashboard;
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, externalDashboard) &&
+            externalDashboard.IsDataConnected && !externalDashboard.IsLoading &&
+            FindVisual<NativeDashboardView>(presenter) is { IsLoaded: true, IsVisible: true });
+        var externalView = FindVisual<NativeDashboardView>(presenter)!;
+        var externalRosterIds = externalDashboard.Rows.Select(x => x.PersonId).ToArray();
+        long externalForce = externalDashboard.TotalForce;
+        long externalTotal = externalDashboard.TotalRows;
+        long externalAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        var externalLookup = externalDashboard.PersonLookup;
+        ExecuteBoundButton(externalView, externalLookup.OpenCommand);
+        await WaitForAsync(() => externalLookup.IsOpen &&
+            FindVisible<TextBox>(externalView, t =>
+                System.Windows.Automation.AutomationProperties.GetName(t) ==
+                    "البحث الموحد بالاسم أو الرقم (ع)") is not null);
+        EnterText(externalView, "البحث الموحد بالاسم أو الرقم (ع)", "923452");
+        ExecuteBoundButton(externalView, externalLookup.SearchCommand);
+        await WaitForAsync(() => !externalLookup.IsBusy);
+        Require(externalLookup.Rows.Count == 1 &&
+            externalLookup.Rows[0] is { OrganizationalStatus: 2, StatusLabel: "منقول خارجيا", SiteName: "غير محدد" } &&
+            externalLookup.Rows[0].PersonId == row.PersonId &&
+            externalLookup.Rows[0].ServiceNumberA == "923452" &&
+            externalLookup.Rows[0].Name == "فرد جماعي اختباري 2",
+            "external lookup exact number matches original transferred identity");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var externalLookupGrid = FindVisible<DataGrid>(externalView, g =>
+            ReferenceEquals(g.ItemsSource, externalLookup.Rows));
+        Require(externalLookupGrid is not null, "external lookup bound grid exists");
+        RequireGrid(externalLookupGrid!, new[] { "الرقم (ع)", "الاسم", "الموقع", "الوضع التنظيمي" }, 4, 1);
+        Require(externalLookupGrid!.FlowDirection == FlowDirection.RightToLeft &&
+            externalLookupGrid.Items[0] is NativePersonLookupRow externalResult &&
+            externalResult.PersonId == row.PersonId && externalResult.OrganizationalStatus == 2,
+            "external lookup actual RTL read-only results grid");
+        ExecuteBoundButton(externalView, externalLookup.CloseCommand);
+        await WaitForAsync(() => !externalLookup.IsOpen && !externalLookupGrid.IsVisible);
+        Require(externalLookup.Rows.Count == 0 && externalLookup.Term.Length == 0 &&
+            !externalLookup.SearchCommand.CanExecute(null) &&
+            externalDashboard.TotalForce == externalForce && externalDashboard.TotalRows == externalTotal &&
+            externalDashboard.Rows.Select(x => x.PersonId).SequenceEqual(externalRosterIds),
+            "external lookup close scrubs private results and preserves dashboard snapshot");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA='923452' AND ActiveFlag=0 AND OrganizationalStatus=2;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=2;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == externalAudits,
+            "external lookup preserves durable movement attendance revisions and audit");
+        Console.WriteLine("NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS");
+        vm.NavigateCommand.Execute(NativeScreen.Administration);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, admin) &&
+            admin.IsDataConnected && !admin.IsLoading &&
+            FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+
         await RecordProbeOperatorActionAsync(vm, "group report includes externally transferred identity");
         await admin.SelectSiteAsync("");
         await admin.SelectStatusAsync(0);
