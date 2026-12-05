@@ -13,6 +13,7 @@ FILES = {
     "journal": "src/AlTamam.Application/Bridge/ExportPublicationJournal.cs",
     "lease": "src/AlTamam.Application/Bridge/ExportDatabaseLease.cs",
     "recovery": "src/AlTamam.Application/Bridge/ExportPublicationRecoveryReader.cs",
+    "recoverytimestamp": "tests/AlTamam.Tests/Bridge/ExportRecoveryTimestampTests.cs",
     "recoveryvm": "src/AlTamam.NativePresentation/NativeExportRecoveryViewModel.cs",
     "settingspage": "src/AlTamam.NativePresentation/NativePageViewModels.cs",
     "settingsshell": "src/AlTamam.NativePresentation/NativeShellViewModel.cs",
@@ -90,8 +91,22 @@ NEEDED = {
         "result.Rows.Count>50",
         "_pending?.Cancel()",
     ),
+    "recoverytimestamp": (
+        "Timestamp_only_change_after_observation_suppresses_stale_details",
+        "UPDATE AppSettings SET UpdatedAtUtc=$after",
+        "Assert.Single(stale.Items, item => item.OperationId == id)",
+        "Assert.Equal(ExportRecoveryObservation.Unavailable, changed.Observation);",
+        "Assert.Empty(changed.Mode);",
+        "Assert.Empty(changed.FileName);",
+        "Assert.Equal(after, rows.GetString(1));",
+        "Assert.True(baseline.Items.SequenceEqual(fresh.Items));",
+    ),
     "recovery": (
-        "!await EvidenceStillMatchesAsync(row.RowId, row.Key, row.Record, row.Audit, ct)",
+        "!await EvidenceStillMatchesAsync(row.RowId, row.Key, row.Record, row.Audit, row.UpdatedAt, ct)",
+        "reader.GetInt64(3) != 0, reader.GetString(4)",
+        "bool audit, string updatedAt, CancellationToken ct",
+        "string.Equals(updatedAt, reader.GetString(2), StringComparison.Ordinal)",
+        "s.UpdatedAtUtc",
         "!string.Equals(configured, currentFolder, StringComparison.Ordinal)",
         "s.rowid=$rowId AND s.SettingKey=$key",
         "audit == (reader.GetInt64(1) != 0)",
@@ -445,6 +460,8 @@ def check(data):
     if not 0<=registration<insert:
         errors.append("Active export must be registered before durable intent insertion")
     recovery=data["recovery"]
+    if recovery.count("s.UpdatedAtUtc") != 2:
+        errors.append("Recovery timestamp must be selected in both observation and revalidation queries")
     active=recovery.find("activeAtStart.Contains(id) || ExportPublicationJournal.IsActive(database, id)")
     inspect=recovery.find("var observation = await ObserveAsync(")
     if not 0<=active<inspect:
@@ -553,7 +570,19 @@ if __name__ == "__main__":
         ("individual","await journal.CompleteAsync(connection, tx, path, actualHash, token)"),
         ("personneltests","Assert.Equal(\"prepared\", retained[\"state\"]!.GetValue<string>());"),
         ("personneltests","Assert.Equal(originalHash, retained[\"sha256\"]!.GetValue<string>());"),
-        ("recovery","!await EvidenceStillMatchesAsync(row.RowId, row.Key, row.Record, row.Audit, ct)"),
+        ("recovery","!await EvidenceStillMatchesAsync(row.RowId, row.Key, row.Record, row.Audit, row.UpdatedAt, ct)"),
+        ("recovery","reader.GetInt64(3) != 0, reader.GetString(4)"),
+        ("recovery","bool audit, string updatedAt, CancellationToken ct"),
+        ("recovery","string.Equals(updatedAt, reader.GetString(2), StringComparison.Ordinal)"),
+        ("recovery","s.UpdatedAtUtc"),
+        ("recoverytimestamp","Timestamp_only_change_after_observation_suppresses_stale_details"),
+        ("recoverytimestamp","UPDATE AppSettings SET UpdatedAtUtc=$after"),
+        ("recoverytimestamp","Assert.Single(stale.Items, item => item.OperationId == id)"),
+        ("recoverytimestamp","Assert.Equal(ExportRecoveryObservation.Unavailable, changed.Observation);"),
+        ("recoverytimestamp","Assert.Empty(changed.Mode);"),
+        ("recoverytimestamp","Assert.Empty(changed.FileName);"),
+        ("recoverytimestamp","Assert.Equal(after, rows.GetString(1));"),
+        ("recoverytimestamp","Assert.True(baseline.Items.SequenceEqual(fresh.Items));"),
         ("recovery","!string.Equals(configured, currentFolder, StringComparison.Ordinal)"),
         ("recovery","s.rowid=$rowId AND s.SettingKey=$key"),
         ("recovery","audit == (reader.GetInt64(1) != 0)"),
