@@ -95,6 +95,17 @@ def failures(data):
         "(\"SELECT COUNT(*) FROM PersonIdentityHistory;\", identityBeforeSearch)",
         "(\"SELECT COUNT(*) FROM Persons;\", personnelBeforeSearch)",
         "NATIVE DASHBOARD SEARCH ACCEPTANCE PASS",
+        "dashboard reflects durable revised absence",
+        "dashboard counters match durable absence and zero presence",
+        "ReferenceEquals(b.Command, dashboardPage.SelectStatusCommand)",
+        "dashboardPage.SelectedStatusId == statusId && dashboardPage.Rows.Count == expectedRows",
+        "dashboard selected card and independent total force",
+        "filtered dashboard shows canonical absence",
+        "await FilterDashboardAsync(\"STS-ABSENT\", 1);",
+        "await FilterDashboardAsync(\"STS-PRESENT\", 0);",
+        "await FilterDashboardAsync(\"\", 1);",
+        "dashboard status filtering preserves attendance and audit",
+        "NATIVE DASHBOARD STATUS FILTER ACCEPTANCE PASS",
     ):
         require("probe",token)
     if data["tests"].count("[Fact]") < 7:
@@ -137,6 +148,17 @@ if __name__=="__main__":
         ("probe","(\"SELECT COUNT(*) FROM PersonIdentityHistory;\", identityBeforeSearch)"),
         ("probe","(\"SELECT COUNT(*) FROM Persons;\", personnelBeforeSearch)"),
         ("probe","NATIVE DASHBOARD SEARCH ACCEPTANCE PASS"),
+        ("probe","dashboard reflects durable revised absence"),
+        ("probe","dashboard counters match durable absence and zero presence"),
+        ("probe","ReferenceEquals(b.Command, dashboardPage.SelectStatusCommand)"),
+        ("probe","dashboardPage.SelectedStatusId == statusId && dashboardPage.Rows.Count == expectedRows"),
+        ("probe","dashboard selected card and independent total force"),
+        ("probe","filtered dashboard shows canonical absence"),
+        ("probe","await FilterDashboardAsync(\"STS-ABSENT\", 1);"),
+        ("probe","await FilterDashboardAsync(\"STS-PRESENT\", 0);"),
+        ("probe","await FilterDashboardAsync(\"\", 1);"),
+        ("probe","dashboard status filtering preserves attendance and audit"),
+        ("probe","NATIVE DASHBOARD STATUS FILTER ACCEPTANCE PASS"),
         ("release","dotnet publish src/AlTamam.DesktopHost/AlTamam.DesktopHost.csproj"),
     ):
         mut=DATA.copy()
