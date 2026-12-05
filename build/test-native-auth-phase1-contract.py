@@ -1111,6 +1111,13 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified", "Release must require multi-page group selection checkpoint")
     require("windows_probe", "NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS", "Missing Dashboard pagination runtime checkpoint")
     require("release", "-not $output.Contains('NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS') -or", "Release must require Dashboard pagination runtime checkpoint")
+    require("windows_probe", "dashboard logout starts with a populated snapshot", "Missing mandatory Dashboard logout privacy evidence")
+    require("windows_probe", "dashboard logout starts with enabled read commands", "Missing mandatory Dashboard logout privacy evidence")
+    require("windows_probe", "dashboard logout removes all personnel and aggregate data", "Missing mandatory Dashboard logout privacy evidence")
+    require("windows_probe", "dashboard logout resets search filters and pagination", "Missing mandatory Dashboard logout privacy evidence")
+    require("windows_probe", "dashboard logout denies all read and navigation commands", "Missing mandatory Dashboard logout privacy evidence")
+    require("windows_probe", "NATIVE DASHBOARD LOGOUT PRIVACY ACCEPTANCE PASS", "Missing mandatory Dashboard logout privacy evidence")
+    require("release", "-not $output.Contains('NATIVE DASHBOARD LOGOUT PRIVACY ACCEPTANCE PASS') -or", "Release must require Dashboard logout privacy runtime checkpoint")
     require("windows_probe", "NATIVE PROBE CHECKPOINT: group Excel durable audit and rollback on audit failure verified", "Missing group audit runtime checkpoint")
     require("release", "NATIVE PROBE CHECKPOINT: group Excel durable audit and rollback on audit failure verified", "Release must require group audit runtime checkpoint")
     require("windows_probe", "NATIVE PROBE CHECKPOINT: group Excel destination-bound approval and stale-path rejection verified", "Missing group destination runtime checkpoint")
@@ -1576,6 +1583,13 @@ if __name__ == "__main__":
         ("release", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified"),
         ("windows_probe", "NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS"),
         ("release", "-not $output.Contains('NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS') -or"),
+        ("windows_probe", "dashboard logout starts with a populated snapshot"),
+        ("windows_probe", "dashboard logout starts with enabled read commands"),
+        ("windows_probe", "dashboard logout removes all personnel and aggregate data"),
+        ("windows_probe", "dashboard logout resets search filters and pagination"),
+        ("windows_probe", "dashboard logout denies all read and navigation commands"),
+        ("windows_probe", "NATIVE DASHBOARD LOGOUT PRIVACY ACCEPTANCE PASS"),
+        ("release", "-not $output.Contains('NATIVE DASHBOARD LOGOUT PRIVACY ACCEPTANCE PASS') -or"),
         ("windows_probe", "group audit verifies real actor and immutable previous event hash"),
         ("windows_probe", "group audit reconciles actual workbook hash and approved counters without personal contents"),
         ("windows_probe", "group audit preview writes neither file nor audit"),
