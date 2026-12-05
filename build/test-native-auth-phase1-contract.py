@@ -1188,6 +1188,15 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "separated lookup preserves durable separation attendance and audit", "Missing separated person lookup runtime acceptance evidence")
     require("windows_probe", "NATIVE SEPARATED PERSON LOOKUP ACCEPTANCE PASS", "Missing separated person lookup runtime acceptance evidence")
     require("release", "$output.Contains('NATIVE SEPARATED PERSON LOOKUP ACCEPTANCE PASS')", "Release must require separated lookup runtime evidence")
+    require("windows_probe", "bounded lookup fixture has 101 matching encrypted identities", "Missing mandatory bounded person lookup runtime evidence")
+    require("windows_probe", "bounded lookup returns exactly 50 distinct matching active identities", "Missing mandatory bounded person lookup runtime evidence")
+    require("windows_probe", "bounded lookup real RTL grid contains only returned identities", "Missing mandatory bounded person lookup runtime evidence")
+    require("windows_probe", "bounded lookup term edit removes stale capped results", "Missing mandatory bounded person lookup runtime evidence")
+    require("windows_probe", "bounded lookup exact search reaches identity beyond first page", "Missing mandatory bounded person lookup runtime evidence")
+    require("windows_probe", "bounded lookup close preserves roster paging and durable records", "Missing mandatory bounded person lookup runtime evidence")
+    require("windows_probe", "NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS", "Missing mandatory bounded person lookup runtime evidence")
+    require("windows_probe", "bounded lookup bound results grid exists", "Missing mandatory bounded person lookup runtime evidence")
+    require("release", "$output.Contains('NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS')", "Release must require bounded lookup runtime evidence")
     require("windows_probe", "dashboard logout starts with a populated snapshot", "Missing mandatory Dashboard logout privacy evidence")
     require("windows_probe", "dashboard logout starts with enabled read commands", "Missing mandatory Dashboard logout privacy evidence")
     require("windows_probe", "dashboard logout removes all personnel and aggregate data", "Missing mandatory Dashboard logout privacy evidence")
@@ -1695,6 +1704,15 @@ if __name__ == "__main__":
         ("windows_probe", "separated lookup preserves durable separation attendance and audit"),
         ("windows_probe", "NATIVE SEPARATED PERSON LOOKUP ACCEPTANCE PASS"),
         ("release", "$output.Contains('NATIVE SEPARATED PERSON LOOKUP ACCEPTANCE PASS')"),
+        ("windows_probe", "bounded lookup fixture has 101 matching encrypted identities"),
+        ("windows_probe", "bounded lookup returns exactly 50 distinct matching active identities"),
+        ("windows_probe", "bounded lookup real RTL grid contains only returned identities"),
+        ("windows_probe", "bounded lookup term edit removes stale capped results"),
+        ("windows_probe", "bounded lookup exact search reaches identity beyond first page"),
+        ("windows_probe", "bounded lookup close preserves roster paging and durable records"),
+        ("windows_probe", "NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS"),
+        ("windows_probe", "bounded lookup bound results grid exists"),
+        ("release", "$output.Contains('NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS')"),
         ("windows_probe", "dashboard logout starts with a populated snapshot"),
         ("windows_probe", "dashboard logout starts with enabled read commands"),
         ("windows_probe", "dashboard logout removes all personnel and aggregate data"),
