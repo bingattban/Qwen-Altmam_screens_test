@@ -3394,10 +3394,10 @@ internal static class Program
             !boundedLookup.SearchCommand.CanExecute(null) && pagingDashboard.TotalForce == 102 &&
             pagingDashboard.TotalRows == 102 && pagingDashboard.Page == 1 &&
             pagingDashboard.Rows.Select(x => x.PersonId).SequenceEqual(expectedFirstPage) &&
-            await CountsMatchAsync(db, ("SELECT COUNT(*) FROM Persons;", 102),
-                ("SELECT COUNT(*) FROM AttendanceRecords;", 1),
-                ("SELECT COUNT(*) FROM PersonnelMovements;", 2),
-                ("SELECT COUNT(*) FROM AuditEvents;", boundedLookupAudits)),
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 102 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == boundedLookupAudits,
             "bounded lookup close preserves roster paging and durable records");
         Console.WriteLine("NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS");
 
