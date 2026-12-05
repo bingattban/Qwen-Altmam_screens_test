@@ -729,7 +729,9 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", 'phase="contender rejection and child termination";\n            timeout.CancelAfter(TimeSpan.FromSeconds(90));', "Independent contention timeout budget missing")
     require("crash_probe", 'phase="leased recovery and evidence verification";\n            timeout.CancelAfter(TimeSpan.FromSeconds(90));', "Independent recovery timeout budget missing")
     require("crash_probe", "catch(OperationCanceledException ex) when(timeout.IsCancellationRequested)", "Crash timeout diagnostics missing")
-    require("release", "timeout-minutes: ${{ matrix.scenario == 'bulk' && 55 || 30 }}", "Bulk job needs bounded aggregate budget")
+    native_timeout = files["release"].split("  native-acceptance:\n", 1)[-1].split("  package:\n", 1)[0]
+    if re.findall(r"(?m)^    timeout-minutes:[^\n]*$", native_timeout) != ["    timeout-minutes: 30"]:
+        problems.append("Each independent native acceptance job requires the exact 30-minute ceiling")
     require("crash_probe", "independent individual contender rejected by database lease", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "independent group contender rejected by database lease", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "individual contender preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
@@ -1837,6 +1839,8 @@ if __name__ == "__main__":
     for before, after in (
         ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
         ("elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {", "elseif ($env:NATIVE_SCENARIO -eq 'not-required') {"),
+        ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 55"),
+        ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging."),
         ("if ($LASTEXITCODE -ne 0) { throw 'FAT32 VHD acceptance failed' }", "# ignored FAT32 failure"),
     ):
         changed = files.copy()
