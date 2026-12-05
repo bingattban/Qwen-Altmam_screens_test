@@ -1142,6 +1142,7 @@ def check(files: dict[str, str]) -> list[str]:
             "NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified",
             "NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified",
             "NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified",
+            "NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS",
             "NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified",
             "NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified",
         )),
@@ -1197,6 +1198,14 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS", "Missing mandatory bounded person lookup runtime evidence")
     require("windows_probe", "bounded lookup bound results grid exists", "Missing mandatory bounded person lookup runtime evidence")
     require("release", "$output.Contains('NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS')", "Release must require bounded lookup runtime evidence")
+    require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
+    require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
+    require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
+    require("windows_probe", "external lookup close scrubs private results and preserves dashboard snapshot", "Missing external person lookup runtime evidence")
+    require("windows_probe", "external lookup preserves durable movement attendance revisions and audit", "Missing external person lookup runtime evidence")
+    require("windows_probe", "NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS", "Missing external person lookup runtime evidence")
+    require("windows_probe", "external lookup bound grid exists", "Missing external person lookup runtime evidence")
+    require("release", "$output.Contains('NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS')", "Release must require external lookup runtime evidence")
     require("windows_probe", "dashboard logout starts with a populated snapshot", "Missing mandatory Dashboard logout privacy evidence")
     require("windows_probe", "dashboard logout starts with enabled read commands", "Missing mandatory Dashboard logout privacy evidence")
     require("windows_probe", "dashboard logout removes all personnel and aggregate data", "Missing mandatory Dashboard logout privacy evidence")
@@ -1713,6 +1722,14 @@ if __name__ == "__main__":
         ("windows_probe", "NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS"),
         ("windows_probe", "bounded lookup bound results grid exists"),
         ("release", "$output.Contains('NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS')"),
+        ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
+        ("windows_probe", "external lookup exact number matches original transferred identity"),
+        ("windows_probe", "external lookup actual RTL read-only results grid"),
+        ("windows_probe", "external lookup close scrubs private results and preserves dashboard snapshot"),
+        ("windows_probe", "external lookup preserves durable movement attendance revisions and audit"),
+        ("windows_probe", "NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS"),
+        ("windows_probe", "external lookup bound grid exists"),
+        ("release", "$output.Contains('NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS')"),
         ("windows_probe", "dashboard logout starts with a populated snapshot"),
         ("windows_probe", "dashboard logout starts with enabled read commands"),
         ("windows_probe", "dashboard logout removes all personnel and aggregate data"),

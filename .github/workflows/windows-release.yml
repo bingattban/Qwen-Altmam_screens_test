@@ -771,6 +771,7 @@ jobs:
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified') -or
+                  -not $output.Contains('NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified')) {
                 throw "Native movements probe failed: $errors"
