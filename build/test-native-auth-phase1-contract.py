@@ -1169,6 +1169,17 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "automatic register read and invalid search preserve durable records and audit", "Missing mandatory automatic register empty acceptance evidence")
     require("windows_probe", "NATIVE AUTO REGISTER EMPTY ACCEPTANCE PASS", "Missing mandatory automatic register empty acceptance evidence")
     require("release", "'NATIVE AUTO REGISTER EMPTY ACCEPTANCE PASS',", "Release must require automatic register runtime checkpoint")
+    require("windows_probe", "unified lookup starts closed and authorized", "Missing mandatory unified person lookup acceptance evidence")
+    require("windows_probe", "unified lookup empty term denies search", "Missing mandatory unified person lookup acceptance evidence")
+    require("windows_probe", "unified lookup exact canonical identity and organizational status", "Missing mandatory unified person lookup acceptance evidence")
+    require("windows_probe", "unified lookup bound results grid exists", "Missing mandatory unified person lookup acceptance evidence")
+    require("windows_probe", "unified lookup actual RTL read-only grid matches identity", "Missing mandatory unified person lookup acceptance evidence")
+    require("windows_probe", "unified lookup term edit immediately revokes old results", "Missing mandatory unified person lookup acceptance evidence")
+    require("windows_probe", "unified lookup unmatched term returns canonical empty result", "Missing mandatory unified person lookup acceptance evidence")
+    require("windows_probe", "unified lookup close scrubs results and denies stale search", "Missing mandatory unified person lookup acceptance evidence")
+    require("windows_probe", "unified lookup remains independent of roster and durable attendance and audit", "Missing mandatory unified person lookup acceptance evidence")
+    require("windows_probe", "NATIVE UNIFIED PERSON LOOKUP ACCEPTANCE PASS", "Missing mandatory unified person lookup acceptance evidence")
+    require("release", "'NATIVE UNIFIED PERSON LOOKUP ACCEPTANCE PASS',", "Release must require unified person lookup runtime checkpoint")
     require("windows_probe", "dashboard logout starts with a populated snapshot", "Missing mandatory Dashboard logout privacy evidence")
     require("windows_probe", "dashboard logout starts with enabled read commands", "Missing mandatory Dashboard logout privacy evidence")
     require("windows_probe", "dashboard logout removes all personnel and aggregate data", "Missing mandatory Dashboard logout privacy evidence")
@@ -1657,6 +1668,17 @@ if __name__ == "__main__":
         ("windows_probe", "automatic register read and invalid search preserve durable records and audit"),
         ("windows_probe", "NATIVE AUTO REGISTER EMPTY ACCEPTANCE PASS"),
         ("release", "'NATIVE AUTO REGISTER EMPTY ACCEPTANCE PASS',"),
+        ("windows_probe", "unified lookup starts closed and authorized"),
+        ("windows_probe", "unified lookup empty term denies search"),
+        ("windows_probe", "unified lookup exact canonical identity and organizational status"),
+        ("windows_probe", "unified lookup bound results grid exists"),
+        ("windows_probe", "unified lookup actual RTL read-only grid matches identity"),
+        ("windows_probe", "unified lookup term edit immediately revokes old results"),
+        ("windows_probe", "unified lookup unmatched term returns canonical empty result"),
+        ("windows_probe", "unified lookup close scrubs results and denies stale search"),
+        ("windows_probe", "unified lookup remains independent of roster and durable attendance and audit"),
+        ("windows_probe", "NATIVE UNIFIED PERSON LOOKUP ACCEPTANCE PASS"),
+        ("release", "'NATIVE UNIFIED PERSON LOOKUP ACCEPTANCE PASS',"),
         ("windows_probe", "dashboard logout starts with a populated snapshot"),
         ("windows_probe", "dashboard logout starts with enabled read commands"),
         ("windows_probe", "dashboard logout removes all personnel and aggregate data"),

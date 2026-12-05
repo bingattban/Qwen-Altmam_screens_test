@@ -820,6 +820,56 @@ internal static class Program
             "dashboard site and name filtering preserves durable records");
         Console.WriteLine("NATIVE DASHBOARD SITE SEARCH REFRESH ACCEPTANCE PASS");
 
+        // Reuse the existing real, revised personnel identity. This is a
+        // separate read-only all-organizational-status lookup, not a filter
+        // on the Dashboard roster or an implicit attendance approval.
+        await RecordProbeOperatorActionAsync(vm, "open unified person lookup");
+        long lookupAuditBaseline = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        var lookup = dashboardPage.PersonLookup;
+        Require(!lookup.IsOpen && lookup.OpenCommand.CanExecute(null),
+            "unified lookup starts closed and authorized");
+        ExecuteBoundButton(statusDashboard, lookup.OpenCommand);
+        await WaitForAsync(() => lookup.IsOpen &&
+            FindVisible<TextBox>(statusDashboard, t =>
+                System.Windows.Automation.AutomationProperties.GetName(t) ==
+                    "البحث الموحد بالاسم أو الرقم (ع)") is not null);
+        Require(lookup.Rows.Count == 0 && !lookup.SearchCommand.CanExecute(null),
+            "unified lookup empty term denies search");
+        EnterText(statusDashboard, "البحث الموحد بالاسم أو الرقم (ع)", "812346");
+        ExecuteBoundButton(statusDashboard, lookup.SearchCommand);
+        await WaitForAsync(() => !lookup.IsBusy);
+        Require(lookup.Rows.Count == 1 && lookup.Rows[0].PersonId == personId &&
+            lookup.Rows[0].ServiceNumberA == "812346" && lookup.Rows[0].Name == canonicalName &&
+            lookup.Rows[0].SiteName == assignedSiteName && lookup.Rows[0].OrganizationalStatus == 1,
+            "unified lookup exact canonical identity and organizational status");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var lookupGrid = FindVisible<DataGrid>(statusDashboard, grid =>
+            ReferenceEquals(grid.ItemsSource, lookup.Rows));
+        Require(lookupGrid is not null, "unified lookup bound results grid exists");
+        RequireGrid(lookupGrid!, new[] { "الرقم (ع)", "الاسم", "الموقع", "الوضع التنظيمي" }, 4, 1);
+        Require(lookupGrid!.FlowDirection == FlowDirection.RightToLeft &&
+            lookupGrid.Items[0] is NativePersonLookupRow lookupRow && lookupRow.PersonId == personId,
+            "unified lookup actual RTL read-only grid matches identity");
+        EnterText(statusDashboard, "البحث الموحد بالاسم أو الرقم (ع)", "99999999999999999999");
+        Require(lookup.Rows.Count == 0 && lookup.SearchCommand.CanExecute(null),
+            "unified lookup term edit immediately revokes old results");
+        ExecuteBoundButton(statusDashboard, lookup.SearchCommand);
+        await WaitForAsync(() => !lookup.IsBusy);
+        Require(lookup.Rows.Count == 0 && lookup.Notice == "لا توجد نتائج مطابقة.",
+            "unified lookup unmatched term returns canonical empty result");
+        ExecuteBoundButton(statusDashboard, lookup.CloseCommand);
+        await WaitForAsync(() => !lookup.IsOpen && !lookupGrid.IsVisible);
+        Require(lookup.Rows.Count == 0 && lookup.Term.Length == 0 && lookup.Notice.Length == 0 &&
+            !lookup.SearchCommand.CanExecute(null) && !lookup.CloseCommand.CanExecute(null) &&
+            lookup.OpenCommand.CanExecute(null),
+            "unified lookup close scrubs results and denies stale search");
+        Require(dashboardPage.IsDataConnected && dashboardPage.TotalForce == 1 &&
+            dashboardPage.Rows.Count == 1 && dashboardPage.Rows[0].PersonId == personId &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == lookupAuditBaseline,
+            "unified lookup remains independent of roster and durable attendance and audit");
+        Console.WriteLine("NATIVE UNIFIED PERSON LOOKUP ACCEPTANCE PASS");
+
     }
 
     private static void EnterRangeDate(ContentControl presenter, string automationName, DateTime value)
