@@ -129,6 +129,18 @@ def failures(data):
         "await VerifyCrossDashboardSiteAsync(\"\", new[] { \"923451\", \"923452\", \"923453\", \"923454\" }, 3);",
         "cross-site dashboard reads preserve durable records",
         "NATIVE DASHBOARD MULTISITE ACCEPTANCE PASS",
+        "dashboard pagination first page commands",
+        "dashboard pagination first hundred ordered identities and serials",
+        "ExecuteBoundButton(pagingView, pagingDashboard.NextPageCommand);",
+        "dashboard pagination second page exact boundary without duplicate identities",
+        "dashboard pagination last page commands",
+        "ExecuteBoundButton(pagingView, pagingDashboard.PreviousPageCommand);",
+        "dashboard pagination previous page restores exact identities",
+        "EnterText(pagingView, \"بحث بالاسم أو الرقم (ع)\", \"924001\");",
+        "dashboard pagination search resets page and preserves independent force",
+        "dashboard pagination clear restores full first page",
+        "dashboard pagination preserves durable records and audit",
+        "NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS",
     ):
         require("probe",token)
     if data["tests"].count("[Fact]") < 7:
@@ -205,6 +217,18 @@ if __name__=="__main__":
         ("probe","await VerifyCrossDashboardSiteAsync(\"\", new[] { \"923451\", \"923452\", \"923453\", \"923454\" }, 3);"),
         ("probe","cross-site dashboard reads preserve durable records"),
         ("probe","NATIVE DASHBOARD MULTISITE ACCEPTANCE PASS"),
+        ("probe","dashboard pagination first page commands"),
+        ("probe","dashboard pagination first hundred ordered identities and serials"),
+        ("probe","ExecuteBoundButton(pagingView, pagingDashboard.NextPageCommand);"),
+        ("probe","dashboard pagination second page exact boundary without duplicate identities"),
+        ("probe","dashboard pagination last page commands"),
+        ("probe","ExecuteBoundButton(pagingView, pagingDashboard.PreviousPageCommand);"),
+        ("probe","dashboard pagination previous page restores exact identities"),
+        ("probe","EnterText(pagingView, \"بحث بالاسم أو الرقم (ع)\", \"924001\");"),
+        ("probe","dashboard pagination search resets page and preserves independent force"),
+        ("probe","dashboard pagination clear restores full first page"),
+        ("probe","dashboard pagination preserves durable records and audit"),
+        ("probe","NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS"),
         ("release","dotnet publish src/AlTamam.DesktopHost/AlTamam.DesktopHost.csproj"),
     ):
         mut=DATA.copy()
