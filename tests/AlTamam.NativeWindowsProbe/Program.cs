@@ -3099,6 +3099,80 @@ internal static class Program
                 ("SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId LIKE 'PER-PAGING-%';", 101),
                 ("SELECT COUNT(*) FROM PersonAssignments WHERE PersonId LIKE 'PER-PAGING-%' AND ValidToLocalDate IS NULL;", 101)),
             "paging fixture has 102 genuine encrypted roster records with 101 synthetic identities");
+        // Reuse the existing encrypted fixture and return to its original
+        // administration page before testing group-selection pagination.
+        await RecordProbeOperatorActionAsync(vm, "multi-page native dashboard");
+        long dashboardPagingAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        vm.NavigateCommand.Execute(NativeScreen.Dashboard);
+        var pagingDashboard = vm.Dashboard;
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, pagingDashboard) &&
+            pagingDashboard.IsDataConnected && !pagingDashboard.IsLoading &&
+            pagingDashboard.TotalRows == 102 && pagingDashboard.Rows.Count == 100 &&
+            FindVisual<NativeDashboardView>(presenter) is { IsLoaded: true, IsVisible: true });
+        var pagingView = FindVisual<NativeDashboardView>(presenter)!;
+        var pagingGrid = (DataGrid)pagingView.FindName("PersonnelGrid");
+        string[] pagingHeaders = ["الرقم", "الرقم (ع)", "الاسم", "الموقع", "الحالة"];
+        RequireGrid(pagingGrid, pagingHeaders, 5 + pagingDashboard.CustomColumns.Count, 100);
+        var expectedFirstPage = Enumerable.Range(1, 100)
+            .Select(i => "PER-PAGING-" + i.ToString("D3", CultureInfo.InvariantCulture)).ToArray();
+        Require(pagingDashboard.TotalForce == 102 && pagingDashboard.Page == 1 &&
+            pagingDashboard.HasNext && pagingDashboard.NextPageCommand.CanExecute(null) &&
+            !pagingDashboard.PreviousPageCommand.CanExecute(null), "dashboard pagination first page commands");
+        Require(pagingGrid.Items.Cast<NativeDashboardRow>().Select(x => x.PersonId).SequenceEqual(expectedFirstPage) &&
+            pagingGrid.Items.Cast<NativeDashboardRow>().Select(x => x.RowNumber).SequenceEqual(Enumerable.Range(1, 100)),
+            "dashboard pagination first hundred ordered identities and serials");
+
+        await RecordProbeOperatorActionAsync(vm, "dashboard next page");
+        ExecuteBoundButton(pagingView, pagingDashboard.NextPageCommand);
+        await WaitForAsync(() => pagingDashboard.IsDataConnected && !pagingDashboard.IsLoading &&
+            pagingDashboard.Page == 2 && pagingDashboard.Rows.Count == 2 && pagingGrid.Items.Count == 2);
+        RequireGrid(pagingGrid, pagingHeaders, 5 + pagingDashboard.CustomColumns.Count, 2);
+        var lastPage = pagingGrid.Items.Cast<NativeDashboardRow>().ToArray();
+        Require(lastPage.Select(x => x.ServiceNumberA).SequenceEqual(new[] { "924101", "923461" }) &&
+            lastPage[0].PersonId == "PER-PAGING-101" &&
+            lastPage.Select(x => x.RowNumber).SequenceEqual(new[] { 101, 102 }) &&
+            !lastPage.Any(x => expectedFirstPage.Contains(x.PersonId, StringComparer.Ordinal)),
+            "dashboard pagination second page exact boundary without duplicate identities");
+        Require(pagingDashboard.TotalForce == 102 && pagingDashboard.TotalRows == 102 &&
+            !pagingDashboard.HasNext && !pagingDashboard.NextPageCommand.CanExecute(null) &&
+            pagingDashboard.PreviousPageCommand.CanExecute(null), "dashboard pagination last page commands");
+
+        await RecordProbeOperatorActionAsync(vm, "dashboard previous page");
+        ExecuteBoundButton(pagingView, pagingDashboard.PreviousPageCommand);
+        await WaitForAsync(() => pagingDashboard.IsDataConnected && !pagingDashboard.IsLoading &&
+            pagingDashboard.Page == 1 && pagingGrid.Items.Count == 100);
+        Require(pagingGrid.Items.Cast<NativeDashboardRow>().Select(x => x.PersonId).SequenceEqual(expectedFirstPage) &&
+            !pagingDashboard.PreviousPageCommand.CanExecute(null) && pagingDashboard.NextPageCommand.CanExecute(null),
+            "dashboard pagination previous page restores exact identities");
+
+        await RecordProbeOperatorActionAsync(vm, "dashboard page boundary search");
+        ExecuteBoundButton(pagingView, pagingDashboard.NextPageCommand);
+        await WaitForAsync(() => pagingDashboard.IsDataConnected && !pagingDashboard.IsLoading &&
+            pagingDashboard.Page == 2 && pagingGrid.Items.Count == 2);
+        EnterText(pagingView, "بحث بالاسم أو الرقم (ع)", "924001");
+        ExecuteBoundButton(pagingView, pagingDashboard.SearchCommand);
+        await WaitForAsync(() => pagingDashboard.IsDataConnected && !pagingDashboard.IsLoading &&
+            pagingDashboard.Page == 1 && pagingDashboard.TotalRows == 1 && pagingGrid.Items.Count == 1);
+        Require(pagingDashboard.TotalForce == 102 && pagingDashboard.Rows.Single().PersonId == expectedFirstPage[0] &&
+            !pagingDashboard.NextPageCommand.CanExecute(null) && !pagingDashboard.PreviousPageCommand.CanExecute(null),
+            "dashboard pagination search resets page and preserves independent force");
+        await RecordProbeOperatorActionAsync(vm, "dashboard pagination clear search");
+        ExecuteBoundButton(pagingView, pagingDashboard.ClearSearchCommand);
+        await WaitForAsync(() => pagingDashboard.IsDataConnected && !pagingDashboard.IsLoading &&
+            pagingDashboard.Page == 1 && pagingDashboard.TotalRows == 102 && pagingGrid.Items.Count == 100);
+        Require(pagingGrid.Items.Cast<NativeDashboardRow>().Select(x => x.PersonId).SequenceEqual(expectedFirstPage) &&
+            pagingDashboard.SearchDraft.Length == 0 && pagingDashboard.NextPageCommand.CanExecute(null),
+            "dashboard pagination clear restores full first page");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 102 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == dashboardPagingAudits,
+            "dashboard pagination preserves durable records and audit");
+        Console.WriteLine("NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS");
+        vm.NavigateCommand.Execute(NativeScreen.Administration);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Administration) &&
+            vm.Administration.IsDataConnected && !vm.Administration.IsLoading &&
+            vm.Administration.TotalRows == 102 &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Administration.OpenGroupReportCommand)) is not null);
         await RecordProbeOperatorActionAsync(vm, "multi-page native group selection");
         var admin = vm.Administration;
         await admin.RefreshAsync();
