@@ -705,7 +705,7 @@ def check(files: dict[str, str]) -> list[str]:
     bulk_region, _, _ = remainder.partition("private static async Task RunArchivedReturnAsync")
     for region, groups, checks, label in (
         (primary_region, 22, 79, "primary"),
-        (bulk_region, 23, 79, "bulk"),
+        (bulk_region, 24, 83, "bulk"),
     ):
         if region.count("await CountsMatchAsync(db,") != groups:
             problems.append(f"{label}: grouped readback count changed")

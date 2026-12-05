@@ -2056,6 +2056,56 @@ internal static class Program
                 ("SELECT COUNT(*) FROM AttendanceRecords;", 3),
                 ("SELECT COUNT(*) FROM AttendanceRevisions;", 2)),
             "cross-site saved records prove two populated historical sites");
+        await RecordProbeOperatorActionAsync(vm, "cross-site dashboard isolation");
+        vm.NavigateCommand.Execute(NativeScreen.Dashboard);
+        var crossDashboard = vm.Dashboard;
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, crossDashboard) &&
+            crossDashboard.IsDataConnected && !crossDashboard.IsLoading &&
+            crossDashboard.TotalForce == 4 && crossDashboard.Rows.Count == 4 &&
+            FindVisual<NativeDashboardView>(presenter) is { IsLoaded: true, IsVisible: true });
+        var crossDashboardView = FindVisual<NativeDashboardView>(presenter)!;
+        var crossDashboardGrid = (DataGrid)crossDashboardView.FindName("PersonnelGrid");
+        var crossSitePicker = (ComboBox)crossDashboardView.FindName("SiteFilter");
+        Require(crossSitePicker.IsLoaded && crossSitePicker.IsVisible && crossSitePicker.IsEnabled &&
+            crossDashboard.SiteOptions.Any(x => x.SiteId == secondSite) &&
+            crossDashboard.SiteOptions.Any(x => x.SiteId == "SITE-UNSPECIFIED"),
+            "cross-site dashboard offers both durable sites");
+        long dashboardAuditsBefore = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+
+        async Task VerifyCrossDashboardSiteAsync(string selectedSite, string[] expectedNumbers, long absentCount)
+        {
+            await RecordProbeOperatorActionAsync(vm, "cross-site dashboard select " + selectedSite);
+            crossSitePicker.SetCurrentValue(ComboBox.IsDropDownOpenProperty, true);
+            try
+            {
+                Require(crossSitePicker.IsDropDownOpen, "cross-site dashboard dropdown opened");
+                crossSitePicker.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, selectedSite);
+            }
+            finally { crossSitePicker.SetCurrentValue(ComboBox.IsDropDownOpenProperty, false); }
+            await WaitForAsync(() => crossDashboard.IsDataConnected && !crossDashboard.IsLoading &&
+                crossDashboard.SelectedSiteId == selectedSite && Equals(crossSitePicker.SelectedValue, selectedSite) &&
+                crossDashboard.Rows.Count == expectedNumbers.Length && crossDashboardGrid.Items.Count == expectedNumbers.Length);
+            RequireGrid(crossDashboardGrid, new[] { "الرقم", "الرقم (ع)", "الاسم", "الموقع", "الحالة" },
+                5 + crossDashboard.CustomColumns.Count, expectedNumbers.Length);
+            Require(crossDashboard.TotalForce == expectedNumbers.Length && crossDashboard.TotalRows == expectedNumbers.Length &&
+                crossDashboard.Page == 1 && crossDashboard.Counters.Single(x => x.StatusId == "STS-ABSENT").Count == absentCount &&
+                crossDashboard.Counters.Single(x => x.StatusId == "STS-PRESENT").Count == 0,
+                "cross-site dashboard force and counters scoped to selected site");
+            Require(expectedNumbers.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(
+                crossDashboardGrid.Items.Cast<NativeDashboardRow>().Select(x => x.ServiceNumberA).OrderBy(x => x, StringComparer.Ordinal)),
+                "cross-site dashboard exact membership excludes other site");
+        }
+
+        await VerifyCrossDashboardSiteAsync(secondSite, new[] { "923454" }, 1);
+        await VerifyCrossDashboardSiteAsync("SITE-UNSPECIFIED", new[] { "923451", "923452", "923453" }, 2);
+        await VerifyCrossDashboardSiteAsync("", new[] { "923451", "923452", "923453", "923454" }, 3);
+        Require(await CountsMatchAsync(db,
+            ("SELECT COUNT(*) FROM Persons;", 4),
+            ("SELECT COUNT(*) FROM AttendanceRecords;", 3),
+            ("SELECT COUNT(*) FROM AttendanceRevisions;", 2),
+            ("SELECT COUNT(*) FROM AuditEvents;", dashboardAuditsBefore)),
+            "cross-site dashboard reads preserve durable records");
+        Console.WriteLine("NATIVE DASHBOARD MULTISITE ACCEPTANCE PASS");
         await RecordProbeOperatorActionAsync(vm, "cross-site group report");
         vm.NavigateCommand.Execute(NativeScreen.Administration);
         await WaitForAsync(() => ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected &&
