@@ -1111,6 +1111,15 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified", "Release must require multi-page group selection checkpoint")
     require("windows_probe", "NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS", "Missing Dashboard pagination runtime checkpoint")
     require("release", "-not $output.Contains('NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS') -or", "Release must require Dashboard pagination runtime checkpoint")
+    require("windows_probe", "automatic register empty canonical counter and bound button", "Missing mandatory automatic register empty acceptance evidence")
+    require("windows_probe", "automatic register real empty RTL grid without fabricated attendance", "Missing mandatory automatic register empty acceptance evidence")
+    require("windows_probe", "automatic register empty selection denies review and pagination", "Missing mandatory automatic register empty acceptance evidence")
+    require("windows_probe", "automatic register select empty page cannot enable review", "Missing mandatory automatic register empty acceptance evidence")
+    require("windows_probe", "automatic register invalid search rejects without stale rows", "Missing mandatory automatic register empty acceptance evidence")
+    require("windows_probe", "automatic register close scrubs state and disables commands", "Missing mandatory automatic register empty acceptance evidence")
+    require("windows_probe", "automatic register read and invalid search preserve durable records and audit", "Missing mandatory automatic register empty acceptance evidence")
+    require("windows_probe", "NATIVE AUTO REGISTER EMPTY ACCEPTANCE PASS", "Missing mandatory automatic register empty acceptance evidence")
+    require("release", "'NATIVE AUTO REGISTER EMPTY ACCEPTANCE PASS',", "Release must require automatic register runtime checkpoint")
     require("windows_probe", "dashboard logout starts with a populated snapshot", "Missing mandatory Dashboard logout privacy evidence")
     require("windows_probe", "dashboard logout starts with enabled read commands", "Missing mandatory Dashboard logout privacy evidence")
     require("windows_probe", "dashboard logout removes all personnel and aggregate data", "Missing mandatory Dashboard logout privacy evidence")
@@ -1583,6 +1592,15 @@ if __name__ == "__main__":
         ("release", "NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified"),
         ("windows_probe", "NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS"),
         ("release", "-not $output.Contains('NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS') -or"),
+        ("windows_probe", "automatic register empty canonical counter and bound button"),
+        ("windows_probe", "automatic register real empty RTL grid without fabricated attendance"),
+        ("windows_probe", "automatic register empty selection denies review and pagination"),
+        ("windows_probe", "automatic register select empty page cannot enable review"),
+        ("windows_probe", "automatic register invalid search rejects without stale rows"),
+        ("windows_probe", "automatic register close scrubs state and disables commands"),
+        ("windows_probe", "automatic register read and invalid search preserve durable records and audit"),
+        ("windows_probe", "NATIVE AUTO REGISTER EMPTY ACCEPTANCE PASS"),
+        ("release", "'NATIVE AUTO REGISTER EMPTY ACCEPTANCE PASS',"),
         ("windows_probe", "dashboard logout starts with a populated snapshot"),
         ("windows_probe", "dashboard logout starts with enabled read commands"),
         ("windows_probe", "dashboard logout removes all personnel and aggregate data"),
