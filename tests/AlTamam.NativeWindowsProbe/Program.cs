@@ -1187,6 +1187,54 @@ internal static class Program
                 Require(dashboard.IsLoaded && dashboard.IsVisible && dashboard.ActualWidth > 0, "native dashboard visual tree");
                 Require(dashboard.FindName("PersonnelGrid") is DataGrid, "native dashboard grid");
                 Console.WriteLine("NATIVE PROBE CHECKPOINT: dashboard visual tree loaded");
+                // Start from the genuinely empty encrypted founder fixture.
+                // No fabricated attendance or extra scheduler execution.
+                await RecordProbeOperatorActionAsync(vm, "open empty automatic attendance register");
+                long registerAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                var autoRegister = vm.Dashboard.AutoRegister;
+                var registerCard = FindVisible<Button>(dashboard, b =>
+                    ReferenceEquals(b.Command, vm.Dashboard.SelectStatusCommand) &&
+                    b.CommandParameter is string parameter && parameter == "__AUTO_PREPARED__");
+                Require(registerCard is { IsEnabled: true } &&
+                    vm.Dashboard.Counters.Single(x => x.StatusId == "__AUTO_PREPARED__").Count == 0 &&
+                    vm.Dashboard.SelectStatusCommand.CanExecute("__AUTO_PREPARED__"),
+                    "automatic register empty canonical counter and bound button");
+                registerCard!.Command.Execute(registerCard.CommandParameter);
+                await WaitForAsync(() => autoRegister.IsOpen && !autoRegister.IsLoading &&
+                    FindVisual<NativeAutoPreparedRegisterView>(dashboard) is { IsLoaded: true, IsVisible: true });
+                var registerView = FindVisual<NativeAutoPreparedRegisterView>(dashboard)!;
+                var registerGrid = (DataGrid)registerView.FindName("RegisterGrid");
+                RequireGrid(registerGrid, new[] { "تحديد", "الرقم", "الرقم (ع)", "الاسم", "الموقع",
+                    "تاريخ التحضير", "مصدر التحضير", "وقت الاعتماد UTC", "الحالة المحفوظة" },
+                    9 + autoRegister.CustomColumns.Count);
+                Require(registerView.FlowDirection == FlowDirection.RightToLeft &&
+                    autoRegister.LoadError.Length == 0 && autoRegister.Total == 0 &&
+                    autoRegister.Rows.Count == 0 && autoRegister.Page == 1 && !autoRegister.HasNext,
+                    "automatic register real empty RTL grid without fabricated attendance");
+                Require(!autoRegister.ReviewSelectedCommand.CanExecute(null) &&
+                    !autoRegister.NextPageCommand.CanExecute(null) &&
+                    !autoRegister.PreviousPageCommand.CanExecute(null) && !autoRegister.Review.IsOpen,
+                    "automatic register empty selection denies review and pagination");
+                ExecuteBoundButton(registerView, autoRegister.SelectVisiblePageCommand);
+                Require(autoRegister.SelectedCount == 0 && !autoRegister.ReviewSelectedCommand.CanExecute(null),
+                    "automatic register select empty page cannot enable review");
+                EnterText(registerView, "بحث في سجل المحضّرين تلقائيا", new string('X', 101));
+                ExecuteBoundButton(registerView, autoRegister.SearchCommand);
+                await WaitForAsync(() => !autoRegister.IsLoading && autoRegister.LoadError.Length > 0);
+                Require(autoRegister.Rows.Count == 0 && autoRegister.Total == 0 &&
+                    !autoRegister.ReviewSelectedCommand.CanExecute(null),
+                    "automatic register invalid search rejects without stale rows");
+                ExecuteBoundButton(registerView, autoRegister.CloseCommand);
+                await WaitForAsync(() => !autoRegister.IsOpen && !registerView.IsVisible);
+                Require(autoRegister.SearchDraft.Length == 0 && autoRegister.LoadError.Length == 0 &&
+                    autoRegister.SelectedCount == 0 && autoRegister.Rows.Count == 0 && !autoRegister.Review.IsOpen &&
+                    !autoRegister.SearchCommand.CanExecute(null) && !autoRegister.CloseCommand.CanExecute(null),
+                    "automatic register close scrubs state and disables commands");
+                Require(vm.Dashboard.IsDataConnected && vm.Dashboard.TotalForce == 0 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == registerAudits,
+                    "automatic register read and invalid search preserve durable records and audit");
+                Console.WriteLine("NATIVE AUTO REGISTER EMPTY ACCEPTANCE PASS");
                 await RecordProbeOperatorActionAsync(vm, "open daily and monthly rosters");
                 await ProbeAttendanceAsync(window, vm);
                 await RecordProbeOperatorActionAsync(vm, "open administration and accounts");
