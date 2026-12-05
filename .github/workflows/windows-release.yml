@@ -546,16 +546,17 @@ jobs:
               $stdout = Join-Path $probe 'probe.stdout.txt'
               $stderr = Join-Path $probe 'probe.stderr.txt'
               $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-              # The expanded probe includes actual writes and multiple template
-              # transitions. Retain a hard outer bound as well as per-condition waits.
-              if (-not $process.WaitForExit(720000)) {
+              # Run 47545909223 x86 passed all personnel/attendance/range checkpoints
+              # and reached scheduler-before-due at the 720s process watchdog.
+              # Allow 960s for the cumulative primary fixture; retain per-condition waits.
+              if (-not $process.WaitForExit(960000)) {
                 try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
                 finally {
                   foreach ($log in @($stdout, $stderr)) {
                     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
                   }
                 }
-                throw 'Real native WPF probe timed out after 720 seconds; see last stage above'
+                throw 'Real native WPF probe timed out after 960 seconds; see last stage above'
               }
               $output = Get-Content -LiteralPath $stdout -Raw
               $errors = Get-Content -LiteralPath $stderr -Raw

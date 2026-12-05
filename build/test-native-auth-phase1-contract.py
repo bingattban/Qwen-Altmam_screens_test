@@ -297,9 +297,9 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "TimeSpan.FromSeconds(60)", "Keep independent condition timeout")
     require("windows_probe", "Console.Out.Flush();", "Preserve last runtime stage on failure")
     require("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit", "Reject unverified write completion")
-    require("release", "$process.WaitForExit(720000)", "Keep bounded full native probe")
+    require("release", "$process.WaitForExit(960000)", "Keep bounded full native probe")
     require("release", "foreach ($log in @($stdout, $stderr))", "Preserve both streams on native timeout")
-    require("release", "throw 'Real native WPF probe timed out after 720 seconds; see last stage above'", "Timeout must fail Release")
+    require("release", "throw 'Real native WPF probe timed out after 960 seconds; see last stage above'", "Timeout must fail Release")
     for token in (
         "await OpenDailyReviewAsync(presenter, vm, initial: true);",
         "initial attendance preview writes no record or audit",
@@ -1658,9 +1658,9 @@ if __name__ == "__main__":
         ("windows_probe", "TimeSpan.FromSeconds(60)"),
         ("windows_probe", "Console.Out.Flush();"),
         ("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit"),
-        ("release", "$process.WaitForExit(720000)"),
+        ("release", "$process.WaitForExit(960000)"),
         ("release", "foreach ($log in @($stdout, $stderr))"),
-        ("release", "throw 'Real native WPF probe timed out after 720 seconds; see last stage above'"),
+        ("release", "throw 'Real native WPF probe timed out after 960 seconds; see last stage above'"),
         ("windows_probe", "create preview is non-mutating"),
         ("windows_probe", "edit preview is non-mutating"),
         ("windows_probe", "durable identity history and exactly one correction audit"),
