@@ -1180,6 +1180,14 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "unified lookup remains independent of roster and durable attendance and audit", "Missing mandatory unified person lookup acceptance evidence")
     require("windows_probe", "NATIVE UNIFIED PERSON LOOKUP ACCEPTANCE PASS", "Missing mandatory unified person lookup acceptance evidence")
     require("release", "'NATIVE UNIFIED PERSON LOOKUP ACCEPTANCE PASS',", "Release must require unified person lookup runtime checkpoint")
+    require("windows_probe", "separated lookup starts outside active force", "Missing separated person lookup runtime acceptance evidence")
+    require("windows_probe", "separated Arabic lookup preserves exact original identity and inactive status", "Missing separated person lookup runtime acceptance evidence")
+    require("windows_probe", "separated lookup actual bound grid", "Missing separated person lookup runtime acceptance evidence")
+    require("windows_probe", "separated lookup displays original inactive row in RTL grid", "Missing separated person lookup runtime acceptance evidence")
+    require("windows_probe", "separated lookup close clears private data and leaves active force empty", "Missing separated person lookup runtime acceptance evidence")
+    require("windows_probe", "separated lookup preserves durable separation attendance and audit", "Missing separated person lookup runtime acceptance evidence")
+    require("windows_probe", "NATIVE SEPARATED PERSON LOOKUP ACCEPTANCE PASS", "Missing separated person lookup runtime acceptance evidence")
+    require("release", "$output.Contains('NATIVE SEPARATED PERSON LOOKUP ACCEPTANCE PASS')", "Release must require separated lookup runtime evidence")
     require("windows_probe", "dashboard logout starts with a populated snapshot", "Missing mandatory Dashboard logout privacy evidence")
     require("windows_probe", "dashboard logout starts with enabled read commands", "Missing mandatory Dashboard logout privacy evidence")
     require("windows_probe", "dashboard logout removes all personnel and aggregate data", "Missing mandatory Dashboard logout privacy evidence")
@@ -1679,6 +1687,14 @@ if __name__ == "__main__":
         ("windows_probe", "unified lookup remains independent of roster and durable attendance and audit"),
         ("windows_probe", "NATIVE UNIFIED PERSON LOOKUP ACCEPTANCE PASS"),
         ("release", "'NATIVE UNIFIED PERSON LOOKUP ACCEPTANCE PASS',"),
+        ("windows_probe", "separated lookup starts outside active force"),
+        ("windows_probe", "separated Arabic lookup preserves exact original identity and inactive status"),
+        ("windows_probe", "separated lookup actual bound grid"),
+        ("windows_probe", "separated lookup displays original inactive row in RTL grid"),
+        ("windows_probe", "separated lookup close clears private data and leaves active force empty"),
+        ("windows_probe", "separated lookup preserves durable separation attendance and audit"),
+        ("windows_probe", "NATIVE SEPARATED PERSON LOOKUP ACCEPTANCE PASS"),
+        ("release", "$output.Contains('NATIVE SEPARATED PERSON LOOKUP ACCEPTANCE PASS')"),
         ("windows_probe", "dashboard logout starts with a populated snapshot"),
         ("windows_probe", "dashboard logout starts with enabled read commands"),
         ("windows_probe", "dashboard logout removes all personnel and aggregate data"),

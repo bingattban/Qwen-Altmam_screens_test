@@ -2897,6 +2897,53 @@ internal static class Program
                     vm.ActiveRole == UserRole.GeneralAdministration, "return fixture actual native current-day login");
                 window.Show();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                // Before returning the person, the canonical separation has
+                // closed every assignment. Prove the unified lookup finds the
+                // inactive identity without adding it to today's active roster.
+                await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Dashboard) &&
+                    vm.Dashboard.IsDataConnected && !vm.Dashboard.IsLoading &&
+                    FindVisual<NativeDashboardView>(presenter) is { IsLoaded: true, IsVisible: true });
+                var separatedDashboardView = FindVisual<NativeDashboardView>(presenter)!;
+                var separatedLookup = vm.Dashboard.PersonLookup;
+                Require(vm.Dashboard.TotalForce == 0 && vm.Dashboard.Rows.Count == 0 &&
+                    !separatedLookup.IsOpen && separatedLookup.OpenCommand.CanExecute(null),
+                    "separated lookup starts outside active force");
+                await RecordProbeOperatorActionAsync(vm, "unified lookup separated historical person");
+                long separatedLookupAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                ExecuteBoundButton(separatedDashboardView, separatedLookup.OpenCommand);
+                await WaitForAsync(() => separatedLookup.IsOpen &&
+                    FindVisible<TextBox>(separatedDashboardView, t =>
+                        System.Windows.Automation.AutomationProperties.GetName(t) ==
+                            "البحث الموحد بالاسم أو الرقم (ع)") is not null);
+                EnterText(separatedDashboardView, "البحث الموحد بالاسم أو الرقم (ع)", name);
+                ExecuteBoundButton(separatedDashboardView, separatedLookup.SearchCommand);
+                await WaitForAsync(() => !separatedLookup.IsBusy);
+                Require(separatedLookup.Rows.Count == 1 &&
+                    separatedLookup.Rows[0] is { OrganizationalStatus: 3, StatusLabel: "مفصول", SiteName: "غير محدد" } &&
+                    separatedLookup.Rows[0].PersonId == originalId &&
+                    separatedLookup.Rows[0].Name == name && separatedLookup.Rows[0].ServiceNumberA == number,
+                    "separated Arabic lookup preserves exact original identity and inactive status");
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var separatedLookupGrid = FindVisible<DataGrid>(separatedDashboardView, grid =>
+                    ReferenceEquals(grid.ItemsSource, separatedLookup.Rows));
+                Require(separatedLookupGrid is not null, "separated lookup actual bound grid");
+                RequireGrid(separatedLookupGrid!, new[] { "الرقم (ع)", "الاسم", "الموقع", "الوضع التنظيمي" }, 4, 1);
+                Require(separatedLookupGrid!.FlowDirection == FlowDirection.RightToLeft &&
+                    separatedLookupGrid.Items[0] is NativePersonLookupRow separatedRow &&
+                    separatedRow.PersonId == originalId && separatedRow.OrganizationalStatus == 3,
+                    "separated lookup displays original inactive row in RTL grid");
+                ExecuteBoundButton(separatedDashboardView, separatedLookup.CloseCommand);
+                await WaitForAsync(() => !separatedLookup.IsOpen && !separatedLookupGrid.IsVisible);
+                Require(separatedLookup.Rows.Count == 0 && separatedLookup.Term.Length == 0 &&
+                    !separatedLookup.SearchCommand.CanExecute(null) &&
+                    vm.Dashboard.TotalForce == 0 && vm.Dashboard.Rows.Count == 0,
+                    "separated lookup close clears private data and leaves active force empty");
+                Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE ActiveFlag=0 AND OrganizationalStatus=3;") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=3;") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT';") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == separatedLookupAudits,
+                    "separated lookup preserves durable separation attendance and audit");
+                Console.WriteLine("NATIVE SEPARATED PERSON LOOKUP ACCEPTANCE PASS");
                 await RecordProbeOperatorActionAsync(vm, "return archived identity directory");
                 vm.NavigateCommand.Execute(NativeScreen.Administration);
                 var admin = vm.Administration;
