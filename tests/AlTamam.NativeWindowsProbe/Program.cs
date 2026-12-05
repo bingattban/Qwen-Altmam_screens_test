@@ -520,6 +520,48 @@ internal static class Program
         Require(vm.Dashboard.Rows.Any(person => person.PersonId == created.PersonId &&
             person.Name == correctedName && person.ServiceNumberA == correctedNumber),
             "populated dashboard reflects corrected identity");
+        await WaitForAsync(() => FindVisual<NativeDashboardView>(presenter) is { IsLoaded: true, IsVisible: true });
+        var dashboardView = FindVisual<NativeDashboardView>(presenter)!;
+        var dashboardGrid = (DataGrid)dashboardView.FindName("PersonnelGrid");
+        string[] dashboardHeaders = ["الرقم", "الرقم (ع)", "الاسم", "الموقع", "الحالة"];
+        Require(dashboardView.FlowDirection == FlowDirection.RightToLeft &&
+            dashboardGrid.FlowDirection == FlowDirection.RightToLeft, "populated dashboard RTL");
+        RequireGrid(dashboardGrid, dashboardHeaders, 5 + vm.Dashboard.CustomColumns.Count, 1);
+        Require(dashboardGrid.Items[0] is NativeDashboardRow displayed && displayed.PersonId == created.PersonId &&
+            displayed.Name == correctedName && displayed.ServiceNumberA == correctedNumber,
+            "dashboard grid displays canonical corrected identity");
+        Require(!vm.Dashboard.PreviousPageCommand.CanExecute(null) &&
+            !vm.Dashboard.NextPageCommand.CanExecute(null), "single dashboard page cannot advance");
+        long attendanceBeforeSearch = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
+        long identityBeforeSearch = await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory;");
+        long personnelBeforeSearch = await CountAsync(db, "SELECT COUNT(*) FROM Persons;");
+        await RecordProbeOperatorActionAsync(vm, "dashboard search by corrected number");
+        EnterText(dashboardView, "بحث بالاسم أو الرقم (ع)", correctedNumber);
+        ExecuteBoundButton(dashboardView, vm.Dashboard.SearchCommand);
+        await WaitForAsync(() => vm.Dashboard.IsDataConnected && !vm.Dashboard.IsLoading &&
+            vm.Dashboard.Rows.Count == 1 && vm.Dashboard.TotalRows == 1 && dashboardGrid.Items.Count == 1);
+        Require(vm.Dashboard.Rows[0].PersonId == created.PersonId &&
+            vm.Dashboard.SearchDraft == correctedNumber && vm.Dashboard.Page == 1,
+            "dashboard bound search returns canonical person");
+        await RecordProbeOperatorActionAsync(vm, "dashboard search with no matching identity");
+        EnterText(dashboardView, "بحث بالاسم أو الرقم (ع)", Guid.NewGuid().ToString("N"));
+        ExecuteBoundButton(dashboardView, vm.Dashboard.SearchCommand);
+        await WaitForAsync(() => vm.Dashboard.IsDataConnected && !vm.Dashboard.IsLoading &&
+            vm.Dashboard.Rows.Count == 0 && vm.Dashboard.TotalRows == 0 && dashboardGrid.Items.Count == 0);
+        RequireGrid(dashboardGrid, dashboardHeaders, 5 + vm.Dashboard.CustomColumns.Count, 0);
+        await RecordProbeOperatorActionAsync(vm, "clear dashboard search");
+        ExecuteBoundButton(dashboardView, vm.Dashboard.ClearSearchCommand);
+        await WaitForAsync(() => vm.Dashboard.IsDataConnected && !vm.Dashboard.IsLoading &&
+            vm.Dashboard.Rows.Count == 1 && dashboardGrid.Items.Count == 1 && vm.Dashboard.SearchDraft.Length == 0);
+        RequireGrid(dashboardGrid, dashboardHeaders, 5 + vm.Dashboard.CustomColumns.Count, 1);
+        Require(vm.Dashboard.Rows[0].PersonId == created.PersonId && vm.Dashboard.Page == 1,
+            "dashboard clear search restores canonical row");
+        Require(await CountsMatchAsync(db,
+            ("SELECT COUNT(*) FROM AttendanceRecords;", attendanceBeforeSearch),
+            ("SELECT COUNT(*) FROM PersonIdentityHistory;", identityBeforeSearch),
+            ("SELECT COUNT(*) FROM Persons;", personnelBeforeSearch)),
+            "dashboard search is read-only");
+        Console.WriteLine("NATIVE DASHBOARD SEARCH ACCEPTANCE PASS");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: personnel create and identity correction durable readback verified");
     }
 
