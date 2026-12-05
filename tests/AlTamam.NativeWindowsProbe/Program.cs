@@ -758,6 +758,68 @@ internal static class Program
             "dashboard status filtering preserves attendance and audit");
         Console.WriteLine("NATIVE DASHBOARD STATUS FILTER ACCEPTANCE PASS");
 
+        command.CommandText = "SELECT SiteId FROM PersonAssignments WHERE PersonId=$person AND ValidToLocalDate IS NULL;";
+        command.Parameters.AddWithValue("$person", personId);
+        string assignedSite = (await command.ExecuteScalarAsync())?.ToString() ?? "";
+        Require(assignedSite.Length > 0 && dashboardPage.SiteOptions.Any(x => x.SiteId == assignedSite),
+            "dashboard site catalogue includes durable assignment");
+        string assignedSiteName = dashboardPage.SiteOptions.Single(x => x.SiteId == assignedSite).Name;
+        string canonicalName = dashboardPage.Rows.Single().Name;
+        var sitePicker = (ComboBox)statusDashboard.FindName("SiteFilter");
+        Require(sitePicker.IsLoaded && sitePicker.IsVisible && sitePicker.IsEnabled &&
+            sitePicker.FlowDirection == FlowDirection.RightToLeft, "visible RTL dashboard site picker");
+
+        async Task SelectDashboardSiteAsync(string selectedSite)
+        {
+            await RecordProbeOperatorActionAsync(vm, "dashboard site filter " + selectedSite);
+            // Simulate an explicit dropdown selection on the existing one-way
+            // binding, not a direct ViewModel call or an automatic reload.
+            sitePicker.SetCurrentValue(ComboBox.IsDropDownOpenProperty, true);
+            try
+            {
+                Require(sitePicker.IsDropDownOpen, "dashboard site dropdown opened");
+                sitePicker.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, selectedSite);
+            }
+            finally { sitePicker.SetCurrentValue(ComboBox.IsDropDownOpenProperty, false); }
+            await WaitForAsync(() => dashboardPage.IsDataConnected && !dashboardPage.IsLoading &&
+                dashboardPage.SelectedSiteId == selectedSite && Equals(sitePicker.SelectedValue, selectedSite) &&
+                dashboardPage.Rows.Count == 1 && statusGrid.Items.Count == 1);
+            Require(dashboardPage.TotalForce == 1 && dashboardPage.TotalRows == 1 && dashboardPage.Page == 1 &&
+                dashboardPage.Rows[0].PersonId == personId && dashboardPage.Rows[0].SiteName == assignedSiteName,
+                "dashboard site filter matches canonical assignment");
+        }
+
+        await SelectDashboardSiteAsync(assignedSite);
+        await RecordProbeOperatorActionAsync(vm, "dashboard Arabic name search within assigned site");
+        EnterText(statusDashboard, "بحث بالاسم أو الرقم (ع)", canonicalName);
+        ExecuteBoundButton(statusDashboard, dashboardPage.SearchCommand);
+        await WaitForAsync(() => dashboardPage.IsDataConnected && !dashboardPage.IsLoading &&
+            dashboardPage.Rows.Count == 1 && dashboardPage.TotalRows == 1 && statusGrid.Items.Count == 1);
+        Require(dashboardPage.SelectedSiteId == assignedSite && dashboardPage.SearchDraft == canonicalName &&
+            dashboardPage.Rows[0].PersonId == personId, "dashboard Arabic name search retains site filter");
+        await RecordProbeOperatorActionAsync(vm, "dashboard refresh with site and name");
+        ExecuteBoundButton(statusDashboard, dashboardPage.RefreshCommand);
+        await WaitForAsync(() => dashboardPage.IsDataConnected && !dashboardPage.IsLoading &&
+            dashboardPage.Rows.Count == 1 && statusGrid.Items.Count == 1);
+        Require(dashboardPage.SelectedSiteId == assignedSite && dashboardPage.SearchDraft == canonicalName &&
+            dashboardPage.Rows[0].PersonId == personId && dashboardPage.Rows[0].StatusName == revisedLabel,
+            "dashboard refresh preserves site search and absence");
+        await RecordProbeOperatorActionAsync(vm, "dashboard clear name search");
+        ExecuteBoundButton(statusDashboard, dashboardPage.ClearSearchCommand);
+        await WaitForAsync(() => dashboardPage.IsDataConnected && !dashboardPage.IsLoading &&
+            dashboardPage.SearchDraft.Length == 0 && dashboardPage.Rows.Count == 1);
+        Require(dashboardPage.SelectedSiteId == assignedSite, "clear name search retains selected site");
+        await SelectDashboardSiteAsync("");
+        RequireGrid(statusGrid, new[] { "الرقم", "الرقم (ع)", "الاسم", "الموقع", "الحالة" },
+            5 + dashboardPage.CustomColumns.Count, 1);
+        Require(await CountsMatchAsync(db,
+            ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;", 1),
+            ("SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NULL;", 1),
+            ("SELECT COUNT(*) FROM AttendanceRevisions;", 1),
+            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';", 1)),
+            "dashboard site and name filtering preserves durable records");
+        Console.WriteLine("NATIVE DASHBOARD SITE SEARCH REFRESH ACCEPTANCE PASS");
+
     }
 
     private static void EnterRangeDate(ContentControl presenter, string automationName, DateTime value)
