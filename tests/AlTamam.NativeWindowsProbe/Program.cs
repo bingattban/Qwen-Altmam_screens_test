@@ -2924,7 +2924,36 @@ internal static class Program
                     "return group reads and previews preserve durable records and audit");
                 await ProbeEmptyGroupWorkbookAsync(presenter, vm, db, outputFolder, originalId, priorDate);
                 await ProbeMultiPageGroupAsync(presenter, vm, db, outputFolder, actor.UserId);
+                // The Dashboard still holds a populated snapshot from the same
+                // 102-person fixture, even while Administration is displayed.
+                var logoutDashboard = vm.Dashboard;
+                Require(logoutDashboard.IsDataConnected && logoutDashboard.TotalForce == 102 &&
+                    logoutDashboard.TotalRows == 102 && logoutDashboard.Rows.Count == 100 &&
+                    logoutDashboard.Counters.Count > 0 && logoutDashboard.HasNext,
+                    "dashboard logout starts with a populated snapshot");
+                logoutDashboard.SearchDraft = "924001";
+                Require(logoutDashboard.SearchCommand.CanExecute(null) &&
+                    logoutDashboard.NextPageCommand.CanExecute(null),
+                    "dashboard logout starts with enabled read commands");
                 await vm.LogoutAsync();
+                Require(!logoutDashboard.IsDataConnected && !logoutDashboard.IsLoading &&
+                    logoutDashboard.Rows.Count == 0 && logoutDashboard.Counters.Count == 0 &&
+                    logoutDashboard.CustomColumns.Count == 0 && logoutDashboard.TotalForce == 0 &&
+                    logoutDashboard.TotalRows == 0 && logoutDashboard.BusinessDateLabel.Length == 0,
+                    "dashboard logout removes all personnel and aggregate data");
+                Require(logoutDashboard.Page == 1 && !logoutDashboard.HasNext &&
+                    logoutDashboard.SearchDraft.Length == 0 && logoutDashboard.SelectedSiteId.Length == 0 &&
+                    logoutDashboard.SelectedStatusId.Length == 0 && logoutDashboard.SiteOptions.Count == 1,
+                    "dashboard logout resets search filters and pagination");
+                Require(!logoutDashboard.RefreshCommand.CanExecute(null) &&
+                    !logoutDashboard.SearchCommand.CanExecute(null) &&
+                    !logoutDashboard.ClearSearchCommand.CanExecute(null) &&
+                    !logoutDashboard.SelectStatusCommand.CanExecute("STS-ABSENT") &&
+                    !logoutDashboard.NextPageCommand.CanExecute(null) &&
+                    !logoutDashboard.PreviousPageCommand.CanExecute(null) &&
+                    !vm.NavigateCommand.CanExecute(NativeScreen.Dashboard),
+                    "dashboard logout denies all read and navigation commands");
+                Console.WriteLine("NATIVE DASHBOARD LOGOUT PRIVACY ACCEPTANCE PASS");
                 Require(!vm.IsAuthenticated && !admin.IsDataConnected && admin.Rows.Count == 0 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
                     "return isolated probe verifies durable logout");

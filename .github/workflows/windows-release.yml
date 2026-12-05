@@ -781,6 +781,7 @@ jobs:
                   -not $output.Contains('NATIVE RETURN PROBE PASS: original identity and historical records') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified') -or
                   -not $output.Contains('NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE DASHBOARD LOGOUT PRIVACY ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified')) {
                 throw "Native isolated return probe failed: $errors"
