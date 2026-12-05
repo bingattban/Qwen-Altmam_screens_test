@@ -18,6 +18,7 @@ PATHS={
     "theme_app":"src/AlTamam.NativeDesktop/App.xaml",
  "view":"src/AlTamam.NativeDesktop/Views/NativeDashboardView.xaml",
  "view_code":"src/AlTamam.NativeDesktop/Views/NativeDashboardView.xaml.cs",
+ "probe":"tests/AlTamam.NativeWindowsProbe/Program.cs",
  "templates":"src/AlTamam.NativeDesktop/Views/NativeSectionTemplates.xaml",
  "vm":"src/AlTamam.NativePresentation/DashboardPageViewModel.cs",
  "model":"src/AlTamam.NativePresentation/NativeDashboardContracts.cs",
@@ -79,6 +80,23 @@ def failures(data):
         problems.append("Do not invent unprepared primary counter (regression from WebUI)")
     require("templates",'<views:NativeDashboardView />')
     require("view",'IsReadOnly="True"')
+    for token in (
+        "RequireGrid(dashboardGrid, dashboardHeaders, 5 + vm.Dashboard.CustomColumns.Count, 1);",
+        "dashboard grid displays canonical corrected identity",
+        "single dashboard page cannot advance",
+        "EnterText(dashboardView, \"بحث بالاسم أو الرقم (ع)\", correctedNumber);",
+        "ExecuteBoundButton(dashboardView, vm.Dashboard.SearchCommand);",
+        "dashboard bound search returns canonical person",
+        "vm.Dashboard.Rows.Count == 0 && vm.Dashboard.TotalRows == 0 && dashboardGrid.Items.Count == 0",
+        "ExecuteBoundButton(dashboardView, vm.Dashboard.ClearSearchCommand);",
+        "dashboard clear search restores canonical row",
+        "dashboard search is read-only",
+        "(\"SELECT COUNT(*) FROM AttendanceRecords;\", attendanceBeforeSearch)",
+        "(\"SELECT COUNT(*) FROM PersonIdentityHistory;\", identityBeforeSearch)",
+        "(\"SELECT COUNT(*) FROM Persons;\", personnelBeforeSearch)",
+        "NATIVE DASHBOARD SEARCH ACCEPTANCE PASS",
+    ):
+        require("probe",token)
     if data["tests"].count("[Fact]") < 7:
         problems.append("Native dashboard security/filters/replay unit test baseline reduced")
     for token in ("GetDashboardSummary","QueryDailyRoster",
@@ -105,6 +123,20 @@ if __name__=="__main__":
         ("shell","Dashboard.Clear()"),
         ("view",'IsReadOnly="True"'),
         ("vm","_boundPrincipal"),
+        ("probe","RequireGrid(dashboardGrid, dashboardHeaders, 5 + vm.Dashboard.CustomColumns.Count, 1);"),
+        ("probe","dashboard grid displays canonical corrected identity"),
+        ("probe","single dashboard page cannot advance"),
+        ("probe","EnterText(dashboardView, \"بحث بالاسم أو الرقم (ع)\", correctedNumber);"),
+        ("probe","ExecuteBoundButton(dashboardView, vm.Dashboard.SearchCommand);"),
+        ("probe","dashboard bound search returns canonical person"),
+        ("probe","vm.Dashboard.Rows.Count == 0 && vm.Dashboard.TotalRows == 0 && dashboardGrid.Items.Count == 0"),
+        ("probe","ExecuteBoundButton(dashboardView, vm.Dashboard.ClearSearchCommand);"),
+        ("probe","dashboard clear search restores canonical row"),
+        ("probe","dashboard search is read-only"),
+        ("probe","(\"SELECT COUNT(*) FROM AttendanceRecords;\", attendanceBeforeSearch)"),
+        ("probe","(\"SELECT COUNT(*) FROM PersonIdentityHistory;\", identityBeforeSearch)"),
+        ("probe","(\"SELECT COUNT(*) FROM Persons;\", personnelBeforeSearch)"),
+        ("probe","NATIVE DASHBOARD SEARCH ACCEPTANCE PASS"),
         ("release","dotnet publish src/AlTamam.DesktopHost/AlTamam.DesktopHost.csproj"),
     ):
         mut=DATA.copy()
