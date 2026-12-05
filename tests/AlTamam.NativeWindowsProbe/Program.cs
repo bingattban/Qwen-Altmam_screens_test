@@ -3342,6 +3342,65 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == dashboardPagingAudits,
             "dashboard pagination preserves durable records and audit");
         Console.WriteLine("NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS");
+
+        // The existing disposable paging fixture already contains 101 matching
+        // identities. Exercise the actual bounded all-status lookup separately
+        // from the Dashboard's 100-row page; do not seed another fixture.
+        await RecordProbeOperatorActionAsync(vm, "bounded unified person lookup");
+        long boundedLookupAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE CurrentVisibleName LIKE 'PAGING %';") == 101,
+            "bounded lookup fixture has 101 matching encrypted identities");
+        var boundedLookup = pagingDashboard.PersonLookup;
+        ExecuteBoundButton(pagingView, boundedLookup.OpenCommand);
+        await WaitForAsync(() => boundedLookup.IsOpen &&
+            FindVisible<TextBox>(pagingView, t =>
+                System.Windows.Automation.AutomationProperties.GetName(t) ==
+                    "البحث الموحد بالاسم أو الرقم (ع)") is not null);
+        EnterText(pagingView, "البحث الموحد بالاسم أو الرقم (ع)", "PAGING");
+        ExecuteBoundButton(pagingView, boundedLookup.SearchCommand);
+        await WaitForAsync(() => !boundedLookup.IsBusy);
+        var matchingIds = expectedFirstPage.Append("PER-PAGING-101").ToHashSet(StringComparer.Ordinal);
+        Require(boundedLookup.Rows.Count == 50 &&
+            boundedLookup.Rows.Select(x => x.PersonId).Distinct(StringComparer.Ordinal).Count() == 50 &&
+            boundedLookup.Rows.All(x => matchingIds.Contains(x.PersonId) && x.OrganizationalStatus == 1 &&
+                x.Name == "PAGING " + x.PersonId["PER-PAGING-".Length..]) &&
+            boundedLookup.Notice == "تم عرض 50 نتيجة (الحد 50).",
+            "bounded lookup returns exactly 50 distinct matching active identities");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var boundedLookupGrid = FindVisible<DataGrid>(pagingView, grid =>
+            ReferenceEquals(grid.ItemsSource, boundedLookup.Rows));
+        Require(boundedLookupGrid is not null, "bounded lookup bound results grid exists");
+        RequireGrid(boundedLookupGrid!, new[] { "الرقم (ع)", "الاسم", "الموقع", "الوضع التنظيمي" }, 4, 50);
+        Require(boundedLookupGrid!.FlowDirection == FlowDirection.RightToLeft &&
+            boundedLookupGrid.Items.Cast<NativePersonLookupRow>().Select(x => x.PersonId)
+                .SequenceEqual(boundedLookup.Rows.Select(x => x.PersonId)),
+            "bounded lookup real RTL grid contains only returned identities");
+        // Pick an actual omitted identity rather than assuming backend ordering.
+        string omittedId = matchingIds.OrderBy(id => id, StringComparer.Ordinal)
+            .First(id => !boundedLookup.Rows.Any(row => row.PersonId == id));
+        string omittedNumber = (924000 + int.Parse(omittedId["PER-PAGING-".Length..],
+            CultureInfo.InvariantCulture)).ToString(CultureInfo.InvariantCulture);
+        EnterText(pagingView, "البحث الموحد بالاسم أو الرقم (ع)", omittedNumber);
+        Require(boundedLookup.Rows.Count == 0 && boundedLookup.SearchCommand.CanExecute(null),
+            "bounded lookup term edit removes stale capped results");
+        ExecuteBoundButton(pagingView, boundedLookup.SearchCommand);
+        await WaitForAsync(() => !boundedLookup.IsBusy);
+        Require(boundedLookup.Rows.Count == 1 && boundedLookup.Rows[0].PersonId == omittedId &&
+            boundedLookup.Rows[0].ServiceNumberA == omittedNumber,
+            "bounded lookup exact search reaches identity beyond first page");
+        ExecuteBoundButton(pagingView, boundedLookup.CloseCommand);
+        await WaitForAsync(() => !boundedLookup.IsOpen && !boundedLookupGrid.IsVisible);
+        Require(boundedLookup.Rows.Count == 0 && boundedLookup.Term.Length == 0 &&
+            !boundedLookup.SearchCommand.CanExecute(null) && pagingDashboard.TotalForce == 102 &&
+            pagingDashboard.TotalRows == 102 && pagingDashboard.Page == 1 &&
+            pagingDashboard.Rows.Select(x => x.PersonId).SequenceEqual(expectedFirstPage) &&
+            await CountsMatchAsync(db, ("SELECT COUNT(*) FROM Persons;", 102),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", 1),
+                ("SELECT COUNT(*) FROM PersonnelMovements;", 2),
+                ("SELECT COUNT(*) FROM AuditEvents;", boundedLookupAudits)),
+            "bounded lookup close preserves roster paging and durable records");
+        Console.WriteLine("NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS");
+
         vm.NavigateCommand.Execute(NativeScreen.Administration);
         await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Administration) &&
             vm.Administration.IsDataConnected && !vm.Administration.IsLoading &&
