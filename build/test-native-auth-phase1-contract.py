@@ -704,7 +704,7 @@ def check(files: dict[str, str]) -> list[str]:
     primary_region, _, remainder = probe.partition("private static async Task RunBulkAsync")
     bulk_region, _, _ = remainder.partition("private static async Task RunArchivedReturnAsync")
     for region, groups, checks, label in (
-        (primary_region, 19, 68, "primary"),
+        (primary_region, 20, 71, "primary"),
         (bulk_region, 23, 79, "bulk"),
     ):
         if region.count("await CountsMatchAsync(db,") != groups:

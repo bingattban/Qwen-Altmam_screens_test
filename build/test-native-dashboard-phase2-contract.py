@@ -91,6 +91,9 @@ def failures(data):
         "ExecuteBoundButton(dashboardView, vm.Dashboard.ClearSearchCommand);",
         "dashboard clear search restores canonical row",
         "dashboard search is read-only",
+        "(\"SELECT COUNT(*) FROM AttendanceRecords;\", attendanceBeforeSearch)",
+        "(\"SELECT COUNT(*) FROM PersonIdentityHistory;\", identityBeforeSearch)",
+        "(\"SELECT COUNT(*) FROM Persons;\", personnelBeforeSearch)",
         "NATIVE DASHBOARD SEARCH ACCEPTANCE PASS",
     ):
         require("probe",token)
@@ -130,6 +133,9 @@ if __name__=="__main__":
         ("probe","ExecuteBoundButton(dashboardView, vm.Dashboard.ClearSearchCommand);"),
         ("probe","dashboard clear search restores canonical row"),
         ("probe","dashboard search is read-only"),
+        ("probe","(\"SELECT COUNT(*) FROM AttendanceRecords;\", attendanceBeforeSearch)"),
+        ("probe","(\"SELECT COUNT(*) FROM PersonIdentityHistory;\", identityBeforeSearch)"),
+        ("probe","(\"SELECT COUNT(*) FROM Persons;\", personnelBeforeSearch)"),
         ("probe","NATIVE DASHBOARD SEARCH ACCEPTANCE PASS"),
         ("release","dotnet publish src/AlTamam.DesktopHost/AlTamam.DesktopHost.csproj"),
     ):
