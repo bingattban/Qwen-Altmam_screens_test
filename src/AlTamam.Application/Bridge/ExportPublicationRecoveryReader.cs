@@ -42,12 +42,14 @@ public sealed class ExportPublicationRecoveryReader(AlTamamDbContext database)
         ArgumentNullException.ThrowIfNull(resolvePrincipal);
         ct.ThrowIfCancellationRequested();
         var initial = await resolvePrincipal(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
         if (initial.Role != UserRole.GeneralAdministration)
             throw new UnauthorizedAccessException("Export reconciliation requires general administration.");
         async Task Authorize()
         {
             ct.ThrowIfCancellationRequested();
             var live = await resolvePrincipal(ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             if (live.Role != UserRole.GeneralAdministration || live.Role != initial.Role ||
                 live.UserId != initial.UserId || live.Username != initial.Username ||
                 live.SessionNonce != initial.SessionNonce)

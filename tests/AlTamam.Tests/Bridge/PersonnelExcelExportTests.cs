@@ -760,6 +760,56 @@ public sealed class PersonnelExcelExportTests : IAsyncLifetime,IDisposable
             service.ReadAsync(_=>Task.FromResult(Actor),new CancellationToken(true)));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task NativeRecoveryReadbackRejectsCancellationDuringAuthorization(int cancelAt)
+    {
+        string id=Guid.NewGuid().ToString("N");
+        string filename="تقرير_فردي_20261001_000000_"+id+".xlsx";
+        string raw=new JsonObject
+        {
+            ["version"]=1, ["id"]=id, ["mode"]="nativeIndividual",
+            ["state"]="writing", ["destination"]=Path.Combine(_folder,filename),
+            ["sha256"]=null, ["fingerprint"]=new string('a',64)
+        }.ToJsonString();
+        using (var connection=_db.CreateOpenConnection())
+        using (var insert=connection.CreateCommand())
+        {
+            insert.CommandText="INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc) VALUES($key,$value,'2026-10-01T00:00:00Z');";
+            insert.Parameters.AddWithValue("$key","NativeExportIntent:"+id);
+            insert.Parameters.AddWithValue("$value",raw);
+            Assert.Equal(1,await insert.ExecuteNonQueryAsync());
+        }
+        var service=new ExportPublicationRecoveryReader(_db);
+        var baseline=await service.ReadAsync(_=>Task.FromResult(Actor),CancellationToken.None);
+        var observed=Assert.Single(baseline.Items);
+        Assert.Equal(id,observed.OperationId);
+        Assert.Equal(filename,observed.FileName);
+        Assert.Equal(ExportRecoveryObservation.NoFileObserved,observed.Observation);
+        using var cancelled=new CancellationTokenSource();
+        int calls=0;
+        var error=await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>
+            service.ReadAsync(_=>
+            {
+                if(++calls==cancelAt) cancelled.Cancel();
+                // A resolver can complete successfully even as cancellation is requested.
+                return Task.FromResult(Actor);
+            },cancelled.Token));
+        Assert.Equal(cancelAt,calls);
+        Assert.Equal(cancelled.Token,error.CancellationToken);
+        var fresh=await service.ReadAsync(_=>Task.FromResult(Actor),CancellationToken.None);
+        Assert.Equal(observed,Assert.Single(fresh.Items));
+        using var c=_db.CreateOpenConnection();
+        using var q=c.CreateCommand();
+        q.CommandText="SELECT SettingValue FROM AppSettings WHERE SettingKey=$key;";
+        q.Parameters.AddWithValue("$key","NativeExportIntent:"+id);
+        Assert.Equal(raw,(await q.ExecuteScalarAsync())?.ToString());
+        Assert.Empty(Directory.GetFiles(_folder));
+    }
+
     [Fact]
     public async Task NativeRecoveryPagesPastMalformedBoundaryWithoutExposingKeysOrSkippingRows()
     {
