@@ -517,13 +517,13 @@ jobs:
     # Independent temporary SQLCipher fixtures; all matrix legs must pass before packaging.
     name: Native WPF acceptance (${{ matrix.runtime }} / ${{ matrix.scenario }})
     runs-on: windows-latest
-    # Bulk runs four separately bounded crash fixtures in addition to attendance.
-    timeout-minutes: ${{ matrix.scenario == 'bulk' && 55 || 30 }}
+    # Each independent fixture gets its own runner; all matrix legs gate packaging.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         runtime: [win-x86, win-x64]
-        scenario: [primary, bulk, movements, return]
+        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage]
     env:
       RUNTIME: ${{ matrix.runtime }}
       NATIVE_SCENARIO: ${{ matrix.scenario }}
@@ -582,7 +582,7 @@ jobs:
               }
             }
             elseif ($env:NATIVE_SCENARIO -eq 'bulk') {
-              # Full reports/security partition; movements run independently.
+              # Full attendance/reports fixture; recovery and storage use independent matrix legs.
               $stdout = Join-Path $probe 'bulk.stdout.txt'
               $stderr = Join-Path $probe 'bulk.stderr.txt'
               $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--bulk' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -614,6 +614,8 @@ jobs:
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified')) {
                 throw "Native bulk attendance probe failed: $errors"
               }
+            }
+            elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {
               # Mandatory individual child-process crash fixture; independent 360s bound.
               $stdout = Join-Path $probe 'crash-individual.stdout.txt'
               $stderr = Join-Path $probe 'crash-individual.stderr.txt'
@@ -633,6 +635,8 @@ jobs:
               if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('NATIVE INDIVIDUAL HOLDER PROBE PASS')) {
                 throw "Native individual export crash probe failed: $errors"
               }
+            }
+            elseif ($env:NATIVE_SCENARIO -eq 'crash-group') {
               # Mandatory group child-process crash fixture; independent 360s bound.
               $stdout = Join-Path $probe 'crash-group.stdout.txt'
               $stderr = Join-Path $probe 'crash-group.stderr.txt'
@@ -652,6 +656,8 @@ jobs:
               if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('NATIVE GROUP HOLDER PROBE PASS')) {
                 throw "Native group export crash probe failed: $errors"
               }
+            }
+            elseif ($env:NATIVE_SCENARIO -eq 'mixed-audited') {
               # Both bitness directions use test executables only, never customer packages.
               $opposite = Join-Path $probe 'opposite'
               $oppositeRuntime = if ($env:RUNTIME -eq 'win-x86') { 'win-x64' } else { 'win-x86' }
@@ -698,6 +704,15 @@ jobs:
               if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains($auditedMarker)) {
                 throw "Mixed audited export probe failed: $errors"
               }
+            }
+            elseif ($env:NATIVE_SCENARIO -eq 'mixed-reverse') {
+              # Both bitness directions use test executables only, never customer packages.
+              $opposite = Join-Path $probe 'opposite'
+              $oppositeRuntime = if ($env:RUNTIME -eq 'win-x86') { 'win-x64' } else { 'win-x86' }
+              $mixedMarker = if ($env:RUNTIME -eq 'win-x86') { 'NATIVE MIXED LEASE PASS: parent=32 holder=64' } else { 'NATIVE MIXED LEASE PASS: parent=64 holder=32' }
+              dotnet publish tests/AlTamam.NativeWindowsProbe/AlTamam.NativeWindowsProbe.csproj -c $env:CONFIGURATION -r $oppositeRuntime --self-contained true -p:PublishSingleFile=false -o $opposite
+              if ($LASTEXITCODE -ne 0) { throw 'Opposite native probe publish failed' }
+              $env:ALTAMAM_TEST_OPPOSITE_PROBE = Join-Path $opposite 'AlTamam.NativeWindowsProbe.exe'
               # Complementary holder modes: each architecture has now held
               # both actual audited export types against the other architecture.
               $reverseMarker = if ($env:RUNTIME -eq 'win-x86') { 'NATIVE MIXED AUDITED REVERSE PASS: parent=32 holder=64 mode=individual' } else { 'NATIVE MIXED AUDITED REVERSE PASS: parent=64 holder=32 mode=group' }
@@ -719,6 +734,8 @@ jobs:
               if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains($reverseMarker)) {
                 throw "Reverse mixed audited export probe failed: $errors"
               }
+            }
+            elseif ($env:NATIVE_SCENARIO -eq 'storage') {
               # Real non-NTFS admission; the script may only format its own fresh VHD.
               ./build/test-native-export-fat32-vhd.ps1 -ProbeExe (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe')
               if ($LASTEXITCODE -ne 0) { throw 'FAT32 VHD acceptance failed' }

@@ -729,7 +729,9 @@ def check(files: dict[str, str]) -> list[str]:
     require("crash_probe", 'phase="contender rejection and child termination";\n            timeout.CancelAfter(TimeSpan.FromSeconds(90));', "Independent contention timeout budget missing")
     require("crash_probe", 'phase="leased recovery and evidence verification";\n            timeout.CancelAfter(TimeSpan.FromSeconds(90));', "Independent recovery timeout budget missing")
     require("crash_probe", "catch(OperationCanceledException ex) when(timeout.IsCancellationRequested)", "Crash timeout diagnostics missing")
-    require("release", "timeout-minutes: ${{ matrix.scenario == 'bulk' && 55 || 30 }}", "Bulk job needs bounded aggregate budget")
+    native_timeout = files["release"].split("  native-acceptance:\n", 1)[-1].split("  package:\n", 1)[0]
+    if re.findall(r"(?m)^    timeout-minutes:[^\n]*$", native_timeout) != ["    timeout-minutes: 30"]:
+        problems.append("Each independent native acceptance job requires the exact 30-minute ceiling")
     require("crash_probe", "independent individual contender rejected by database lease", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "independent group contender rejected by database lease", "Native cross-process exclusion acceptance evidence missing")
     require("crash_probe", "individual contender preserved exact evidence", "Native cross-process exclusion acceptance evidence missing")
@@ -976,25 +978,72 @@ def check(files: dict[str, str]) -> list[str]:
     release = files["release"]
     native = release.split("  native-acceptance:\n", 1)[-1].split("  package:\n", 1)[0]
     package = release.split("  package:\n", 1)[-1].split("  package-acceptance:\n", 1)[0]
-    bulk = native.split("elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", 1)[-1].split("elseif ($env:NATIVE_SCENARIO -eq 'movements') {", 1)[0]
+    def native_leg(scenario: str) -> str:
+        opening = "elseif ($env:NATIVE_SCENARIO -eq '" + scenario + "') {"
+        if native.count(opening) != 1:
+            problems.append("Missing exact independent native scenario: " + scenario)
+            return ""
+        return native.split(opening, 1)[1].split("\n            }\n            elseif (", 1)[0].split("\n            }\n            else {", 1)[0]
+    # Matrix completeness is a packaging prerequisite, not an optional fast path.
+    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage]"
+    if native.count(matrix_shape) != 1 or re.search(r"(?m)^\s*(?:include|exclude|max-parallel):", native):
+        problems.append("All native scenarios must run on both architectures without exclusions")
+    if "      fail-fast: false" not in native or "    timeout-minutes: 30" not in native:
+        problems.append("Independent native scenarios require fail-fast false and bounded jobs")
+    for scenario, argument, bound, markers in (
+        ("bulk", "--bulk", 1200000, ("NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout",)),
+        ("crash-individual", "--export-crash-individual", 360000, ("NATIVE INDIVIDUAL HOLDER PROBE PASS",)),
+        ("crash-group", "--export-crash-group", 360000, ("NATIVE GROUP HOLDER PROBE PASS",)),
+        ("mixed-audited", "--export-mixed-lease", 120000, ("NATIVE MIXED LEASE PASS: parent=32 holder=64", "NATIVE MIXED LEASE PASS: parent=64 holder=32", "$output.Contains($mixedMarker)")),
+        ("mixed-audited", "--export-mixed-audited", 360000, ("NATIVE MIXED AUDITED PASS: parent=32 holder=64 mode=group", "NATIVE MIXED AUDITED PASS: parent=64 holder=32 mode=individual", "$output.Contains($auditedMarker)")),
+        ("mixed-reverse", "--export-mixed-audited-reverse", 360000, ("NATIVE MIXED AUDITED REVERSE PASS: parent=32 holder=64 mode=individual", "NATIVE MIXED AUDITED REVERSE PASS: parent=64 holder=32 mode=group", "$output.Contains($reverseMarker)")),
+    ):
+        section = native_leg(scenario)
+        start = "-ArgumentList '" + argument + "'"
+        if section.count(start) != 1 or native.count(start) != 1:
+            problems.append("Mandatory native process belongs exactly once to its own scenario: " + argument)
+            continue
+        process = section.split(start, 1)[1]
+        for token in ("if (-not $process.WaitForExit(" + str(bound) + ")) {",
+                      "$process.Kill($true)", "$process.ExitCode -ne 0 -or -not $output",
+                      "Get-Content -LiteralPath $stdout -Raw", "Get-Content -LiteralPath $stderr -Raw"):
+            if token not in process:
+                problems.append("Independent native process must fail closed: " + argument + "/" + token)
+        for marker in markers:
+            if marker not in section:
+                problems.append("Missing scenario-local runtime evidence: " + argument + "/" + marker)
     for mode, marker in (("individual", "NATIVE INDIVIDUAL HOLDER PROBE PASS"),
                          ("group", "NATIVE GROUP HOLDER PROBE PASS")):
+        section = native_leg("crash-" + mode)
         start = "-ArgumentList '--export-crash-" + mode + "'"
         end = 'throw "Native ' + mode + ' export crash probe failed: $errors"'
-        if bulk.count(start) != 1 or bulk.count(end) != 1:
+        if section.count(start) != 1 or section.count(end) != 1:
             problems.append("Missing independent mandatory crash fixture: " + mode)
             continue
-        section = bulk.split(start, 1)[1].split(end, 1)[0]
+        process = section.split(start, 1)[1].split(end, 1)[0]
         for token in ("if (-not $process.WaitForExit(360000)) {",
                       "throw 'Native " + mode + " export crash probe timed out after 360 seconds'",
                       "if ($process.ExitCode -ne 0 -or -not $output -or -not $output.Contains('" + marker + "')) {"):
-            if token not in section:
+            if token not in process:
                 problems.append("Crash fixture must independently fail closed: " + mode + "/" + token)
-    if bulk.find("-ArgumentList '--export-crash-individual'") >= bulk.find("-ArgumentList '--export-crash-group'"):
-        problems.append("Both crash fixtures must run in order in every bulk leg")
+    for scenario in ("mixed-audited", "mixed-reverse"):
+        section = native_leg(scenario)
+        for token in ("$oppositeRuntime = if ($env:RUNTIME -eq 'win-x86') { 'win-x64' } else { 'win-x86' }",
+                      "dotnet publish tests/AlTamam.NativeWindowsProbe/AlTamam.NativeWindowsProbe.csproj -c $env:CONFIGURATION -r $oppositeRuntime",
+                      "if ($LASTEXITCODE -ne 0) { throw 'Opposite native probe publish failed' }",
+                      "$env:ALTAMAM_TEST_OPPOSITE_PROBE = Join-Path $opposite 'AlTamam.NativeWindowsProbe.exe'"):
+            if token not in section:
+                problems.append("Mixed scenario must build its own opposite architecture: " + scenario)
+    storage = native_leg("storage")
+    for token in ("./build/test-native-export-fat32-vhd.ps1 -ProbeExe (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe')",
+                  "if ($LASTEXITCODE -ne 0) { throw 'FAT32 VHD acceptance failed' }",
+                  "./build/test-native-export-readonly-ntfs-vhd.ps1 -ProbeExe (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe')",
+                  "if ($LASTEXITCODE -ne 0) { throw 'Read-only NTFS VHD acceptance failed' }"):
+        if storage.count(token) != 1 or native.count(token) != 1:
+            problems.append("Missing mandatory isolated storage evidence: " + token)
     for token in (
         "  native-acceptance:\n",
-        "scenario: [primary, bulk, movements, return]",
+        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage]",
         "NATIVE_SCENARIO: ${{ matrix.scenario }}",
         "runtime: [win-x86, win-x64]",
         "if ($env:NATIVE_SCENARIO -eq 'primary') {",
@@ -1041,7 +1090,7 @@ def check(files: dict[str, str]) -> list[str]:
         problems.append("Native acceptance must not be duplicated in package job")
     for left, right, expected in (
         ("if ($env:NATIVE_SCENARIO -eq 'primary') {", "elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", "NATIVE WINDOWS PROBE PASS:"),
-        ("elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", "elseif ($env:NATIVE_SCENARIO -eq 'movements') {", "NATIVE BULK PROBE PASS:"),
+        ("elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", "elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {", "NATIVE BULK PROBE PASS:"),
         ("elseif ($env:NATIVE_SCENARIO -eq 'movements') {", "elseif ($env:NATIVE_SCENARIO -eq 'return') {", "NATIVE MOVEMENTS PROBE PASS:"),
         ("elseif ($env:NATIVE_SCENARIO -eq 'return') {", "else { throw 'Unknown native acceptance scenario' }", "NATIVE RETURN PROBE PASS:"),
     ):
@@ -1073,7 +1122,7 @@ def check(files: dict[str, str]) -> list[str]:
     ):
         require("release", term, "Missing movements scenario gate: "+term)
     for left, right, markers in (
-        ("elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", "elseif ($env:NATIVE_SCENARIO -eq 'movements') {", (
+        ("elseif ($env:NATIVE_SCENARIO -eq 'bulk') {", "elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {", (
             "NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout",
             "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified",
             "NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified",
@@ -1535,7 +1584,14 @@ if __name__ == "__main__":
         ("windows_probe", "if (actual != check.Expected)"),
         ("windows_probe", "matched = false;"),
         ("windows_probe", "return matched;"),
-        ("release", "scenario: [primary, bulk, movements, return]"),
+        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage]"),
+        ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {"),
+        ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-group') {"),
+        ("release", "elseif ($env:NATIVE_SCENARIO -eq 'mixed-audited') {"),
+        ("release", "elseif ($env:NATIVE_SCENARIO -eq 'mixed-reverse') {"),
+        ("release", "elseif ($env:NATIVE_SCENARIO -eq 'storage') {"),
+        ("release", "      fail-fast: false"),
+        ("release", "    timeout-minutes: 30"),
         ("windows_probe", "startup.Args.SequenceEqual(new[] { \"--movements\" }, StringComparer.Ordinal)"),
         ("windows_probe", "await RunBulkAsync(app, movementsOnly: true);"),
         ("windows_probe", "startup.Args.SequenceEqual(new[] { \"--bulk-all\" }, StringComparer.Ordinal)"),
@@ -1779,4 +1835,16 @@ if __name__ == "__main__":
         changed["release"] = changed["release"].replace(before, after, 1)
         assert changed["release"] != files["release"], "Missing bypass mutation target: " + before
         assert check(changed), "Package failure bypass not rejected: " + before
+    # Removing a single independent leg or allowing a matrix exclusion must fail.
+    for before, after in (
+        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
+        ("elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {", "elseif ($env:NATIVE_SCENARIO -eq 'not-required') {"),
+        ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 55"),
+        ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging."),
+        ("if ($LASTEXITCODE -ne 0) { throw 'FAT32 VHD acceptance failed' }", "# ignored FAT32 failure"),
+    ):
+        changed = files.copy()
+        changed["release"] = changed["release"].replace(before, after, 1)
+        assert changed["release"] != files["release"], "Missing split matrix mutation target: " + before
+        assert check(changed), "Native split matrix failure bypass not rejected: " + before
     print("NATIVE AUTH PHASE1 CONTRACT PASS: RTL parity, live SQLCipher, native RBAC, login/expiry/logout and unchanged production gates")
