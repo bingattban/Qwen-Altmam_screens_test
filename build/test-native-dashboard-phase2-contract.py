@@ -119,6 +119,16 @@ def failures(data):
         "await SelectDashboardSiteAsync(\"\");",
         "dashboard site and name filtering preserves durable records",
         "NATIVE DASHBOARD SITE SEARCH REFRESH ACCEPTANCE PASS",
+        "cross-site dashboard offers both durable sites",
+        "crossSitePicker.SetCurrentValue(ComboBox.IsDropDownOpenProperty, true);",
+        "crossSitePicker.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, selectedSite);",
+        "cross-site dashboard force and counters scoped to selected site",
+        "cross-site dashboard exact membership excludes other site",
+        "await VerifyCrossDashboardSiteAsync(secondSite, new[] { \"923454\" }, 1);",
+        "await VerifyCrossDashboardSiteAsync(\"SITE-UNSPECIFIED\", new[] { \"923451\", \"923452\", \"923453\" }, 2);",
+        "await VerifyCrossDashboardSiteAsync(\"\", new[] { \"923451\", \"923452\", \"923453\", \"923454\" }, 3);",
+        "cross-site dashboard reads preserve durable records",
+        "NATIVE DASHBOARD MULTISITE ACCEPTANCE PASS",
     ):
         require("probe",token)
     if data["tests"].count("[Fact]") < 7:
@@ -185,6 +195,16 @@ if __name__=="__main__":
         ("probe","await SelectDashboardSiteAsync(\"\");"),
         ("probe","dashboard site and name filtering preserves durable records"),
         ("probe","NATIVE DASHBOARD SITE SEARCH REFRESH ACCEPTANCE PASS"),
+        ("probe","cross-site dashboard offers both durable sites"),
+        ("probe","crossSitePicker.SetCurrentValue(ComboBox.IsDropDownOpenProperty, true);"),
+        ("probe","crossSitePicker.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, selectedSite);"),
+        ("probe","cross-site dashboard force and counters scoped to selected site"),
+        ("probe","cross-site dashboard exact membership excludes other site"),
+        ("probe","await VerifyCrossDashboardSiteAsync(secondSite, new[] { \"923454\" }, 1);"),
+        ("probe","await VerifyCrossDashboardSiteAsync(\"SITE-UNSPECIFIED\", new[] { \"923451\", \"923452\", \"923453\" }, 2);"),
+        ("probe","await VerifyCrossDashboardSiteAsync(\"\", new[] { \"923451\", \"923452\", \"923453\", \"923454\" }, 3);"),
+        ("probe","cross-site dashboard reads preserve durable records"),
+        ("probe","NATIVE DASHBOARD MULTISITE ACCEPTANCE PASS"),
         ("release","dotnet publish src/AlTamam.DesktopHost/AlTamam.DesktopHost.csproj"),
     ):
         mut=DATA.copy()
