@@ -3145,7 +3145,7 @@ internal static class Program
                     archiveCommand.CommandText = """
                         INSERT INTO Persons(PersonId,CurrentVisibleName,NormalizedName,CurrentServiceNumberA,
                             NormalizedServiceNumberA,FirstRecordedLocalDate,FirstRecordedAtUtc,OrganizationalStatus,ActiveFlag,RowVersion)
-                        VALUES($id,$name,$name,$number,$date,$now,4,0,1);
+                        VALUES($id,$name,$name,$number,$number,$date,$now,4,0,1);
                         INSERT INTO PersonIdentityHistory(PersonId,NameSnapshot,ServiceNumberASnapshot,ValidFromLocalDate,
                             ValidToLocalDate,ChangedByUserId,RecordedAtUtc,Reason)
                         VALUES($id,$name,$number,$date,NULL,$actor,$now,'Synthetic archived lookup fixture');
@@ -3159,7 +3159,7 @@ internal static class Program
                     await archiveCommand.ExecuteNonQueryAsync();
                     archiveTransaction.Commit();
                 }
-                Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-LOOKUP-PROBE' AND ActiveFlag=0 AND OrganizationalStatus=4;") == 1 &&
+                Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-LOOKUP-PROBE' AND CurrentServiceNumberA='925901' AND NormalizedServiceNumberA='925901' AND ActiveFlag=0 AND OrganizationalStatus=4;") == 1 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='PER-ARCHIVE-LOOKUP-PROBE';") == 0 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 103,
                     "archived lookup fixture has durable inactive identity without assignment");
@@ -3200,7 +3200,7 @@ internal static class Program
                     archiveResult.PersonId == archivedProbeId && archiveResult.OrganizationalStatus == 4,
                     "archived lookup actual RTL read-only grid contains original identity");
                 Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 103 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-LOOKUP-PROBE' AND ActiveFlag=0 AND OrganizationalStatus=4;") == 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-LOOKUP-PROBE' AND CurrentServiceNumberA='925901' AND NormalizedServiceNumberA='925901' AND ActiveFlag=0 AND OrganizationalStatus=4;") == 1 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == archiveLookupAudits,
