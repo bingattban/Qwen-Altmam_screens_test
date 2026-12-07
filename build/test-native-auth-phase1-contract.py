@@ -1220,6 +1220,19 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "populated register clearing selection denies review", "Missing populated auto register acceptance evidence")
     require("windows_probe", "populated register clear search restores exact automatic identity", "Missing populated auto register acceptance evidence")
     require("release", "$output.Contains('NATIVE AUTO REGISTER POPULATED ACCEPTANCE PASS')", "Release must require populated auto register acceptance")
+    require("windows_probe", "automatic revision opens exact selected identity without implicit commit", "Missing automatic revision runtime evidence")
+    require("windows_probe", "automatic revision preview shows original automatic status", "Missing automatic revision runtime evidence")
+    require("windows_probe", "automatic revision cancelled preview leaves records and audit unchanged", "Missing automatic revision runtime evidence")
+    require("windows_probe", "automatic revision confirmed receipt is single use", "Missing automatic revision runtime evidence")
+    require("windows_probe", "automatic revision durable row preserves automatic origin and manual correction", "Missing automatic revision runtime evidence")
+    require("windows_probe", "automatic revision durable history and audit identify only selected person", "Missing automatic revision runtime evidence")
+    require("windows_probe", "automatic revision register refresh shows corrected status and clears selection", "Missing automatic revision runtime evidence")
+    require("windows_probe", "automatic revision close and dashboard refresh reconcile revised totals", "Missing automatic revision runtime evidence")
+    require("windows_probe", "NATIVE AUTO REGISTER REVISION ACCEPTANCE PASS", "Missing automatic revision runtime evidence")
+    require("windows_probe", "automatic revision starts from canonical saved row", "Missing automatic revision runtime evidence")
+    require("windows_probe", "automatic revision cancellation retains explicitly selected row", "Missing automatic revision runtime evidence")
+    require("windows_probe", "automatic revision fresh preview is read only and bound to same identity", "Missing automatic revision runtime evidence")
+    require("release", "$output.Contains('NATIVE AUTO REGISTER REVISION ACCEPTANCE PASS')", "Release must require automatic revision acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -1766,6 +1779,19 @@ if __name__ == "__main__":
         ("windows_probe", "populated register clearing selection denies review"),
         ("windows_probe", "populated register clear search restores exact automatic identity"),
         ("release", "$output.Contains('NATIVE AUTO REGISTER POPULATED ACCEPTANCE PASS')"),
+        ("windows_probe", "automatic revision opens exact selected identity without implicit commit"),
+        ("windows_probe", "automatic revision preview shows original automatic status"),
+        ("windows_probe", "automatic revision cancelled preview leaves records and audit unchanged"),
+        ("windows_probe", "automatic revision confirmed receipt is single use"),
+        ("windows_probe", "automatic revision durable row preserves automatic origin and manual correction"),
+        ("windows_probe", "automatic revision durable history and audit identify only selected person"),
+        ("windows_probe", "automatic revision register refresh shows corrected status and clears selection"),
+        ("windows_probe", "automatic revision close and dashboard refresh reconcile revised totals"),
+        ("windows_probe", "NATIVE AUTO REGISTER REVISION ACCEPTANCE PASS"),
+        ("windows_probe", "automatic revision starts from canonical saved row"),
+        ("windows_probe", "automatic revision cancellation retains explicitly selected row"),
+        ("windows_probe", "automatic revision fresh preview is read only and bound to same identity"),
+        ("release", "$output.Contains('NATIVE AUTO REGISTER REVISION ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
