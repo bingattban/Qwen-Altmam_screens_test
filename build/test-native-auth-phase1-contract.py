@@ -1207,6 +1207,19 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "NATIVE ARCHIVED PERSON LOOKUP LOGOUT ACCEPTANCE PASS", "Missing archived lookup logout runtime evidence")
     require("windows_probe", "archived lookup bound grid exists", "Missing archived lookup logout runtime evidence")
     require("release", "$output.Contains('NATIVE ARCHIVED PERSON LOOKUP LOGOUT ACCEPTANCE PASS')", "Release must require archived lookup logout runtime evidence")
+    require("windows_probe", "populated register fixture retains two reviewed manual records", "Missing populated auto register acceptance evidence")
+    require("windows_probe", "populated register canonical scheduler prepares only omitted identity", "Missing populated auto register acceptance evidence")
+    require("windows_probe", "populated register durable scheduler evidence matches omitted identity", "Missing populated auto register acceptance evidence")
+    require("windows_probe", "populated register actual dashboard automatic counter", "Missing populated auto register acceptance evidence")
+    require("windows_probe", "populated register real RTL grid matches persisted scheduler record", "Missing populated auto register acceptance evidence")
+    require("windows_probe", "populated register selection cannot close without clearing", "Missing populated auto register acceptance evidence")
+    require("windows_probe", "populated register exact search excludes manual identity", "Missing populated auto register acceptance evidence")
+    require("windows_probe", "populated register close clears selection and preserves durable records", "Missing populated auto register acceptance evidence")
+    require("windows_probe", "NATIVE AUTO REGISTER POPULATED ACCEPTANCE PASS", "Missing populated auto register acceptance evidence")
+    require("windows_probe", "populated register selects exactly automatic identity", "Missing populated auto register acceptance evidence")
+    require("windows_probe", "populated register clearing selection denies review", "Missing populated auto register acceptance evidence")
+    require("windows_probe", "populated register clear search restores exact automatic identity", "Missing populated auto register acceptance evidence")
+    require("release", "$output.Contains('NATIVE AUTO REGISTER POPULATED ACCEPTANCE PASS')", "Release must require populated auto register acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -1740,6 +1753,19 @@ if __name__ == "__main__":
         ("windows_probe", "NATIVE ARCHIVED PERSON LOOKUP LOGOUT ACCEPTANCE PASS"),
         ("windows_probe", "archived lookup bound grid exists"),
         ("release", "$output.Contains('NATIVE ARCHIVED PERSON LOOKUP LOGOUT ACCEPTANCE PASS')"),
+        ("windows_probe", "populated register fixture retains two reviewed manual records"),
+        ("windows_probe", "populated register canonical scheduler prepares only omitted identity"),
+        ("windows_probe", "populated register durable scheduler evidence matches omitted identity"),
+        ("windows_probe", "populated register actual dashboard automatic counter"),
+        ("windows_probe", "populated register real RTL grid matches persisted scheduler record"),
+        ("windows_probe", "populated register selection cannot close without clearing"),
+        ("windows_probe", "populated register exact search excludes manual identity"),
+        ("windows_probe", "populated register close clears selection and preserves durable records"),
+        ("windows_probe", "NATIVE AUTO REGISTER POPULATED ACCEPTANCE PASS"),
+        ("windows_probe", "populated register selects exactly automatic identity"),
+        ("windows_probe", "populated register clearing selection denies review"),
+        ("windows_probe", "populated register clear search restores exact automatic identity"),
+        ("release", "$output.Contains('NATIVE AUTO REGISTER POPULATED ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),

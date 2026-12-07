@@ -1524,6 +1524,123 @@ internal static class Program
                     await ProbeGroupExternalMovementAsync(presenter, bulkVm, db, outputFolder);
                     await ProbeGroupSeparationAsync(presenter, bulkVm, db, outputFolder);
                 }
+                // Run only in the isolated bulk partition after all prior
+                // reports. The third active person has never been prepared.
+                // Use the real scheduler algorithm on today's business date,
+                // not future simulated dates or fabricated attendance rows.
+                if (!movementsOnly && !combined)
+                {
+                    await RecordProbeOperatorActionAsync(bulkVm, "prepare populated automatic register fixture");
+                    string autoDate = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 0,
+                        "populated register fixture retains two reviewed manual records");
+                    using (var autoConnection = db.CreateOpenConnection())
+                    using (var autoCommand = autoConnection.CreateCommand())
+                    {
+                        autoCommand.CommandText = """
+                            INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc)
+                            VALUES($key,'STS-PRESENT',$now)
+                            ON CONFLICT(SettingKey) DO UPDATE SET SettingValue=excluded.SettingValue,UpdatedAtUtc=excluded.UpdatedAtUtc;
+                            """;
+                        autoCommand.Parameters.AddWithValue("$key", AutoAttendancePolicyService.DefaultStatusKey);
+                        autoCommand.Parameters.AddWithValue("$now", clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
+                        await autoCommand.ExecuteNonQueryAsync();
+                    }
+                    var autoScheduler = new AutoAttendanceService(db, clock);
+                    var autoRun = await autoScheduler.RunForDateAsync(DateOnly.ParseExact(autoDate, "yyyy-MM-dd", CultureInfo.InvariantCulture), isCatchUp: false);
+                    Require(!autoRun.WasAlreadyCompleted && !autoRun.BlockedClosedDay &&
+                        autoRun.DefaultedCount == 1 && autoRun.CopiedCount == 1 &&
+                        autoRun.SkippedManualCount == 2 && autoRun.FailedCount == 0,
+                        "populated register canonical scheduler prepares only omitted identity");
+                    string autoId, autoCommitted, autoStatusName;
+                    using (var autoConnection = db.CreateOpenConnection())
+                    using (var autoCommand = autoConnection.CreateCommand())
+                    {
+                        autoCommand.CommandText = """
+                            SELECT p.PersonId,a.CommittedAtUtc,a.StatusNameSnapshot
+                            FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId
+                            WHERE p.CurrentServiceNumberA='923453' AND a.AttendanceLocalDate=$date
+                              AND a.StatusId='STS-PRESENT' AND a.Source='08h-auto'
+                              AND a.IdempotencyKey LIKE 'AUTO08H-%' AND a.CreatedByUserId='USR-SYSTEM'
+                              AND a.RevisionNumber=1;
+                            """;
+                        autoCommand.Parameters.AddWithValue("$date", autoDate);
+                        using var autoReader = await autoCommand.ExecuteReaderAsync();
+                        Require(await autoReader.ReadAsync(), "populated register durable scheduler evidence matches omitted identity");
+                        autoId = autoReader.GetString(0);
+                        autoCommitted = autoReader.GetString(1);
+                        autoStatusName = autoReader.GetString(2);
+                        Require(!await autoReader.ReadAsync(), "populated register fixture has exactly one automatic record");
+                    }
+                    await RecordProbeOperatorActionAsync(bulkVm, "open populated automatic attendance register");
+                    bulkVm.NavigateCommand.Execute(NativeScreen.Dashboard);
+                    var autoDashboard = bulkVm.Dashboard;
+                    await WaitForAsync(() => ReferenceEquals(presenter.Content, autoDashboard) &&
+                        autoDashboard.IsDataConnected && !autoDashboard.IsLoading &&
+                        FindVisual<NativeDashboardView>(presenter) is { IsLoaded: true, IsVisible: true });
+                    var autoDashboardView = FindVisual<NativeDashboardView>(presenter)!;
+                    var autoCard = FindVisible<Button>(autoDashboardView, b =>
+                        ReferenceEquals(b.Command, autoDashboard.SelectStatusCommand) &&
+                        b.CommandParameter is string parameter && parameter == "__AUTO_PREPARED__");
+                    Require(autoCard is { IsEnabled: true } && autoDashboard.TotalForce == 3 &&
+                        autoDashboard.Counters.Single(x => x.StatusId == "__AUTO_PREPARED__").Count == 1,
+                        "populated register actual dashboard automatic counter");
+                    long autoAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                    autoCard!.Command.Execute(autoCard.CommandParameter);
+                    var populatedRegister = autoDashboard.AutoRegister;
+                    await WaitForAsync(() => populatedRegister.IsOpen && !populatedRegister.IsLoading &&
+                        FindVisual<NativeAutoPreparedRegisterView>(autoDashboardView) is { IsLoaded: true, IsVisible: true });
+                    var populatedView = FindVisual<NativeAutoPreparedRegisterView>(autoDashboardView)!;
+                    var populatedGrid = (DataGrid)populatedView.FindName("RegisterGrid");
+                    RequireGrid(populatedGrid, new[] { "تحديد", "الرقم", "الرقم (ع)", "الاسم", "الموقع",
+                        "تاريخ التحضير", "مصدر التحضير", "وقت الاعتماد UTC", "الحالة المحفوظة" },
+                        9 + populatedRegister.CustomColumns.Count, 1);
+                    Require(populatedView.FlowDirection == FlowDirection.RightToLeft &&
+                        populatedRegister.Total == 1 && populatedRegister.Page == 1 && !populatedRegister.HasNext &&
+                        populatedRegister.LoadError.Length == 0 &&
+                        populatedGrid.Items[0] is NativeAutoRegisterRow autoRow &&
+                        autoRow.PersonId == autoId && autoRow.ServiceNumberA == "923453" &&
+                        autoRow.Name == "فرد جماعي اختباري 3" && autoRow.SavedBusinessDate == autoDate &&
+                        autoRow.AutoSource == "تحضير تلقائي 08:00" &&
+                        autoRow.CommittedAtUtc == autoCommitted && autoRow.SavedStatusId == "STS-PRESENT" &&
+                        autoRow.StatusName == autoStatusName,
+                        "populated register real RTL grid matches persisted scheduler record");
+                    ExecuteBoundButton(populatedView, populatedRegister.SelectVisiblePageCommand);
+                    Require(populatedRegister.SelectedCount == 1 && populatedRegister.Rows.Single().IsSelected &&
+                        populatedRegister.ReviewSelectedCommand.CanExecute(null), "populated register selects exactly automatic identity");
+                    ExecuteBoundButton(populatedView, populatedRegister.CloseCommand);
+                    Require(populatedRegister.IsOpen && populatedRegister.SelectedCount == 1 &&
+                        populatedRegister.LoadError.Length > 0 && !populatedRegister.Review.IsOpen,
+                        "populated register selection cannot close without clearing");
+                    ExecuteBoundButton(populatedView, populatedRegister.ClearSelectionCommand);
+                    Require(populatedRegister.SelectedCount == 0 && !populatedRegister.ReviewSelectedCommand.CanExecute(null),
+                        "populated register clearing selection denies review");
+                    EnterText(populatedView, "بحث في سجل المحضّرين تلقائيا", "923451");
+                    ExecuteBoundButton(populatedView, populatedRegister.SearchCommand);
+                    await WaitForAsync(() => !populatedRegister.IsLoading);
+                    Require(populatedRegister.Total == 0 && populatedRegister.Rows.Count == 0 &&
+                        populatedRegister.LoadError.Length == 0 && !populatedRegister.ReviewSelectedCommand.CanExecute(null),
+                        "populated register exact search excludes manual identity");
+                    ExecuteBoundButton(populatedView, populatedRegister.ClearSearchCommand);
+                    await WaitForAsync(() => !populatedRegister.IsLoading);
+                    Require(populatedRegister.Total == 1 && populatedRegister.Rows.Single().PersonId == autoId,
+                        "populated register clear search restores exact automatic identity");
+                    ExecuteBoundButton(populatedView, populatedRegister.CloseCommand);
+                    await WaitForAsync(() => !populatedRegister.IsOpen && !populatedView.IsVisible);
+                    Require(populatedRegister.Rows.Count == 0 && populatedRegister.SelectedCount == 0 &&
+                        populatedRegister.SearchDraft.Length == 0 && !populatedRegister.ReviewSelectedCommand.CanExecute(null) &&
+                        autoDashboard.TotalForce == 3 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE Source='08h-auto' AND StatusId='STS-PRESENT' AND RevisionNumber=1;") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == autoAudits,
+                        "populated register close clears selection and preserves durable records");
+                    Console.WriteLine("NATIVE AUTO REGISTER POPULATED ACCEPTANCE PASS");
+                }
                 await bulkVm.LogoutAsync();
                 Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                     daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
