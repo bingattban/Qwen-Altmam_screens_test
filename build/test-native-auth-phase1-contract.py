@@ -1233,6 +1233,20 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "automatic revision cancellation retains explicitly selected row", "Missing automatic revision runtime evidence")
     require("windows_probe", "automatic revision fresh preview is read only and bound to same identity", "Missing automatic revision runtime evidence")
     require("release", "$output.Contains('NATIVE AUTO REGISTER REVISION ACCEPTANCE PASS')", "Release must require automatic revision acceptance")
+    require("windows_probe", "automatic leave requires explicit dates", "Missing automatic bounded leave runtime evidence")
+    require("windows_probe", "automatic leave rejects missing and reversed dates", "Missing automatic bounded leave runtime evidence")
+    require("windows_probe", "automatic leave edit invalidates preliminary approval", "Missing automatic bounded leave runtime evidence")
+    require("windows_probe", "automatic leave fresh preview matches inclusive dates and original identity", "Missing automatic bounded leave runtime evidence")
+    require("windows_probe", "automatic leave preview leaves durable records unchanged", "Missing automatic bounded leave runtime evidence")
+    require("windows_probe", "automatic leave confirmed exactly once with verified receipt", "Missing automatic bounded leave runtime evidence")
+    require("windows_probe", "automatic leave durable range and history match approved person and dates", "Missing automatic bounded leave runtime evidence")
+    require("windows_probe", "automatic leave refresh reconciles register and dashboard totals", "Missing automatic bounded leave runtime evidence")
+    require("windows_probe", "NATIVE AUTO REGISTER BOUNDED LEAVE ACCEPTANCE PASS", "Missing automatic bounded leave runtime evidence")
+    require("windows_probe", "automatic leave starts without any existing ranges", "Missing automatic bounded leave runtime evidence")
+    require("windows_probe", "automatic leave missing dates rejected", "Missing automatic bounded leave runtime evidence")
+    require("windows_probe", "automatic leave preliminary valid preview", "Missing automatic bounded leave runtime evidence")
+    require("windows_probe", "automatic leave register retains original provenance", "Missing automatic bounded leave runtime evidence")
+    require("release", "$output.Contains('NATIVE AUTO REGISTER BOUNDED LEAVE ACCEPTANCE PASS')", "Release must require automatic bounded leave acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -1792,6 +1806,20 @@ if __name__ == "__main__":
         ("windows_probe", "automatic revision cancellation retains explicitly selected row"),
         ("windows_probe", "automatic revision fresh preview is read only and bound to same identity"),
         ("release", "$output.Contains('NATIVE AUTO REGISTER REVISION ACCEPTANCE PASS')"),
+        ("windows_probe", "automatic leave requires explicit dates"),
+        ("windows_probe", "automatic leave rejects missing and reversed dates"),
+        ("windows_probe", "automatic leave edit invalidates preliminary approval"),
+        ("windows_probe", "automatic leave fresh preview matches inclusive dates and original identity"),
+        ("windows_probe", "automatic leave preview leaves durable records unchanged"),
+        ("windows_probe", "automatic leave confirmed exactly once with verified receipt"),
+        ("windows_probe", "automatic leave durable range and history match approved person and dates"),
+        ("windows_probe", "automatic leave refresh reconciles register and dashboard totals"),
+        ("windows_probe", "NATIVE AUTO REGISTER BOUNDED LEAVE ACCEPTANCE PASS"),
+        ("windows_probe", "automatic leave starts without any existing ranges"),
+        ("windows_probe", "automatic leave missing dates rejected"),
+        ("windows_probe", "automatic leave preliminary valid preview"),
+        ("windows_probe", "automatic leave register retains original provenance"),
+        ("release", "$output.Contains('NATIVE AUTO REGISTER BOUNDED LEAVE ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
