@@ -1930,6 +1930,110 @@ internal static class Program
                         "automatic permission refresh reconciles register and dashboard totals");
                     Console.WriteLine("NATIVE AUTO REGISTER PERMISSION REPLACEMENT ACCEPTANCE PASS");
 
+                    await RecordProbeOperatorActionAsync(bulkVm, "automatic register lost receipt recovery");
+                    // Test-only adapter drops the first reply AFTER the canonical
+                    // SQLCipher commit returns. Neither the production host nor
+                    // the actual mutation pipeline is altered.
+                    var recoveryBackend = new LostAttendanceReplyBackend(
+                        new NativeSqlCipherDashboardReader(services, db, operations, clock));
+                    var recoveryRegister = new NativeAutoPreparedRegisterViewModel();
+                    recoveryRegister.AttachReader(recoveryBackend,
+                        () => bulkVm.IsAuthenticated ? backend.LastIssued : null);
+                    var recoveryView = new NativeAutoPreparedRegisterView { DataContext = recoveryRegister };
+                    var recoveryPresenter = new ContentControl { Content = recoveryView };
+                    var recoveryWindow = new Window { Owner = window, Width = 1200, Height = 760,
+                        Content = recoveryPresenter, FlowDirection = FlowDirection.RightToLeft };
+                    long recoveryAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                    long recoveryReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+                    try
+                    {
+                        await recoveryRegister.OpenAsync(DateOnly.ParseExact(autoDate, "yyyy-MM-dd", CultureInfo.InvariantCulture), "");
+                        recoveryWindow.Show();
+                        await WaitForAsync(() => recoveryView.IsLoaded && recoveryView.IsVisible &&
+                            recoveryRegister.IsOpen && !recoveryRegister.IsLoading);
+                        Require(recoveryRegister.Rows.Count == 1 && recoveryRegister.Rows[0].PersonId == autoId &&
+                            recoveryRegister.Rows[0].SavedStatusId == "STS-PERMISSION",
+                            "automatic recovery opens real register with existing permission");
+                        var recoveryReview = recoveryRegister.Review;
+                        ExecuteBoundButton(recoveryView, recoveryRegister.SelectVisiblePageCommand);
+                        ExecuteBoundButton(recoveryView, recoveryRegister.ReviewSelectedCommand);
+                        await WaitForAsync(() => recoveryReview.IsOpen && !recoveryReview.IsBusy &&
+                            FindVisual<NativeAttendanceReviewView>(recoveryView) is { IsLoaded: true, IsVisible: true });
+                        ChooseAttendanceStatus(recoveryPresenter, recoveryReview, "STS-PRESENT");
+                        ExecuteBoundButton(recoveryView, recoveryReview.PreviewCommand);
+                        await WaitForAsync(() => !recoveryReview.IsBusy);
+                        Require(recoveryReview.HasPreview && recoveryReview.PreviewPersons.Count == 1 &&
+                            recoveryReview.PreviewPersons[0].PersonId == autoId &&
+                            recoveryReview.PreviewPersons[0].PreviousStatusId == "STS-PERMISSION" &&
+                            recoveryBackend.PreviewCalls == 1 && recoveryBackend.CommitCalls.Count == 0 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == recoveryAudits &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == recoveryReceipts,
+                            "automatic recovery preview is read only and identifies approved person");
+                        ExecuteBoundButton(recoveryView, recoveryReview.ConfirmCommand);
+                        await WaitForAsync(() => !recoveryReview.IsBusy);
+                        Require(recoveryReview.HasUnverifiedCommit && recoveryReview.HasPreview &&
+                            !recoveryReview.IsCompleted && recoveryReview.ConfirmCommand.CanExecute(null) &&
+                            !recoveryReview.PreviewCommand.CanExecute(null) && !recoveryReview.CancelCommand.CanExecute(null) &&
+                            !recoveryReview.CanEditSelection && !string.IsNullOrWhiteSpace(recoveryReview.ErrorMessage) &&
+                            recoveryBackend.CommitCalls.Count == 1 && recoveryBackend.FirstReceipt is not null,
+                            "automatic recovery lost reply locks approved intent and requires explicit retry");
+                        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.StatusId='STS-PRESENT' AND a.RevisionNumber=5 AND a.Source='manual' AND a.IdempotencyKey LIKE 'AUTO08H-%';") == 1 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NULL;") == 0 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 6 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == recoveryAudits + 1 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == recoveryReceipts + 1,
+                            "automatic recovery first commit is durable despite missing UI receipt");
+                        // A dispatcher turn is not an operator confirmation.
+                        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                        Require(recoveryBackend.CommitCalls.Count == 1 && recoveryBackend.PreviewCalls == 1 &&
+                            recoveryReview.HasUnverifiedCommit && recoveryReview.HasPreview,
+                            "automatic recovery never automatically retries or remints preview");
+                        ExecuteBoundButton(recoveryView, recoveryReview.ConfirmCommand);
+                        await WaitForAsync(() => !recoveryReview.IsBusy);
+                        Require(recoveryBackend.CommitCalls.Count == 2 &&
+                            recoveryBackend.CommitCalls[0] == recoveryBackend.CommitCalls[1] &&
+                            recoveryBackend.PreviewCalls == 1 && recoveryReview.IsCompleted &&
+                            !recoveryReview.HasUnverifiedCommit && !recoveryReview.HasPreview &&
+                            !recoveryReview.ConfirmCommand.CanExecute(null) && recoveryReview.CommittedCount == 1 &&
+                            recoveryReview.AuditEventId == recoveryBackend.FirstReceipt!.AuditEventId,
+                            "automatic recovery explicit retry reuses exact token and operation and original audit receipt");
+                        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;") == 2 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.BeforeStatusId='STS-PERMISSION' AND r.AfterStatusId='STS-PRESENT';") == 1 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 6 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NOT NULL;") == 2 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 1 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == recoveryAudits + 1 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == recoveryReceipts + 1,
+                            "automatic recovery replay does not duplicate durable history audit or receipt");
+                        ExecuteBoundButton(recoveryView, recoveryReview.CancelCommand);
+                        await WaitForAsync(() => !recoveryReview.IsOpen && !recoveryRegister.IsLoading &&
+                            recoveryRegister.Rows.Count == 1 && recoveryRegister.Rows[0].SavedStatusId == "STS-PRESENT");
+                        Require(recoveryRegister.SelectedCount == 0 && recoveryRegister.Rows[0].PersonId == autoId &&
+                            recoveryRegister.Rows[0].AutoSource == "تحضير تلقائي 08:00",
+                            "automatic recovery refresh retains original automatic provenance");
+                        ExecuteBoundButton(recoveryView, recoveryRegister.CloseCommand);
+                        await WaitForAsync(() => !recoveryRegister.IsOpen && !recoveryView.IsVisible);
+                        Require(recoveryRegister.Rows.Count == 0, "automatic recovery close scrubs register");
+                    }
+                    finally
+                    {
+                        recoveryRegister.Close();
+                        recoveryWindow.Close();
+                    }
+                    await autoDashboard.RefreshAsync();
+                    Require(autoDashboard.IsDataConnected && !autoDashboard.IsLoading &&
+                        autoDashboard.TotalForce == 3 && autoDashboard.Rows.Count == 3 &&
+                        autoDashboard.Counters.Single(x => x.StatusId == "__AUTO_PREPARED__").Count == 1 &&
+                        autoDashboard.Counters.Single(x => x.StatusId == "STS-ABSENT").Count == 2 &&
+                        autoDashboard.Counters.Single(x => x.StatusId == "STS-PRESENT").Count == 1 &&
+                        !autoDashboard.Counters.Any(x => x.StatusId == "STS-PERMISSION" && x.Count != 0),
+                        "automatic recovery dashboard reconciles exactly one committed correction");
+                    Console.WriteLine("NATIVE AUTO REGISTER LOST RECEIPT RECOVERY ACCEPTANCE PASS");
+
+
 
 
                 }
@@ -4305,6 +4409,43 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
             "junction regression preserves prior exports and audit ledger");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: output junction and ancestor redirection rejected");
+    }
+
+    // Probe-only fault injection: real reads/preview/commit are delegated.
+    // The first completed canonical receipt is deliberately not returned to WPF.
+    private sealed class LostAttendanceReplyBackend(NativeSqlCipherDashboardReader inner)
+        : INativeDashboardContinuationReader, INativeAttendanceReviewBackend
+    {
+        public int PreviewCalls { get; private set; }
+        public List<(string Token, string Operation)> CommitCalls { get; } = new();
+        public NativeAttendanceCommitReceipt? FirstReceipt { get; private set; }
+
+        public Task<NativeAutoAttendancePolicy> ReadPolicyAsync(NativeIdentity principal,
+            CancellationToken ct = default) => inner.ReadPolicyAsync(principal, ct);
+        public Task<NativeAutoRegisterPage> ReadAutoRegisterAsync(NativeIdentity principal,
+            NativeAutoRegisterFilter filter, CancellationToken ct = default) =>
+            inner.ReadAutoRegisterAsync(principal, filter, ct);
+        public Task<IReadOnlyList<NativeAttendanceStatusChoice>> ReadChoicesAsync(NativeIdentity actor,
+            CancellationToken ct = default) => inner.ReadChoicesAsync(actor, ct);
+        public Task<NativeAttendanceRevisionPreview> PreviewAsync(NativeIdentity actor, DateOnly date,
+            string site, IReadOnlyList<string> personIds, string statusId, CancellationToken ct = default,
+            NativeAttendanceDateRange? range = null)
+        {
+            PreviewCalls++;
+            return inner.PreviewAsync(actor, date, site, personIds, statusId, ct, range);
+        }
+        public async Task<NativeAttendanceCommitReceipt> CommitAsync(NativeIdentity actor,
+            string previewToken, string operationId, CancellationToken ct = default)
+        {
+            CommitCalls.Add((previewToken, operationId));
+            var receipt = await inner.CommitAsync(actor, previewToken, operationId, ct);
+            if (CommitCalls.Count == 1)
+            {
+                FirstReceipt = receipt;
+                throw new IOException("Synthetic lost response after durable canonical commit.");
+            }
+            return receipt;
+        }
     }
 
     // Fixture plumbing only: every authentication, resolution and logout goes

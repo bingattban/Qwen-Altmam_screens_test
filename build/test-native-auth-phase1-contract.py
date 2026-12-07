@@ -1257,6 +1257,18 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "automatic permission refresh reconciles register and dashboard totals", "Missing automatic permission replacement runtime evidence")
     require("windows_probe", "NATIVE AUTO REGISTER PERMISSION REPLACEMENT ACCEPTANCE PASS", "Missing automatic permission replacement runtime evidence")
     require("release", "$output.Contains('NATIVE AUTO REGISTER PERMISSION REPLACEMENT ACCEPTANCE PASS')", "Release must require automatic permission replacement acceptance")
+    require("windows_probe", "automatic recovery opens real register with existing permission", "Missing automatic recovery runtime evidence")
+    require("windows_probe", "automatic recovery preview is read only and identifies approved person", "Missing automatic recovery runtime evidence")
+    require("windows_probe", "automatic recovery lost reply locks approved intent and requires explicit retry", "Missing automatic recovery runtime evidence")
+    require("windows_probe", "automatic recovery first commit is durable despite missing UI receipt", "Missing automatic recovery runtime evidence")
+    require("windows_probe", "automatic recovery never automatically retries or remints preview", "Missing automatic recovery runtime evidence")
+    require("windows_probe", "automatic recovery explicit retry reuses exact token and operation and original audit receipt", "Missing automatic recovery runtime evidence")
+    require("windows_probe", "automatic recovery replay does not duplicate durable history audit or receipt", "Missing automatic recovery runtime evidence")
+    require("windows_probe", "automatic recovery refresh retains original automatic provenance", "Missing automatic recovery runtime evidence")
+    require("windows_probe", "automatic recovery dashboard reconciles exactly one committed correction", "Missing automatic recovery runtime evidence")
+    require("windows_probe", "Synthetic lost response after durable canonical commit.", "Missing automatic recovery runtime evidence")
+    require("windows_probe", "NATIVE AUTO REGISTER LOST RECEIPT RECOVERY ACCEPTANCE PASS", "Missing automatic recovery runtime evidence")
+    require("release", "$output.Contains('NATIVE AUTO REGISTER LOST RECEIPT RECOVERY ACCEPTANCE PASS')", "Release must require automatic lost receipt recovery acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -1840,6 +1852,18 @@ if __name__ == "__main__":
         ("windows_probe", "automatic permission refresh reconciles register and dashboard totals"),
         ("windows_probe", "NATIVE AUTO REGISTER PERMISSION REPLACEMENT ACCEPTANCE PASS"),
         ("release", "$output.Contains('NATIVE AUTO REGISTER PERMISSION REPLACEMENT ACCEPTANCE PASS')"),
+        ("windows_probe", "automatic recovery opens real register with existing permission"),
+        ("windows_probe", "automatic recovery preview is read only and identifies approved person"),
+        ("windows_probe", "automatic recovery lost reply locks approved intent and requires explicit retry"),
+        ("windows_probe", "automatic recovery first commit is durable despite missing UI receipt"),
+        ("windows_probe", "automatic recovery never automatically retries or remints preview"),
+        ("windows_probe", "automatic recovery explicit retry reuses exact token and operation and original audit receipt"),
+        ("windows_probe", "automatic recovery replay does not duplicate durable history audit or receipt"),
+        ("windows_probe", "automatic recovery refresh retains original automatic provenance"),
+        ("windows_probe", "automatic recovery dashboard reconciles exactly one committed correction"),
+        ("windows_probe", "Synthetic lost response after durable canonical commit."),
+        ("windows_probe", "NATIVE AUTO REGISTER LOST RECEIPT RECOVERY ACCEPTANCE PASS"),
+        ("release", "$output.Contains('NATIVE AUTO REGISTER LOST RECEIPT RECOVERY ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
