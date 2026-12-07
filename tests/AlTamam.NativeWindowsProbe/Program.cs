@@ -1640,6 +1640,95 @@ internal static class Program
                         await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == autoAudits,
                         "populated register close clears selection and preserves durable records");
                     Console.WriteLine("NATIVE AUTO REGISTER POPULATED ACCEPTANCE PASS");
+                    // Extend the already accepted populated register, only
+                    // after the original read/close assertions have passed.
+                    await RecordProbeOperatorActionAsync(bulkVm, "review automatic attendance correction");
+                    long revisionAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';");
+                    long revisionAllAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                    autoCard.Command.Execute(autoCard.CommandParameter);
+                    await WaitForAsync(() => populatedRegister.IsOpen && !populatedRegister.IsLoading &&
+                        FindVisual<NativeAutoPreparedRegisterView>(autoDashboardView) is { IsLoaded: true, IsVisible: true });
+                    populatedView = FindVisual<NativeAutoPreparedRegisterView>(autoDashboardView)!;
+                    Require(populatedRegister.Rows.Count == 1 && populatedRegister.Rows[0].PersonId == autoId &&
+                        populatedRegister.Rows[0].SavedStatusId == "STS-PRESENT", "automatic revision starts from canonical saved row");
+                    ExecuteBoundButton(populatedView, populatedRegister.SelectVisiblePageCommand);
+                    var autoReview = populatedRegister.Review;
+                    ExecuteBoundButton(populatedView, populatedRegister.ReviewSelectedCommand);
+                    await WaitForAsync(() => autoReview.IsOpen && !autoReview.IsBusy &&
+                        FindVisual<NativeAttendanceReviewView>(populatedView) is { IsLoaded: true, IsVisible: true });
+                    Require(!autoReview.IsInitial && autoReview.SelectedCount == 1 &&
+                        !autoReview.HasPreview && !autoReview.ConfirmCommand.CanExecute(null),
+                        "automatic revision opens exact selected identity without implicit commit");
+                    ChooseAttendanceStatus(populatedView, autoReview, "STS-ABSENT");
+                    ExecuteBoundButton(populatedView, autoReview.PreviewCommand);
+                    await WaitForAsync(() => !autoReview.IsBusy);
+                    Require(autoReview.HasPreview && autoReview.PreviewPersons.Count == 1 &&
+                        autoReview.PreviewPersons[0].PersonId == autoId &&
+                        autoReview.PreviewPersons[0].PreviousStatusId == "STS-PRESENT" &&
+                        autoReview.ConfirmCommand.CanExecute(null),
+                        "automatic revision preview shows original automatic status");
+                    ExecuteBoundButton(populatedView, autoReview.CancelCommand);
+                    await WaitForAsync(() => !autoReview.IsOpen && !autoReview.IsBusy);
+                    Require(!autoReview.HasPreview && !autoReview.ConfirmCommand.CanExecute(null) &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE Source='08h-auto' AND StatusId='STS-PRESENT' AND RevisionNumber=1;") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == revisionAllAudits,
+                        "automatic revision cancelled preview leaves records and audit unchanged");
+                    Require(populatedRegister.SelectedCount == 1 && populatedRegister.ReviewSelectedCommand.CanExecute(null),
+                        "automatic revision cancellation retains explicitly selected row");
+                    ExecuteBoundButton(populatedView, populatedRegister.ReviewSelectedCommand);
+                    await WaitForAsync(() => autoReview.IsOpen && !autoReview.IsBusy &&
+                        FindVisual<NativeAttendanceReviewView>(populatedView) is { IsLoaded: true, IsVisible: true });
+                    ChooseAttendanceStatus(populatedView, autoReview, "STS-ABSENT");
+                    ExecuteBoundButton(populatedView, autoReview.PreviewCommand);
+                    await WaitForAsync(() => !autoReview.IsBusy);
+                    Require(autoReview.HasPreview && autoReview.PreviewPersons.Count == 1 &&
+                        autoReview.PreviewPersons[0].PersonId == autoId &&
+                        autoReview.PreviewPersons[0].PreviousStatusId == "STS-PRESENT" &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == revisionAllAudits,
+                        "automatic revision fresh preview is read only and bound to same identity");
+                    string correctedStatusName = autoReview.TargetStatusName;
+                    ExecuteBoundButton(populatedView, autoReview.ConfirmCommand);
+                    await WaitForAsync(() => !autoReview.IsBusy);
+                    Require(autoReview.IsCompleted && !autoReview.HasUnverifiedCommit &&
+                        autoReview.CommittedCount == 1 && autoReview.AuditEventId.StartsWith("AUD-", StringComparison.Ordinal) &&
+                        !autoReview.ConfirmCommand.CanExecute(null) && !autoReview.HasPreview,
+                        "automatic revision confirmed receipt is single use");
+                    Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.Source='manual' AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2 AND a.IdempotencyKey LIKE 'AUTO08H-%';") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 1,
+                        "automatic revision durable row preserves automatic origin and manual correction");
+                    Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.BeforeStatusId='STS-PRESENT' AND r.AfterStatusId='STS-ABSENT';") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents a JOIN Persons p ON p.PersonId=a.TargetEntityId WHERE p.CurrentServiceNumberA='923453' AND a.OperationCode='ATTENDANCE_REVISE' AND a.ActorUsernameSnapshot='bulk-founder';") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == revisionAudits + 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == revisionAllAudits + 1,
+                        "automatic revision durable history and audit identify only selected person");
+                    ExecuteBoundButton(populatedView, autoReview.CancelCommand);
+                    await WaitForAsync(() => !autoReview.IsOpen && !populatedRegister.IsLoading &&
+                        populatedRegister.Rows.Count == 1 && populatedRegister.Rows[0].SavedStatusId == "STS-ABSENT");
+                    Require(populatedRegister.Total == 1 && populatedRegister.SelectedCount == 0 &&
+                        !populatedRegister.Rows[0].IsSelected && !populatedRegister.ReviewSelectedCommand.CanExecute(null) &&
+                        populatedRegister.Rows[0].PersonId == autoId &&
+                        populatedRegister.Rows[0].StatusName == correctedStatusName &&
+                        populatedRegister.Rows[0].AutoSource == "تحضير تلقائي 08:00",
+                        "automatic revision register refresh shows corrected status and clears selection");
+                    ExecuteBoundButton(populatedView, populatedRegister.CloseCommand);
+                    await WaitForAsync(() => !populatedRegister.IsOpen && !populatedView.IsVisible);
+                    await autoDashboard.RefreshAsync();
+                    Require(autoDashboard.IsDataConnected && !autoDashboard.IsLoading &&
+                        autoDashboard.TotalForce == 3 && autoDashboard.Rows.Count == 3 &&
+                        autoDashboard.Rows.Single(row => row.PersonId == autoId).StatusName == correctedStatusName &&
+                        autoDashboard.Counters.Single(x => x.StatusId == "__AUTO_PREPARED__").Count == 1 &&
+                        autoDashboard.Counters.Single(x => x.StatusId == "STS-ABSENT").Count == 3 &&
+                        populatedRegister.Rows.Count == 0 && !populatedRegister.ReviewSelectedCommand.CanExecute(null) &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == revisionAllAudits + 1,
+                        "automatic revision close and dashboard refresh reconcile revised totals");
+                    Console.WriteLine("NATIVE AUTO REGISTER REVISION ACCEPTANCE PASS");
+
                 }
                 await bulkVm.LogoutAsync();
                 Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
