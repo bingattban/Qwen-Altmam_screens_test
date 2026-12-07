@@ -1016,6 +1016,87 @@ internal static class Program
         Console.WriteLine("NATIVE PROBE CHECKPOINT: bounded leave and permission, invalidation and durable range history verified");
     }
 
+    private static async Task ProbeSameDayRosterRemovalAsync(ContentControl presenter,
+        NativeShellViewModel vm, AlTamamDbContext db)
+    {
+        var admin = vm.Administration;
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.Administration), "archive administration navigation allowed");
+        vm.NavigateCommand.Execute(NativeScreen.Administration);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected &&
+            !admin.IsLoading && FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+        await admin.SelectSiteAsync("");
+        await admin.SelectStatusAsync(1);
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 1 &&
+            admin.SelectedStatus == 1 && admin.OpenRemovalCommand.CanExecute(null));
+        var person = admin.Rows.Single();
+        string today = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Require(person.Active && person.StatusName == "على القوة" &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NULL AND ValidFromLocalDate='{today}';") == 1,
+            "archive same-day fixture independently proves current assignment");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long movements = await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;");
+        ExecuteBoundButton(presenter, admin.OpenRemovalCommand);
+        var removal = admin.Removal;
+        await WaitForAsync(() => removal.IsOpen && FindVisible<DataGrid>(presenter, g =>
+            ReferenceEquals(g.ItemsSource, removal.Options)) is not null);
+        var optionsGrid = FindVisible<DataGrid>(presenter, g => ReferenceEquals(g.ItemsSource, removal.Options))!;
+        Require(optionsGrid.Items.Count == 1 && optionsGrid.FlowDirection == FlowDirection.RightToLeft &&
+            removal.Options.Single().PersonId == person.PersonId &&
+            removal.Options.Single().Number == person.ServiceNumberA &&
+            removal.Options.Single().Revision == person.Revision && !removal.ConfirmCommand.CanExecute(null),
+            "archive real RTL selection grid contains only current-page identity");
+        // Set the actual row option, then exercise the bound reason and review controls.
+        removal.Options.Single().IsSelected = true;
+        var reason = FindVisible<TextBox>(presenter, t => ReferenceEquals(t.DataContext, removal) &&
+            t.GetBindingExpression(TextBox.TextProperty) is not null);
+        Require(reason is { IsEnabled: true, IsReadOnly: false }, "archive reason input realized");
+        reason!.SetCurrentValue(TextBox.TextProperty, "سبب الأرشفة الاختباري");
+        reason.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        Require(removal.SelectedCount == 1 && removal.CanPreview && !removal.CanConfirm,
+            "archive explicit selection and reason require server preview");
+        ExecuteBoundButton(presenter, removal.PreviewCommand);
+        await WaitForAsync(() => !removal.IsBusy);
+        Require(removal.Preview is { } preview && preview.BusinessDate == today &&
+            preview.Candidates.Count == 1 && preview.Candidates[0].Member.PersonId == person.PersonId &&
+            preview.Candidates[0].Member.Revision == person.Revision &&
+            preview.Candidates[0].AttendanceDays == 1 && preview.Candidates[0].OrganizationalStatus == 1 &&
+            !string.IsNullOrWhiteSpace(preview.Candidates[0].Blocker) && !preview.CanApprove &&
+            !removal.ConfirmCommand.CanExecute(null),
+            "archive canonical preview blocks same-day assignment while retaining attendance evidence: " + removal.Error);
+        await WaitForAsync(() => FindVisible<DataGrid>(presenter, g =>
+            ReferenceEquals(g.ItemsSource, removal.Candidates)) is { IsReadOnly: true });
+        var identity = FindVisible<CheckBox>(presenter, b => Equals(b.Content, "راجعت هويات الأفراد المحددين وأثر الأرشفة"));
+        var account = FindVisible<CheckBox>(presenter, b => Equals(b.Content, "أقر بتعليق الحسابات المرتبطة بالأفراد"));
+        Require(identity is { IsEnabled: true } && account is { IsEnabled: true },
+            "archive review acknowledges identity and associated account suspension");
+        identity!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        identity.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        account!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        account.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        Require(removal.IdentityReviewed && removal.AccountSuspensionAcknowledged && !removal.CanConfirm &&
+            !removal.ConfirmCommand.CanExecute(null), "archive acknowledgements cannot override canonical blocker");
+        removal.ConfirmCommand.Execute(null);
+        ExecuteBoundButton(presenter, removal.CloseCommand);
+        await WaitForAsync(() => !removal.IsOpen && admin.IsDataConnected && !admin.IsLoading);
+        Require(!removal.HasPreview && removal.Options.Count == 0 && removal.Candidates.Count == 0 &&
+            removal.Receipt is null && removal.SelectedCount == 0 && !removal.IdentityReviewed &&
+            !removal.AccountSuspensionAcknowledged && !removal.ConfirmCommand.CanExecute(null) &&
+            admin.Rows.Count == 1 && admin.Rows[0].PersonId == person.PersonId,
+            "archive close scrubs blocked review without removing active identity");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE ActiveFlag=1 AND OrganizationalStatus=1;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NULL;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-PERMISSION' AND RevisionNumber=4;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == movements &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+            "archive blocked preview leaves personnel attendance movements audits and receipts unchanged");
+        Console.WriteLine("NATIVE ROSTER ARCHIVE SAME DAY GUARD ACCEPTANCE PASS");
+    }
+
     // Separate from the interactive attendance clock. This calendar is used
     // only after durable logout, in the isolated fixture database.
     private sealed class FixtureSchedulerClock : TimeProvider
@@ -1298,6 +1379,8 @@ internal static class Program
                 await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);
                 await RecordProbeOperatorActionAsync(vm, "open bounded attendance");
                 await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);
+                await RecordProbeOperatorActionAsync(vm, "archive same-day assignment guard");
+                await ProbeSameDayRosterRemovalAsync((ContentControl)window.Content, vm, db);
                 TraceStage("personnel, attendance and bounded range acceptance complete; logging out");
 
                 await vm.LogoutAsync();

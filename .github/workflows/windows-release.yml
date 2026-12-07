@@ -577,6 +577,7 @@ jobs:
                 'NATIVE PROBE CHECKPOINT: personnel create and identity correction durable readback verified',
                 'NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified',
                 'NATIVE PROBE CHECKPOINT: bounded leave and permission, invalidation and durable range history verified',
+                'NATIVE ROSTER ARCHIVE SAME DAY GUARD ACCEPTANCE PASS',
                 'NATIVE PROBE CHECKPOINT: scheduled permission propagation, expiry, replay and fallback verified'
               )) {
                 if (-not $output.Contains($checkpoint)) { throw "Missing native attendance runtime evidence: $checkpoint" }

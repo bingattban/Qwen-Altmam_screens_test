@@ -1278,6 +1278,19 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "automatic logout leaves all attendance history and receipts unchanged", "Missing automatic logout privacy runtime evidence")
     require("windows_probe", "NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS", "Missing automatic logout privacy runtime evidence")
     require("release", "$output.Contains('NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS')", "Release must require automatic register logout privacy acceptance")
+    require("windows_probe", "archive same-day fixture independently proves current assignment", "Missing native archive same-day guard runtime evidence")
+    require("windows_probe", "archive real RTL selection grid contains only current-page identity", "Missing native archive same-day guard runtime evidence")
+    require("windows_probe", "removal.Options.Single().PersonId == person.PersonId", "Archive probe must use public option identity evidence")
+    require("windows_probe", "removal.Options.Single().Number == person.ServiceNumberA", "Archive probe must use public option identity evidence")
+    require("windows_probe", "removal.Options.Single().Revision == person.Revision", "Archive probe must use public option identity evidence")
+    require("windows_probe", "archive explicit selection and reason require server preview", "Missing native archive same-day guard runtime evidence")
+    require("windows_probe", "archive canonical preview blocks same-day assignment while retaining attendance evidence", "Missing native archive same-day guard runtime evidence")
+    require("windows_probe", "archive review acknowledges identity and associated account suspension", "Missing native archive same-day guard runtime evidence")
+    require("windows_probe", "archive acknowledgements cannot override canonical blocker", "Missing native archive same-day guard runtime evidence")
+    require("windows_probe", "archive close scrubs blocked review without removing active identity", "Missing native archive same-day guard runtime evidence")
+    require("windows_probe", "archive blocked preview leaves personnel attendance movements audits and receipts unchanged", "Missing native archive same-day guard runtime evidence")
+    require("windows_probe", "NATIVE ROSTER ARCHIVE SAME DAY GUARD ACCEPTANCE PASS", "Missing native archive same-day guard runtime evidence")
+    require("release", "'NATIVE ROSTER ARCHIVE SAME DAY GUARD ACCEPTANCE PASS'", "Release must require primary archive same-day guard acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -1882,6 +1895,19 @@ if __name__ == "__main__":
         ("windows_probe", "automatic logout leaves all attendance history and receipts unchanged"),
         ("windows_probe", "NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS"),
         ("release", "$output.Contains('NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS')"),
+        ("windows_probe", "archive same-day fixture independently proves current assignment"),
+        ("windows_probe", "archive real RTL selection grid contains only current-page identity"),
+        ("windows_probe", "removal.Options.Single().PersonId == person.PersonId"),
+        ("windows_probe", "removal.Options.Single().Number == person.ServiceNumberA"),
+        ("windows_probe", "removal.Options.Single().Revision == person.Revision"),
+        ("windows_probe", "archive explicit selection and reason require server preview"),
+        ("windows_probe", "archive canonical preview blocks same-day assignment while retaining attendance evidence"),
+        ("windows_probe", "archive review acknowledges identity and associated account suspension"),
+        ("windows_probe", "archive acknowledgements cannot override canonical blocker"),
+        ("windows_probe", "archive close scrubs blocked review without removing active identity"),
+        ("windows_probe", "archive blocked preview leaves personnel attendance movements audits and receipts unchanged"),
+        ("windows_probe", "NATIVE ROSTER ARCHIVE SAME DAY GUARD ACCEPTANCE PASS"),
+        ("release", "'NATIVE ROSTER ARCHIVE SAME DAY GUARD ACCEPTANCE PASS'"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
