@@ -1305,6 +1305,15 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "eligible archive preserves prior attendance and movements and writes exact audits and receipt", "Missing native eligible archive runtime evidence")
     require("windows_probe", "NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS", "Missing native eligible archive runtime evidence")
     require("release", "$output.Contains('NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS')", "Release must require movements eligible archive acceptance")
+    require("windows_probe", "eligible archive historical attendance record exists", "Missing archive historical attendance and authentication evidence")
+    require("windows_probe", "eligible archive historical attendance is unique", "Missing archive historical attendance and authentication evidence")
+    require("windows_probe", "eligible archive fixture contains target historical attendance snapshot", "Missing archive historical attendance and authentication evidence")
+    require("windows_probe", "eligible archive linked session resolves before suspension", "Missing archive historical attendance and authentication evidence")
+    require("windows_probe", "eligible archive previously resolvable nonce is rejected after suspension", "Missing archive historical attendance and authentication evidence")
+    require("windows_probe", "eligible archive correct password cannot sign in after linked account suspension", "Missing archive historical attendance and authentication evidence")
+    require("windows_probe", "eligible archive preserves all target historical attendance snapshot fields", "Missing archive historical attendance and authentication evidence")
+    require("windows_probe", "NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS", "Missing archive historical attendance and authentication evidence")
+    require("release", "$output.Contains('NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS')", "Release must require archive historical attendance and authentication acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -1936,6 +1945,15 @@ if __name__ == "__main__":
         ("windows_probe", "eligible archive preserves prior attendance and movements and writes exact audits and receipt"),
         ("windows_probe", "NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS"),
         ("release", "$output.Contains('NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS')"),
+        ("windows_probe", "eligible archive historical attendance record exists"),
+        ("windows_probe", "eligible archive historical attendance is unique"),
+        ("windows_probe", "eligible archive fixture contains target historical attendance snapshot"),
+        ("windows_probe", "eligible archive linked session resolves before suspension"),
+        ("windows_probe", "eligible archive previously resolvable nonce is rejected after suspension"),
+        ("windows_probe", "eligible archive correct password cannot sign in after linked account suspension"),
+        ("windows_probe", "eligible archive preserves all target historical attendance snapshot fields"),
+        ("windows_probe", "NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS"),
+        ("release", "$output.Contains('NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
