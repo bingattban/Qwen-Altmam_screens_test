@@ -1314,6 +1314,20 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "eligible archive preserves all target historical attendance snapshot fields", "Missing archive historical attendance and authentication evidence")
     require("windows_probe", "NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS", "Missing archive historical attendance and authentication evidence")
     require("release", "$output.Contains('NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS')", "Release must require archive historical attendance and authentication acceptance")
+    require("windows_probe", "mixed archive fixture independently proves two eligible and one same-day assignment", "Missing mixed archive runtime evidence")
+    require("windows_probe", "mixed archive canonical blocker rejects entire three-member approval", "Missing mixed archive runtime evidence")
+    require("windows_probe", "mixed archive acknowledgements cannot authorize partial batch", "Missing mixed archive runtime evidence")
+    require("windows_probe", "mixed archive blocked batch leaves every member and durable write count unchanged", "Missing mixed archive runtime evidence")
+    require("windows_probe", "mixed archive selection change invalidates blocked preview and acknowledgements", "Missing mixed archive runtime evidence")
+    require("windows_probe", "mixed archive fresh canonical preview binds only two eligible identities", "Missing mixed archive runtime evidence")
+    require("windows_probe", "mixed archive fresh dual acknowledgement authorizes exact eligible batch", "Missing mixed archive runtime evidence")
+    require("windows_probe", "mixed archive verified receipt contains both and only approved members", "Missing mixed archive runtime evidence")
+    require("windows_probe", "mixed archive commits both eligible members and preserves excluded individual and history", "Missing mixed archive runtime evidence")
+    require("windows_probe", "mixed archive active roster reconciles excluded individual", "Missing mixed archive runtime evidence")
+    require("windows_probe", "mixed archive archived roster reconciles both approved identities", "Missing mixed archive runtime evidence")
+    require("windows_probe", "mixed archive writes exactly two audits and one atomic receipt without changing attendance or movement history", "Missing mixed archive runtime evidence")
+    require("windows_probe", "NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS", "Missing mixed archive runtime evidence")
+    require("release", "$output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -1954,6 +1968,20 @@ if __name__ == "__main__":
         ("windows_probe", "eligible archive preserves all target historical attendance snapshot fields"),
         ("windows_probe", "NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS"),
         ("release", "$output.Contains('NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS')"),
+        ("windows_probe", "mixed archive fixture independently proves two eligible and one same-day assignment"),
+        ("windows_probe", "mixed archive canonical blocker rejects entire three-member approval"),
+        ("windows_probe", "mixed archive acknowledgements cannot authorize partial batch"),
+        ("windows_probe", "mixed archive blocked batch leaves every member and durable write count unchanged"),
+        ("windows_probe", "mixed archive selection change invalidates blocked preview and acknowledgements"),
+        ("windows_probe", "mixed archive fresh canonical preview binds only two eligible identities"),
+        ("windows_probe", "mixed archive fresh dual acknowledgement authorizes exact eligible batch"),
+        ("windows_probe", "mixed archive verified receipt contains both and only approved members"),
+        ("windows_probe", "mixed archive commits both eligible members and preserves excluded individual and history"),
+        ("windows_probe", "mixed archive active roster reconciles excluded individual"),
+        ("windows_probe", "mixed archive archived roster reconciles both approved identities"),
+        ("windows_probe", "mixed archive writes exactly two audits and one atomic receipt without changing attendance or movement history"),
+        ("windows_probe", "NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS"),
+        ("release", "$output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),

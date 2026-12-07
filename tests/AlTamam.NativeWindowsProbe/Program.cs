@@ -1610,6 +1610,8 @@ internal static class Program
                     {
                         await RecordProbeOperatorActionAsync(bulkVm, "eligible roster archive with linked account");
                         await ProbeEligibleRosterArchiveAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
+                        await RecordProbeOperatorActionAsync(bulkVm, "mixed roster archive batch");
+                        await ProbeMixedRosterArchiveAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
                     }
                 }
                 // Run only in the isolated bulk partition after all prior
@@ -3733,6 +3735,152 @@ internal static class Program
             "eligible archive preserves prior attendance and movements and writes exact audits and receipt");
         Console.WriteLine("NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS");
         Console.WriteLine("NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS");
+    }
+
+    // New disposable identities only; no earlier fixture record is rewritten.
+    private static async Task ProbeMixedRosterArchiveAsync(ContentControl presenter,
+        NativeShellViewModel vm, AlTamamDbContext db, string actorId)
+    {
+        string today = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string prior = DateTime.Today.AddDays(-2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string now = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        const string prefix = "PER-ARCHIVE-BATCH-";
+        const string search = "92593";
+        const string reasonText = "أرشفة جماعية اختبارية بعد مراجعة الانتساب";
+        string[] eligible = [prefix + "1", prefix + "2"];
+        string blocked = prefix + "3";
+        long originalPeople = await CountAsync(db, "SELECT COUNT(*) FROM Persons;");
+        long attendance = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
+        long revisions = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;");
+        long movements = await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        using (var connection = db.CreateOpenConnection())
+        using (var transaction = connection.BeginTransaction())
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO Persons(PersonId,CurrentVisibleName,NormalizedName,CurrentServiceNumberA,
+                    NormalizedServiceNumberA,FirstRecordedLocalDate,FirstRecordedAtUtc,OrganizationalStatus,ActiveFlag,RowVersion)
+                VALUES($id,$name,$name,$number,$number,$date,$now,1,1,1);
+                INSERT INTO PersonIdentityHistory(PersonId,NameSnapshot,ServiceNumberASnapshot,ValidFromLocalDate,
+                    ValidToLocalDate,ChangedByUserId,RecordedAtUtc,Reason)
+                VALUES($id,$name,$number,$date,NULL,$actor,$now,'Synthetic archive batch fixture');
+                INSERT INTO PersonAssignments(AssignmentId,PersonId,SiteId,ValidFromLocalDate,
+                    ValidToLocalDate,SourceMovementId,CreatedAtUtc)
+                VALUES($assignment,$id,'SITE-UNSPECIFIED',$date,NULL,NULL,$now);
+                """;
+            command.Parameters.AddWithValue("$id", "");
+            command.Parameters.AddWithValue("$name", "");
+            command.Parameters.AddWithValue("$number", "");
+            command.Parameters.AddWithValue("$date", "");
+            command.Parameters.AddWithValue("$now", now);
+            command.Parameters.AddWithValue("$actor", actorId);
+            command.Parameters.AddWithValue("$assignment", "");
+            for (int i = 1; i <= 3; i++)
+            {
+                string suffix = i.ToString(CultureInfo.InvariantCulture);
+                command.Parameters["$id"].Value = prefix + suffix;
+                command.Parameters["$name"].Value = "ARCHIVE BATCH " + suffix;
+                command.Parameters["$number"].Value = search + suffix;
+                command.Parameters["$date"].Value = i == 3 ? today : prior;
+                command.Parameters["$assignment"].Value = "ASG-ARCHIVE-BATCH-" + suffix;
+                await command.ExecuteNonQueryAsync();
+            }
+            transaction.Commit();
+        }
+        Require(await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId LIKE 'PER-ARCHIVE-BATCH-%' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate IS NULL;") == 2 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{blocked}' AND ValidFromLocalDate='{today}' AND ValidToLocalDate IS NULL;") == 1,
+            "mixed archive fixture independently proves two eligible and one same-day assignment");
+        var admin = vm.Administration;
+        await admin.SelectStatusAsync(1);
+        await admin.SearchAsync(search);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected &&
+            !admin.IsLoading && admin.Rows.Count == 3 && admin.OpenRemovalCommand.CanExecute(null));
+        Require(admin.Rows.Select(x => x.PersonId).ToHashSet(StringComparer.Ordinal)
+            .SetEquals(eligible.Append(blocked)), "mixed archive current page contains exactly three fixture identities");
+        ExecuteBoundButton(presenter, admin.OpenRemovalCommand);
+        var removal = admin.Removal;
+        await WaitForAsync(() => removal.IsOpen && FindVisible<DataGrid>(presenter, g =>
+            ReferenceEquals(g.ItemsSource, removal.Options)) is { IsVisible: true });
+        foreach (var option in removal.Options) option.IsSelected = true;
+        var reason = FindVisible<TextBox>(presenter, t => ReferenceEquals(t.DataContext, removal) &&
+            t.GetBindingExpression(TextBox.TextProperty) is not null);
+        Require(reason is { IsEnabled: true, IsReadOnly: false }, "mixed archive reason field realized");
+        reason!.SetCurrentValue(TextBox.TextProperty, reasonText);
+        reason.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        ExecuteBoundButton(presenter, removal.PreviewCommand);
+        await WaitForAsync(() => !removal.IsBusy);
+        Require(removal.Preview is { CanApprove: false } mixed && mixed.Candidates.Count == 3 &&
+            mixed.Candidates.Where(x => x.Blocker is null).Select(x => x.Member.PersonId)
+                .ToHashSet(StringComparer.Ordinal).SetEquals(eligible) &&
+            mixed.Candidates.Single(x => x.Member.PersonId == blocked).Blocker is { Length: > 0 } &&
+            !removal.CanConfirm, "mixed archive canonical blocker rejects entire three-member approval");
+        string blockedToken = removal.Preview!.PreviewToken;
+        await WaitForAsync(() => FindVisible<DataGrid>(presenter, g => ReferenceEquals(g.ItemsSource, removal.Candidates)) is { IsReadOnly: true });
+        void Acknowledge()
+        {
+            var identity = FindVisible<CheckBox>(presenter, b => Equals(b.Content, "راجعت هويات الأفراد المحددين وأثر الأرشفة"));
+            var account = FindVisible<CheckBox>(presenter, b => Equals(b.Content, "أقر بتعليق الحسابات المرتبطة بالأفراد"));
+            Require(identity is { IsEnabled: true } && account is { IsEnabled: true }, "mixed archive acknowledgements realized");
+            identity!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+            identity.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+            account!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+            account.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        }
+        Acknowledge();
+        Require(removal.IdentityReviewed && removal.AccountSuspensionAcknowledged &&
+            !removal.ConfirmCommand.CanExecute(null), "mixed archive acknowledgements cannot authorize partial batch");
+        await removal.ConfirmAsync();
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId LIKE 'PER-ARCHIVE-BATCH-%' AND ActiveFlag=1 AND RowVersion=1;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE PersonId LIKE 'PER-ARCHIVE-BATCH-%' AND ValidToLocalDate IS NULL;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+            "mixed archive blocked batch leaves every member and durable write count unchanged");
+        removal.Options.Single(x => x.PersonId == blocked).IsSelected = false;
+        Require(removal.SelectedCount == 2 && !removal.HasPreview && !removal.IdentityReviewed &&
+            !removal.AccountSuspensionAcknowledged && !removal.ConfirmCommand.CanExecute(null),
+            "mixed archive selection change invalidates blocked preview and acknowledgements");
+        ExecuteBoundButton(presenter, removal.PreviewCommand);
+        await WaitForAsync(() => !removal.IsBusy);
+        Require(removal.Preview is { CanApprove: true } approved && approved.Candidates.Count == 2 &&
+            approved.PreviewToken != blockedToken && approved.BaseRevision == 2 &&
+            approved.Candidates.Select(x => x.Member.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(eligible) &&
+            !removal.CanConfirm, "mixed archive fresh canonical preview binds only two eligible identities");
+        string token = removal.Preview!.PreviewToken;
+        string[] ordered = removal.Preview.Candidates.Select(x => x.Member.PersonId).ToArray();
+        await WaitForAsync(() => FindVisible<CheckBox>(presenter, b => Equals(b.Content, "راجعت هويات الأفراد المحددين وأثر الأرشفة")) is { IsEnabled: true });
+        Acknowledge();
+        Require(removal.CanConfirm, "mixed archive fresh dual acknowledgement authorizes exact eligible batch");
+        ExecuteBoundButton(presenter, removal.ConfirmCommand);
+        await WaitForAsync(() => !removal.IsBusy);
+        Require(removal.Receipt is { } receipt && receipt.PreviewToken == token && receipt.BusinessDate == today &&
+            receipt.ArchivedPersonIds.SequenceEqual(ordered) && !removal.HasUnverifiedCommit && !removal.CanConfirm,
+            "mixed archive verified receipt contains both and only approved members");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId IN ('PER-ARCHIVE-BATCH-1','PER-ARCHIVE-BATCH-2') AND OrganizationalStatus=4 AND ActiveFlag=0 AND RowVersion=2;") == 2 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId IN ('PER-ARCHIVE-BATCH-1','PER-ARCHIVE-BATCH-2') AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';") == 2 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM Persons WHERE PersonId='{blocked}' AND OrganizationalStatus=1 AND ActiveFlag=1 AND RowVersion=1;") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{blocked}' AND ValidFromLocalDate='{today}' AND ValidToLocalDate IS NULL;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId LIKE 'PER-ARCHIVE-BATCH-%';") == 3,
+            "mixed archive commits both eligible members and preserves excluded individual and history");
+        ExecuteBoundButton(presenter, removal.CloseCommand);
+        await WaitForAsync(() => !removal.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
+            admin.Rows.Count == 1 && admin.Rows[0].PersonId == blocked);
+        Require(removal.Receipt is null && removal.Options.Count == 0, "mixed archive active roster reconciles excluded individual");
+        await admin.SelectStatusAsync(4);
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 2);
+        Require(admin.Rows.Select(x => x.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(eligible) &&
+            admin.Rows.All(x => !x.Active && x.Revision == 2), "mixed archive archived roster reconciles both approved identities");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == originalPeople + 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == movements &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE' AND TargetEntityId IN ('PER-ARCHIVE-BATCH-1','PER-ARCHIVE-BATCH-2');") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
+            "mixed archive writes exactly two audits and one atomic receipt without changing attendance or movement history");
+        Console.WriteLine("NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS");
     }
 
     // A previous business day exists only in this isolated encrypted fixture.
