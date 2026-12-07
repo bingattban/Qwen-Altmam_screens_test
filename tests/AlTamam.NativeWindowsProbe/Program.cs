@@ -1606,6 +1606,11 @@ internal static class Program
                     await ProbeGroupMovementAsync(presenter, bulkVm, db, outputFolder);
                     await ProbeGroupExternalMovementAsync(presenter, bulkVm, db, outputFolder);
                     await ProbeGroupSeparationAsync(presenter, bulkVm, db, outputFolder);
+                    if (movementsOnly && !combined)
+                    {
+                        await RecordProbeOperatorActionAsync(bulkVm, "eligible roster archive with linked account");
+                        await ProbeEligibleRosterArchiveAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
+                    }
                 }
                 // Run only in the isolated bulk partition after all prior
                 // reports. The third active person has never been prepared.
@@ -3527,6 +3532,153 @@ internal static class Program
                 ("SELECT COUNT(*) FROM AuditEvents;", audits)),
             "separation report preserves durable movements attendance audits and prior files");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified");
+    }
+
+    // Historical identity, assignment and linked account are seeded only in
+    // this disposable movement fixture; the actual archive is never simulated.
+    private static async Task ProbeEligibleRosterArchiveAsync(ContentControl presenter,
+        NativeShellViewModel vm, AlTamamDbContext db, string actorId)
+    {
+        const string id = "PER-ARCHIVE-ELIGIBLE-PROBE";
+        const string number = "925902";
+        const string name = "فرد اختبار الأرشفة";
+        const string accountId = "USR-ARCHIVE-ELIGIBLE-PROBE";
+        const string nonce = "a93fe7443e6d499ea2fc6995da3105a1";
+        const string reasonText = "أرشفة اختبارية مع حفظ الانتساب السابق";
+        string today = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string prior = DateTime.Today.AddDays(-2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var now = DateTimeOffset.UtcNow;
+        var (hash, salt) = AlTamam.Infrastructure.Security.PasswordSecurity.HashPassword(
+            "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12)));
+        long personnel = await CountAsync(db, "SELECT COUNT(*) FROM Persons;");
+        long attendance = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
+        long revisions = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;");
+        long movements = await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;");
+        using (var connection = db.CreateOpenConnection())
+        using (var transaction = connection.BeginTransaction())
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO Persons(PersonId,CurrentVisibleName,NormalizedName,CurrentServiceNumberA,
+                    NormalizedServiceNumberA,FirstRecordedLocalDate,FirstRecordedAtUtc,OrganizationalStatus,ActiveFlag,RowVersion)
+                VALUES($id,$name,$name,$number,$number,$prior,$historical,1,1,1);
+                INSERT INTO PersonIdentityHistory(PersonId,NameSnapshot,ServiceNumberASnapshot,ValidFromLocalDate,
+                    ValidToLocalDate,ChangedByUserId,RecordedAtUtc,Reason)
+                VALUES($id,$name,$number,$prior,NULL,$actor,$historical,'Synthetic archive acceptance fixture');
+                INSERT INTO PersonAssignments(AssignmentId,PersonId,SiteId,ValidFromLocalDate,
+                    ValidToLocalDate,SourceMovementId,CreatedAtUtc)
+                VALUES('ASG-ARCHIVE-ELIGIBLE-PROBE',$id,'SITE-UNSPECIFIED',$prior,NULL,NULL,$historical);
+                INSERT INTO Users(UserId,LinkedPersonId,Username,NormalizedUsername,Role,
+                    CredentialHash,PasswordSalt,RequiresFirstRunSetup,ActiveFlag,FailedLoginCount,
+                    CreatedByUserId,CreatedByDisplaySnapshot,CreatedAtUtc,RowVersion)
+                VALUES($account,$id,'archive-eligible-probe','archive-eligible-probe',3,
+                    $hash,$salt,0,1,0,$actor,$username,$historical,1);
+                INSERT INTO UserSessions(SessionNonce,UserId,Role,IssuedAtUtc,ExpiresAtUtc,RevokedFlag)
+                VALUES($nonce,$account,3,$issued,$expires,0);
+                """;
+            command.Parameters.AddWithValue("$id", id);
+            command.Parameters.AddWithValue("$name", name);
+            command.Parameters.AddWithValue("$number", number);
+            command.Parameters.AddWithValue("$prior", prior);
+            command.Parameters.AddWithValue("$historical", now.AddDays(-2).ToString("O", CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue("$actor", actorId);
+            command.Parameters.AddWithValue("$username", vm.Username);
+            command.Parameters.AddWithValue("$account", accountId);
+            command.Parameters.AddWithValue("$hash", hash);
+            command.Parameters.AddWithValue("$salt", salt);
+            command.Parameters.AddWithValue("$nonce", nonce);
+            command.Parameters.AddWithValue("$issued", now.AddMinutes(-1).ToString("O", CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue("$expires", now.AddMinutes(5).ToString("O", CultureInfo.InvariantCulture));
+            await command.ExecuteNonQueryAsync();
+            transaction.Commit();
+        }
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        Require(await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{id}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate IS NULL;") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM Users WHERE UserId='{accountId}' AND LinkedPersonId='{id}' AND ActiveFlag=1 AND RowVersion=1;") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM UserSessions WHERE UserId='{accountId}' AND RevokedFlag=0;") == 1,
+            "eligible archive fixture has prior assignment and active linked account session");
+        var admin = vm.Administration;
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.Administration), "eligible archive navigation allowed");
+        vm.NavigateCommand.Execute(NativeScreen.Administration);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected && !admin.IsLoading &&
+            FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+        await admin.SelectSiteAsync("");
+        await admin.SelectStatusAsync(1);
+        await admin.SearchAsync(number);
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 1 &&
+            admin.Rows[0].PersonId == id && admin.OpenRemovalCommand.CanExecute(null));
+        var person = admin.Rows.Single();
+        Require(person.ServiceNumberA == number && person.Revision == 1 && person.Active,
+            "eligible archive current-page filter selects exact active identity");
+        ExecuteBoundButton(presenter, admin.OpenRemovalCommand);
+        var removal = admin.Removal;
+        await WaitForAsync(() => removal.IsOpen && FindVisible<DataGrid>(presenter, g =>
+            ReferenceEquals(g.ItemsSource, removal.Options)) is { IsVisible: true });
+        Require(removal.Options.Count == 1 && removal.Options[0].PersonId == id &&
+            removal.Options[0].Number == number && removal.Options[0].Revision == 1,
+            "eligible archive option exposes exact public identity evidence");
+        removal.Options[0].IsSelected = true;
+        var reason = FindVisible<TextBox>(presenter, t => ReferenceEquals(t.DataContext, removal) &&
+            t.GetBindingExpression(TextBox.TextProperty) is not null);
+        Require(reason is { IsEnabled: true, IsReadOnly: false }, "eligible archive reason field realized");
+        reason!.SetCurrentValue(TextBox.TextProperty, reasonText);
+        reason.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        ExecuteBoundButton(presenter, removal.PreviewCommand);
+        await WaitForAsync(() => !removal.IsBusy);
+        Require(removal.Preview is { CanApprove: true } preview && preview.BusinessDate == today &&
+            preview.Candidates.Count == 1 && preview.Candidates[0].Member.PersonId == id &&
+            preview.Candidates[0].Member.Revision == 1 && preview.Candidates[0].Blocker is null &&
+            preview.Candidates[0].AttendanceDays == 0 && !removal.CanConfirm &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+            "eligible archive canonical preview approves scope without writing business evidence: " + removal.Error);
+        string token = removal.Preview!.PreviewToken;
+        await WaitForAsync(() => FindVisible<DataGrid>(presenter, g => ReferenceEquals(g.ItemsSource, removal.Candidates)) is { IsReadOnly: true });
+        var identity = FindVisible<CheckBox>(presenter, b => Equals(b.Content, "راجعت هويات الأفراد المحددين وأثر الأرشفة"));
+        var account = FindVisible<CheckBox>(presenter, b => Equals(b.Content, "أقر بتعليق الحسابات المرتبطة بالأفراد"));
+        Require(identity is { IsEnabled: true } && account is { IsEnabled: true }, "eligible archive acknowledgements realized");
+        identity!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        identity.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        Require(removal.IdentityReviewed && !removal.CanConfirm, "eligible archive identity acknowledgement alone cannot authorize");
+        account!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        account.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        Require(removal.AccountSuspensionAcknowledged && removal.CanConfirm, "eligible archive requires both acknowledgements");
+        ExecuteBoundButton(presenter, removal.ConfirmCommand);
+        await WaitForAsync(() => !removal.IsBusy);
+        Require(removal.Receipt is { } receipt && receipt.BusinessDate == today &&
+            receipt.PreviewToken == token && receipt.ArchivedPersonIds.SequenceEqual(new[] { id }) &&
+            !removal.HasUnverifiedCommit && !removal.ConfirmCommand.CanExecute(null),
+            "eligible archive canonical receipt confirms one identity exactly once: " + removal.Error);
+        Require(await CountAsync(db, $"SELECT COUNT(*) FROM Persons WHERE PersonId='{id}' AND OrganizationalStatus=4 AND ActiveFlag=0 AND RowVersion=2;") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{id}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{id}';") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId='{id}';") == 1,
+            "eligible archive closes assignment prospectively and retains original identity history");
+        Require(await CountAsync(db, $"SELECT COUNT(*) FROM Users WHERE UserId='{accountId}' AND LinkedPersonId='{id}' AND ActiveFlag=0 AND RowVersion=2;") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM UserSessions WHERE UserId='{accountId}' AND RevokedFlag=1;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND' AND TargetEntityId='{accountId}';") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE' AND TargetEntityId='{id}';") == 1,
+            "eligible archive atomically suspends linked account and revokes only its session");
+        ExecuteBoundButton(presenter, removal.CloseCommand);
+        await WaitForAsync(() => !removal.IsOpen && admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 0);
+        Require(!removal.HasPreview && removal.Receipt is null && removal.Options.Count == 0 &&
+            !admin.OpenRemovalCommand.CanExecute(null), "eligible archive refresh removes identity from active roster");
+        await admin.SelectStatusAsync(4);
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 1);
+        Require(admin.Rows[0].PersonId == id && !admin.Rows[0].Active && admin.Rows[0].StatusName == "مؤرشف" &&
+            admin.Rows[0].Revision == 2 && !admin.OpenRemovalCommand.CanExecute(null),
+            "eligible archive archived roster retains exact original identity");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == personnel + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == movements &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
+            "eligible archive preserves prior attendance and movements and writes exact audits and receipt");
+        Console.WriteLine("NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS");
     }
 
     // A previous business day exists only in this isolated encrypted fixture.

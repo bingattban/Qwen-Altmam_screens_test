@@ -1291,6 +1291,20 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "archive blocked preview leaves personnel attendance movements audits and receipts unchanged", "Missing native archive same-day guard runtime evidence")
     require("windows_probe", "NATIVE ROSTER ARCHIVE SAME DAY GUARD ACCEPTANCE PASS", "Missing native archive same-day guard runtime evidence")
     require("release", "'NATIVE ROSTER ARCHIVE SAME DAY GUARD ACCEPTANCE PASS'", "Release must require primary archive same-day guard acceptance")
+    require("windows_probe", "eligible archive fixture has prior assignment and active linked account session", "Missing native eligible archive runtime evidence")
+    require("windows_probe", "eligible archive current-page filter selects exact active identity", "Missing native eligible archive runtime evidence")
+    require("windows_probe", "eligible archive option exposes exact public identity evidence", "Missing native eligible archive runtime evidence")
+    require("windows_probe", "eligible archive canonical preview approves scope without writing business evidence", "Missing native eligible archive runtime evidence")
+    require("windows_probe", "eligible archive identity acknowledgement alone cannot authorize", "Missing native eligible archive runtime evidence")
+    require("windows_probe", "eligible archive requires both acknowledgements", "Missing native eligible archive runtime evidence")
+    require("windows_probe", "eligible archive canonical receipt confirms one identity exactly once", "Missing native eligible archive runtime evidence")
+    require("windows_probe", "eligible archive closes assignment prospectively and retains original identity history", "Missing native eligible archive runtime evidence")
+    require("windows_probe", "eligible archive atomically suspends linked account and revokes only its session", "Missing native eligible archive runtime evidence")
+    require("windows_probe", "eligible archive refresh removes identity from active roster", "Missing native eligible archive runtime evidence")
+    require("windows_probe", "eligible archive archived roster retains exact original identity", "Missing native eligible archive runtime evidence")
+    require("windows_probe", "eligible archive preserves prior attendance and movements and writes exact audits and receipt", "Missing native eligible archive runtime evidence")
+    require("windows_probe", "NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS", "Missing native eligible archive runtime evidence")
+    require("release", "$output.Contains('NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS')", "Release must require movements eligible archive acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -1908,6 +1922,20 @@ if __name__ == "__main__":
         ("windows_probe", "archive blocked preview leaves personnel attendance movements audits and receipts unchanged"),
         ("windows_probe", "NATIVE ROSTER ARCHIVE SAME DAY GUARD ACCEPTANCE PASS"),
         ("release", "'NATIVE ROSTER ARCHIVE SAME DAY GUARD ACCEPTANCE PASS'"),
+        ("windows_probe", "eligible archive fixture has prior assignment and active linked account session"),
+        ("windows_probe", "eligible archive current-page filter selects exact active identity"),
+        ("windows_probe", "eligible archive option exposes exact public identity evidence"),
+        ("windows_probe", "eligible archive canonical preview approves scope without writing business evidence"),
+        ("windows_probe", "eligible archive identity acknowledgement alone cannot authorize"),
+        ("windows_probe", "eligible archive requires both acknowledgements"),
+        ("windows_probe", "eligible archive canonical receipt confirms one identity exactly once"),
+        ("windows_probe", "eligible archive closes assignment prospectively and retains original identity history"),
+        ("windows_probe", "eligible archive atomically suspends linked account and revokes only its session"),
+        ("windows_probe", "eligible archive refresh removes identity from active roster"),
+        ("windows_probe", "eligible archive archived roster retains exact original identity"),
+        ("windows_probe", "eligible archive preserves prior attendance and movements and writes exact audits and receipt"),
+        ("windows_probe", "NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS"),
+        ("release", "$output.Contains('NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
