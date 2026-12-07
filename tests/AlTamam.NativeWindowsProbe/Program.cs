@@ -1736,10 +1736,26 @@ internal static class Program
                     Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 0 &&
                         await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3,
                         "automatic leave starts without any existing ranges");
-                    var leaveCard = FindVisible<Button>(autoDashboardView, b =>
-                        ReferenceEquals(b.Command, autoDashboard.SelectStatusCommand) &&
-                        b.CommandParameter is string parameter && parameter == "__AUTO_PREPARED__");
-                    Require(leaveCard is { IsEnabled: true }, "automatic leave opens refreshed dashboard card");
+                    // RefreshAsync replaces Counters and WPF recreates the item
+                    // containers asynchronously. Wait for the current visual tree,
+                    // not merely for the SQL read or the old card reference.
+                    Button? FindRefreshedLeaveCard() =>
+                        FindVisible<Button>(presenter, b =>
+                            ReferenceEquals(b.Command, autoDashboard.SelectStatusCommand) &&
+                            b.CommandParameter is string parameter && parameter == "__AUTO_PREPARED__" &&
+                            b.IsEnabled && b.Command.CanExecute(b.CommandParameter));
+                    await WaitForAsync(() => ReferenceEquals(presenter.Content, autoDashboard) &&
+                        autoDashboard.IsDataConnected && !autoDashboard.IsLoading &&
+                        !populatedRegister.IsOpen &&
+                        autoDashboard.Counters.Any(x => x.StatusId == "__AUTO_PREPARED__" && x.Count == 1) &&
+                        FindVisual<NativeDashboardView>(presenter) is { IsLoaded: true, IsVisible: true } &&
+                        FindRefreshedLeaveCard() is not null);
+                    autoDashboardView = FindVisual<NativeDashboardView>(presenter)!;
+                    var leaveCard = FindRefreshedLeaveCard();
+                    Require(leaveCard is { IsEnabled: true } &&
+                        leaveCard.Command.CanExecute(leaveCard.CommandParameter),
+                        "automatic leave opens refreshed dashboard card");
+                    TraceStage("refreshed automatic register card realized and enabled");
                     leaveCard!.Command.Execute(leaveCard.CommandParameter);
                     await WaitForAsync(() => populatedRegister.IsOpen && !populatedRegister.IsLoading &&
                         FindVisual<NativeAutoPreparedRegisterView>(autoDashboardView) is { IsLoaded: true, IsVisible: true });
