@@ -1247,6 +1247,16 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "automatic leave preliminary valid preview", "Missing automatic bounded leave runtime evidence")
     require("windows_probe", "automatic leave register retains original provenance", "Missing automatic bounded leave runtime evidence")
     require("release", "$output.Contains('NATIVE AUTO REGISTER BOUNDED LEAVE ACCEPTANCE PASS')", "Release must require automatic bounded leave acceptance")
+    require("windows_probe", "automatic permission begins with original active leave", "Missing automatic permission replacement runtime evidence")
+    require("windows_probe", "automatic permission never inherits prior leave dates", "Missing automatic permission replacement runtime evidence")
+    require("windows_probe", "automatic permission preview matches original identity and inclusive replacement dates", "Missing automatic permission replacement runtime evidence")
+    require("windows_probe", "automatic permission preview preserves active leave without durable writes", "Missing automatic permission replacement runtime evidence")
+    require("windows_probe", "automatic permission confirmed exactly once with verified receipt", "Missing automatic permission replacement runtime evidence")
+    require("windows_probe", "automatic permission replaces only active leave and preserves durable history", "Missing automatic permission replacement runtime evidence")
+    require("windows_probe", "automatic permission register retains original provenance", "Missing automatic permission replacement runtime evidence")
+    require("windows_probe", "automatic permission refresh reconciles register and dashboard totals", "Missing automatic permission replacement runtime evidence")
+    require("windows_probe", "NATIVE AUTO REGISTER PERMISSION REPLACEMENT ACCEPTANCE PASS", "Missing automatic permission replacement runtime evidence")
+    require("release", "$output.Contains('NATIVE AUTO REGISTER PERMISSION REPLACEMENT ACCEPTANCE PASS')", "Release must require automatic permission replacement acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -1820,6 +1830,16 @@ if __name__ == "__main__":
         ("windows_probe", "automatic leave preliminary valid preview"),
         ("windows_probe", "automatic leave register retains original provenance"),
         ("release", "$output.Contains('NATIVE AUTO REGISTER BOUNDED LEAVE ACCEPTANCE PASS')"),
+        ("windows_probe", "automatic permission begins with original active leave"),
+        ("windows_probe", "automatic permission never inherits prior leave dates"),
+        ("windows_probe", "automatic permission preview matches original identity and inclusive replacement dates"),
+        ("windows_probe", "automatic permission preview preserves active leave without durable writes"),
+        ("windows_probe", "automatic permission confirmed exactly once with verified receipt"),
+        ("windows_probe", "automatic permission replaces only active leave and preserves durable history"),
+        ("windows_probe", "automatic permission register retains original provenance"),
+        ("windows_probe", "automatic permission refresh reconciles register and dashboard totals"),
+        ("windows_probe", "NATIVE AUTO REGISTER PERMISSION REPLACEMENT ACCEPTANCE PASS"),
+        ("release", "$output.Contains('NATIVE AUTO REGISTER PERMISSION REPLACEMENT ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
