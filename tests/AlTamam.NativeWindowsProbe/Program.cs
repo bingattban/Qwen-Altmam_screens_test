@@ -1842,6 +1842,95 @@ internal static class Program
                         "automatic leave refresh reconciles register and dashboard totals");
                     Console.WriteLine("NATIVE AUTO REGISTER BOUNDED LEAVE ACCEPTANCE PASS");
 
+                    await RecordProbeOperatorActionAsync(bulkVm, "bounded permission replacement from automatic register");
+                    long permissionAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                    long permissionRevisionAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';");
+                    string autoPermissionEnd = leaveToday.AddDays(2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    await WaitForAsync(() => ReferenceEquals(presenter.Content, autoDashboard) &&
+                        autoDashboard.IsDataConnected && !autoDashboard.IsLoading &&
+                        !populatedRegister.IsOpen &&
+                        FindVisual<NativeDashboardView>(presenter) is { IsLoaded: true, IsVisible: true } &&
+                        FindRefreshedLeaveCard() is not null);
+                    autoDashboardView = FindVisual<NativeDashboardView>(presenter)!;
+                    var permissionCard = FindRefreshedLeaveCard()!;
+                    permissionCard.Command.Execute(permissionCard.CommandParameter);
+                    await WaitForAsync(() => populatedRegister.IsOpen && !populatedRegister.IsLoading &&
+                        FindVisual<NativeAutoPreparedRegisterView>(autoDashboardView) is { IsLoaded: true, IsVisible: true });
+                    populatedView = FindVisual<NativeAutoPreparedRegisterView>(autoDashboardView)!;
+                    Require(populatedRegister.Rows.Count == 1 && populatedRegister.Rows[0].PersonId == autoId &&
+                        populatedRegister.Rows[0].SavedStatusId == "STS-LEAVE" &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-LEAVE' AND EndedAtUtc IS NULL;") == 1,
+                        "automatic permission begins with original active leave");
+                    ExecuteBoundButton(populatedView, populatedRegister.SelectVisiblePageCommand);
+                    ExecuteBoundButton(populatedView, populatedRegister.ReviewSelectedCommand);
+                    await WaitForAsync(() => autoReview.IsOpen && !autoReview.IsBusy &&
+                        FindVisual<NativeAttendanceReviewView>(populatedView) is { IsLoaded: true, IsVisible: true });
+                    ChooseAttendanceStatus(populatedView, autoReview, "STS-PERMISSION");
+                    Require(!autoReview.IsInitial && autoReview.SelectedCount == 1 && autoReview.RequiresDateRange &&
+                        autoReview.RangeStartDate is null && autoReview.RangeEndDate is null,
+                        "automatic permission never inherits prior leave dates");
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    EnterRangeDate(populatedView, "تاريخ بداية الإجازة أو الإذن", leaveToday);
+                    EnterRangeDate(populatedView, "تاريخ نهاية الإجازة أو الإذن", leaveToday.AddDays(2));
+                    ExecuteBoundButton(populatedView, autoReview.PreviewCommand);
+                    await WaitForAsync(() => !autoReview.IsBusy);
+                    Require(autoReview.HasPreview && autoReview.ConfirmCommand.CanExecute(null) &&
+                        autoReview.PreviewPersons.Count == 1 && autoReview.PreviewPersons[0].PersonId == autoId &&
+                        autoReview.PreviewPersons[0].PreviousStatusId == "STS-LEAVE" &&
+                        autoReview.PreviewMessage.Contains(autoDate, StringComparison.Ordinal) &&
+                        autoReview.PreviewMessage.Contains(autoPermissionEnd, StringComparison.Ordinal),
+                        "automatic permission preview matches original identity and inclusive replacement dates");
+                    Require(await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-LEAVE' AND StartLocalDate='{autoDate}' AND EndLocalDate='{autoLeaveEnd}' AND EndedAtUtc IS NULL;") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-LEAVE' AND RevisionNumber=3;") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 4 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == permissionAudits,
+                        "automatic permission preview preserves active leave without durable writes");
+                    string autoPermissionLabel = autoReview.TargetStatusName;
+                    ExecuteBoundButton(populatedView, autoReview.ConfirmCommand);
+                    await WaitForAsync(() => !autoReview.IsBusy);
+                    Require(autoReview.IsCompleted && !autoReview.HasUnverifiedCommit &&
+                        autoReview.CommittedCount == 1 && autoReview.AuditEventId.StartsWith("AUD-", StringComparison.Ordinal) &&
+                        !autoReview.HasPreview && !autoReview.ConfirmCommand.CanExecute(null),
+                        "automatic permission confirmed exactly once with verified receipt");
+                    Require(await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.StatusId='STS-LEAVE' AND r.StartLocalDate='{autoDate}' AND r.EndLocalDate='{autoLeaveEnd}' AND r.EndedAtUtc IS NOT NULL;") == 1 &&
+                        await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.StatusId='STS-PERMISSION' AND r.StartLocalDate='{autoDate}' AND r.EndLocalDate='{autoPermissionEnd}' AND r.EndedAtUtc IS NULL;") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NULL;") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.StatusId='STS-PERMISSION' AND a.RevisionNumber=4 AND a.Source='manual' AND a.IdempotencyKey LIKE 'AUTO08H-%';") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.BeforeStatusId='STS-LEAVE' AND r.AfterStatusId='STS-PERMISSION';") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 5 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == permissionRevisionAudits + 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == permissionAudits + 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 1,
+                        "automatic permission replaces only active leave and preserves durable history");
+                    ExecuteBoundButton(populatedView, autoReview.CancelCommand);
+                    await WaitForAsync(() => !autoReview.IsOpen && !populatedRegister.IsLoading &&
+                        populatedRegister.Rows.Count == 1 && populatedRegister.Rows[0].SavedStatusId == "STS-PERMISSION");
+                    Require(populatedRegister.SelectedCount == 0 && !populatedRegister.ReviewSelectedCommand.CanExecute(null) &&
+                        populatedRegister.Rows[0].PersonId == autoId &&
+                        populatedRegister.Rows[0].StatusName == autoPermissionLabel &&
+                        populatedRegister.Rows[0].AutoSource == "تحضير تلقائي 08:00",
+                        "automatic permission register retains original provenance");
+                    ExecuteBoundButton(populatedView, populatedRegister.CloseCommand);
+                    await WaitForAsync(() => !populatedRegister.IsOpen && !populatedView.IsVisible);
+                    await autoDashboard.RefreshAsync();
+                    Require(autoDashboard.IsDataConnected && !autoDashboard.IsLoading &&
+                        autoDashboard.TotalForce == 3 && autoDashboard.Rows.Count == 3 &&
+                        autoDashboard.Rows.Single(row => row.PersonId == autoId).StatusName == autoPermissionLabel &&
+                        autoDashboard.Counters.Single(x => x.StatusId == "__AUTO_PREPARED__").Count == 1 &&
+                        autoDashboard.Counters.Single(x => x.StatusId == "STS-ABSENT").Count == 2 &&
+                        autoDashboard.Counters.Single(x => x.StatusId == "STS-PERMISSION").Count == 1 &&
+                        !autoDashboard.Counters.Any(x => x.StatusId == "STS-LEAVE" && x.Count != 0) &&
+                        populatedRegister.Rows.Count == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == permissionAudits + 1,
+                        "automatic permission refresh reconciles register and dashboard totals");
+                    Console.WriteLine("NATIVE AUTO REGISTER PERMISSION REPLACEMENT ACCEPTANCE PASS");
+
+
 
                 }
                 await bulkVm.LogoutAsync();
