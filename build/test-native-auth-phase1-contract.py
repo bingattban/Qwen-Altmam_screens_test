@@ -1280,6 +1280,9 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "$output.Contains('NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS')", "Release must require automatic register logout privacy acceptance")
     require("windows_probe", "archive same-day fixture independently proves current assignment", "Missing native archive same-day guard runtime evidence")
     require("windows_probe", "archive real RTL selection grid contains only current-page identity", "Missing native archive same-day guard runtime evidence")
+    require("windows_probe", "removal.Options.Single().PersonId == person.PersonId", "Archive probe must use public option identity evidence")
+    require("windows_probe", "removal.Options.Single().Number == person.ServiceNumberA", "Archive probe must use public option identity evidence")
+    require("windows_probe", "removal.Options.Single().Revision == person.Revision", "Archive probe must use public option identity evidence")
     require("windows_probe", "archive explicit selection and reason require server preview", "Missing native archive same-day guard runtime evidence")
     require("windows_probe", "archive canonical preview blocks same-day assignment while retaining attendance evidence", "Missing native archive same-day guard runtime evidence")
     require("windows_probe", "archive review acknowledges identity and associated account suspension", "Missing native archive same-day guard runtime evidence")
@@ -1894,6 +1897,9 @@ if __name__ == "__main__":
         ("release", "$output.Contains('NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS')"),
         ("windows_probe", "archive same-day fixture independently proves current assignment"),
         ("windows_probe", "archive real RTL selection grid contains only current-page identity"),
+        ("windows_probe", "removal.Options.Single().PersonId == person.PersonId"),
+        ("windows_probe", "removal.Options.Single().Number == person.ServiceNumberA"),
+        ("windows_probe", "removal.Options.Single().Revision == person.Revision"),
         ("windows_probe", "archive explicit selection and reason require server preview"),
         ("windows_probe", "archive canonical preview blocks same-day assignment while retaining attendance evidence"),
         ("windows_probe", "archive review acknowledges identity and associated account suspension"),

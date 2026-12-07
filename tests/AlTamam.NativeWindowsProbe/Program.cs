@@ -1042,7 +1042,9 @@ internal static class Program
             ReferenceEquals(g.ItemsSource, removal.Options)) is not null);
         var optionsGrid = FindVisible<DataGrid>(presenter, g => ReferenceEquals(g.ItemsSource, removal.Options))!;
         Require(optionsGrid.Items.Count == 1 && optionsGrid.FlowDirection == FlowDirection.RightToLeft &&
-            removal.Options.Single().Row.PersonId == person.PersonId && !removal.ConfirmCommand.CanExecute(null),
+            removal.Options.Single().PersonId == person.PersonId &&
+            removal.Options.Single().Number == person.ServiceNumberA &&
+            removal.Options.Single().Revision == person.Revision && !removal.ConfirmCommand.CanExecute(null),
             "archive real RTL selection grid contains only current-page identity");
         // Set the actual row option, then exercise the bound reason and review controls.
         removal.Options.Single().IsSelected = true;
