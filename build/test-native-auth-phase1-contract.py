@@ -1198,6 +1198,15 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS", "Missing mandatory bounded person lookup runtime evidence")
     require("windows_probe", "bounded lookup bound results grid exists", "Missing mandatory bounded person lookup runtime evidence")
     require("release", "$output.Contains('NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS')", "Release must require bounded lookup runtime evidence")
+    require("windows_probe", "archived lookup fixture has durable inactive identity without assignment", "Missing archived lookup logout runtime evidence")
+    require("windows_probe", "archived lookup excludes synthetic archive from active dashboard", "Missing archived lookup logout runtime evidence")
+    require("windows_probe", "archived lookup exact number returns canonical archived identity", "Missing archived lookup logout runtime evidence")
+    require("windows_probe", "archived lookup actual RTL read-only grid contains original identity", "Missing archived lookup logout runtime evidence")
+    require("windows_probe", "archived lookup preserves durable personnel attendance movement and audit", "Missing archived lookup logout runtime evidence")
+    require("windows_probe", "archived lookup logout scrubs populated results and denies stale commands", "Missing archived lookup logout runtime evidence")
+    require("windows_probe", "NATIVE ARCHIVED PERSON LOOKUP LOGOUT ACCEPTANCE PASS", "Missing archived lookup logout runtime evidence")
+    require("windows_probe", "archived lookup bound grid exists", "Missing archived lookup logout runtime evidence")
+    require("release", "$output.Contains('NATIVE ARCHIVED PERSON LOOKUP LOGOUT ACCEPTANCE PASS')", "Release must require archived lookup logout runtime evidence")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -1722,6 +1731,15 @@ if __name__ == "__main__":
         ("windows_probe", "NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS"),
         ("windows_probe", "bounded lookup bound results grid exists"),
         ("release", "$output.Contains('NATIVE PERSON LOOKUP LIMIT ACCEPTANCE PASS')"),
+        ("windows_probe", "archived lookup fixture has durable inactive identity without assignment"),
+        ("windows_probe", "archived lookup excludes synthetic archive from active dashboard"),
+        ("windows_probe", "archived lookup exact number returns canonical archived identity"),
+        ("windows_probe", "archived lookup actual RTL read-only grid contains original identity"),
+        ("windows_probe", "archived lookup preserves durable personnel attendance movement and audit"),
+        ("windows_probe", "archived lookup logout scrubs populated results and denies stale commands"),
+        ("windows_probe", "NATIVE ARCHIVED PERSON LOOKUP LOGOUT ACCEPTANCE PASS"),
+        ("windows_probe", "archived lookup bound grid exists"),
+        ("release", "$output.Contains('NATIVE ARCHIVED PERSON LOOKUP LOGOUT ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
