@@ -1728,6 +1728,104 @@ internal static class Program
                         await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == revisionAllAudits + 1,
                         "automatic revision close and dashboard refresh reconcile revised totals");
                     Console.WriteLine("NATIVE AUTO REGISTER REVISION ACCEPTANCE PASS");
+                    await RecordProbeOperatorActionAsync(bulkVm, "bounded leave from automatic attendance register");
+                    long leaveAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                    long leaveRevisionAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';");
+                    var leaveToday = DateOnly.ParseExact(autoDate, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToDateTime(TimeOnly.MinValue);
+                    string autoLeaveEnd = leaveToday.AddDays(3).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3,
+                        "automatic leave starts without any existing ranges");
+                    var leaveCard = FindVisible<Button>(autoDashboardView, b =>
+                        ReferenceEquals(b.Command, autoDashboard.SelectStatusCommand) &&
+                        b.CommandParameter is string parameter && parameter == "__AUTO_PREPARED__");
+                    Require(leaveCard is { IsEnabled: true }, "automatic leave opens refreshed dashboard card");
+                    leaveCard!.Command.Execute(leaveCard.CommandParameter);
+                    await WaitForAsync(() => populatedRegister.IsOpen && !populatedRegister.IsLoading &&
+                        FindVisual<NativeAutoPreparedRegisterView>(autoDashboardView) is { IsLoaded: true, IsVisible: true });
+                    populatedView = FindVisual<NativeAutoPreparedRegisterView>(autoDashboardView)!;
+                    Require(populatedRegister.Rows.Count == 1 && populatedRegister.Rows[0].PersonId == autoId &&
+                        populatedRegister.Rows[0].SavedStatusId == "STS-ABSENT", "automatic leave starts with corrected original identity");
+                    ExecuteBoundButton(populatedView, populatedRegister.SelectVisiblePageCommand);
+                    ExecuteBoundButton(populatedView, populatedRegister.ReviewSelectedCommand);
+                    await WaitForAsync(() => autoReview.IsOpen && !autoReview.IsBusy &&
+                        FindVisual<NativeAttendanceReviewView>(populatedView) is { IsLoaded: true, IsVisible: true });
+                    ChooseAttendanceStatus(populatedView, autoReview, "STS-LEAVE");
+                    Require(!autoReview.IsInitial && autoReview.SelectedCount == 1 &&
+                        autoReview.RequiresDateRange && autoReview.RangeStartDate is null && autoReview.RangeEndDate is null,
+                        "automatic leave requires explicit dates");
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    ExecuteBoundButton(populatedView, autoReview.PreviewCommand);
+                    await WaitForAsync(() => !autoReview.IsBusy);
+                    Require(!autoReview.HasPreview && !autoReview.ConfirmCommand.CanExecute(null) &&
+                        !string.IsNullOrWhiteSpace(autoReview.ErrorMessage), "automatic leave missing dates rejected");
+                    EnterRangeDate(populatedView, "تاريخ بداية الإجازة أو الإذن", leaveToday);
+                    EnterRangeDate(populatedView, "تاريخ نهاية الإجازة أو الإذن", leaveToday.AddDays(-1));
+                    ExecuteBoundButton(populatedView, autoReview.PreviewCommand);
+                    await WaitForAsync(() => !autoReview.IsBusy);
+                    Require(!autoReview.HasPreview && !autoReview.ConfirmCommand.CanExecute(null) &&
+                        !string.IsNullOrWhiteSpace(autoReview.ErrorMessage),
+                        "automatic leave rejects missing and reversed dates");
+                    EnterRangeDate(populatedView, "تاريخ نهاية الإجازة أو الإذن", leaveToday.AddDays(2));
+                    ExecuteBoundButton(populatedView, autoReview.PreviewCommand);
+                    await WaitForAsync(() => !autoReview.IsBusy);
+                    Require(autoReview.HasPreview && autoReview.ConfirmCommand.CanExecute(null), "automatic leave preliminary valid preview");
+                    EnterRangeDate(populatedView, "تاريخ نهاية الإجازة أو الإذن", leaveToday.AddDays(3));
+                    Require(!autoReview.HasPreview && !autoReview.ConfirmCommand.CanExecute(null),
+                        "automatic leave edit invalidates preliminary approval");
+                    ExecuteBoundButton(populatedView, autoReview.PreviewCommand);
+                    await WaitForAsync(() => !autoReview.IsBusy);
+                    Require(autoReview.HasPreview && autoReview.PreviewPersons.Count == 1 &&
+                        autoReview.PreviewPersons[0].PersonId == autoId &&
+                        autoReview.PreviewPersons[0].PreviousStatusId == "STS-ABSENT" &&
+                        autoReview.PreviewMessage.Contains(autoDate, StringComparison.Ordinal) &&
+                        autoReview.PreviewMessage.Contains(autoLeaveEnd, StringComparison.Ordinal),
+                        "automatic leave fresh preview matches inclusive dates and original identity");
+                    Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 3 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == leaveAudits,
+                        "automatic leave preview leaves durable records unchanged");
+                    string autoLeaveLabel = autoReview.TargetStatusName;
+                    ExecuteBoundButton(populatedView, autoReview.ConfirmCommand);
+                    await WaitForAsync(() => !autoReview.IsBusy);
+                    Require(autoReview.IsCompleted && !autoReview.HasUnverifiedCommit &&
+                        autoReview.CommittedCount == 1 && autoReview.AuditEventId.StartsWith("AUD-", StringComparison.Ordinal) &&
+                        !autoReview.HasPreview && !autoReview.ConfirmCommand.CanExecute(null),
+                        "automatic leave confirmed exactly once with verified receipt");
+                    Require(await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.StatusId='STS-LEAVE' AND r.StartLocalDate='{autoDate}' AND r.EndLocalDate='{autoLeaveEnd}' AND r.EndedAtUtc IS NULL;") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.StatusId='STS-LEAVE' AND a.RevisionNumber=3 AND a.Source='manual' AND a.IdempotencyKey LIKE 'AUTO08H-%';") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.BeforeStatusId='STS-ABSENT' AND r.AfterStatusId='STS-LEAVE';") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 4 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == leaveRevisionAudits + 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == leaveAudits + 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 1,
+                        "automatic leave durable range and history match approved person and dates");
+                    ExecuteBoundButton(populatedView, autoReview.CancelCommand);
+                    await WaitForAsync(() => !autoReview.IsOpen && !populatedRegister.IsLoading &&
+                        populatedRegister.Rows.Count == 1 && populatedRegister.Rows[0].SavedStatusId == "STS-LEAVE");
+                    Require(populatedRegister.SelectedCount == 0 && !populatedRegister.ReviewSelectedCommand.CanExecute(null) &&
+                        populatedRegister.Rows[0].PersonId == autoId &&
+                        populatedRegister.Rows[0].StatusName == autoLeaveLabel &&
+                        populatedRegister.Rows[0].AutoSource == "تحضير تلقائي 08:00", "automatic leave register retains original provenance");
+                    ExecuteBoundButton(populatedView, populatedRegister.CloseCommand);
+                    await WaitForAsync(() => !populatedRegister.IsOpen && !populatedView.IsVisible);
+                    await autoDashboard.RefreshAsync();
+                    Require(autoDashboard.IsDataConnected && !autoDashboard.IsLoading &&
+                        autoDashboard.TotalForce == 3 && autoDashboard.Rows.Count == 3 &&
+                        autoDashboard.Rows.Single(row => row.PersonId == autoId).StatusName == autoLeaveLabel &&
+                        autoDashboard.Counters.Single(x => x.StatusId == "__AUTO_PREPARED__").Count == 1 &&
+                        autoDashboard.Counters.Single(x => x.StatusId == "STS-ABSENT").Count == 2 &&
+                        autoDashboard.Counters.Single(x => x.StatusId == "STS-LEAVE").Count == 1 &&
+                        populatedRegister.Rows.Count == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == leaveAudits + 1,
+                        "automatic leave refresh reconciles register and dashboard totals");
+                    Console.WriteLine("NATIVE AUTO REGISTER BOUNDED LEAVE ACCEPTANCE PASS");
+
 
                 }
                 await bulkVm.LogoutAsync();
