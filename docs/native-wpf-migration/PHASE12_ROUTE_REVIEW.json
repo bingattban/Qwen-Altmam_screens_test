@@ -141,7 +141,7 @@
         "tests/AlTamam.UnitTests/NativeRosterRemovalCommitPhase12Tests.cs",
         "tests/AlTamam.Tests/Bridge/Section02RosterLifecycleTests.cs"
       ],
-      "note": "Native explicit current-page archive selection, canonical preview, identity and account-suspension acknowledgement and atomic archive commit; exact per-member revisions and receipt, no automatic retry or hard deletion. Distinct from separation. Primary x86/x64 runtime same-day blocker preview, acknowledgment and cancel passed Phase 12C.1. Phase 12C.2 adds movements x86/x64 eligible archive, linked account suspension and durable session revocation (CI pending); target-specific attendance preservation, other role cases and full visual acceptance remain outstanding. Source-level candidate only.",
+      "note": "Native explicit current-page archive selection, canonical preview, identity and account-suspension acknowledgement and atomic archive commit; exact per-member revisions and receipt, no automatic retry or hard deletion. Distinct from separation. Primary x86/x64 runtime same-day blocker preview, acknowledgment and cancel passed Phase 12C.1. Phase 12C.2 movements x86/x64 eligible archive, linked account suspension and durable session revocation passed. Phase 12C.3 adds target historical attendance snapshot preservation and explicit canonical login rejection after archive (CI pending); multi-member/role cases and full visual acceptance remain outstanding. Source-level candidate only.",
       "functionalParityVerified": false
     },
     {

@@ -3548,8 +3548,8 @@ internal static class Program
         string today = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         string prior = DateTime.Today.AddDays(-2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var now = DateTimeOffset.UtcNow;
-        var (hash, salt) = AlTamam.Infrastructure.Security.PasswordSecurity.HashPassword(
-            "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12)));
+        string secret = "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+        var (hash, salt) = AlTamam.Infrastructure.Security.PasswordSecurity.HashPassword(secret);
         long personnel = await CountAsync(db, "SELECT COUNT(*) FROM Persons;");
         long attendance = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
         long revisions = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;");
@@ -3569,6 +3569,16 @@ internal static class Program
                 INSERT INTO PersonAssignments(AssignmentId,PersonId,SiteId,ValidFromLocalDate,
                     ValidToLocalDate,SourceMovementId,CreatedAtUtc)
                 VALUES('ASG-ARCHIVE-ELIGIBLE-PROBE',$id,'SITE-UNSPECIFIED',$prior,NULL,NULL,$historical);
+                -- Disposable historical snapshot; the actual archive is canonical.
+                INSERT INTO AttendanceRecords(PersonId,AttendanceLocalDate,StatusId,
+                    StatusNameSnapshot,StatusSymbolSnapshot,StatusColorSnapshot,
+                    AssignmentIdAtEffectiveDate,SiteIdAtEffectiveDate,SiteNameSnapshot,
+                    Source,CreatedByUserId,CommittedAtUtc,RevisionNumber,IdempotencyKey)
+                SELECT $id,$prior,StatusId,StatusNameSnapshot,StatusSymbolSnapshot,StatusColorSnapshot,
+                    'ASG-ARCHIVE-ELIGIBLE-PROBE','SITE-UNSPECIFIED',
+                    (SELECT VisibleName FROM Sites WHERE SiteId='SITE-UNSPECIFIED'),
+                    'manual',$actor,$historical,1,'ARCHIVE-ELIGIBLE-HISTORICAL-PROBE'
+                FROM AttendanceRecords WHERE StatusId='STS-ABSENT' LIMIT 1;
                 INSERT INTO Users(UserId,LinkedPersonId,Username,NormalizedUsername,Role,
                     CredentialHash,PasswordSalt,RequiresFirstRunSetup,ActiveFlag,FailedLoginCount,
                     CreatedByUserId,CreatedByDisplaySnapshot,CreatedAtUtc,RowVersion)
@@ -3599,6 +3609,36 @@ internal static class Program
             await CountAsync(db, $"SELECT COUNT(*) FROM Users WHERE UserId='{accountId}' AND LinkedPersonId='{id}' AND ActiveFlag=1 AND RowVersion=1;") == 1 &&
             await CountAsync(db, $"SELECT COUNT(*) FROM UserSessions WHERE UserId='{accountId}' AND RevokedFlag=0;") == 1,
             "eligible archive fixture has prior assignment and active linked account session");
+        async Task<string[]> ReadHistoricalAttendanceAsync()
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT PersonId,AttendanceLocalDate,StatusId,StatusNameSnapshot,
+                    StatusSymbolSnapshot,StatusColorSnapshot,AssignmentIdAtEffectiveDate,
+                    SiteIdAtEffectiveDate,SiteNameSnapshot,Source,CreatedByUserId,
+                    CommittedAtUtc,RevisionNumber,IdempotencyKey
+                FROM AttendanceRecords WHERE PersonId=$id;
+                """;
+            command.Parameters.AddWithValue("$id", id);
+            using var reader = await command.ExecuteReaderAsync();
+            Require(await reader.ReadAsync(), "eligible archive historical attendance record exists");
+            string[] fields = Enumerable.Range(0, reader.FieldCount)
+                .Select(i => Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture) ?? "").ToArray();
+            Require(!await reader.ReadAsync(), "eligible archive historical attendance is unique");
+            return fields;
+        }
+        string[] historicalAttendance = await ReadHistoricalAttendanceAsync();
+        Require(historicalAttendance[0] == id && historicalAttendance[1] == prior &&
+            historicalAttendance[2] == "STS-ABSENT" && historicalAttendance[6] == "ASG-ARCHIVE-ELIGIBLE-PROBE" &&
+            historicalAttendance[12] == "1" && historicalAttendance[13] == "ARCHIVE-ELIGIBLE-HISTORICAL-PROBE" &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance + 1,
+            "eligible archive fixture contains target historical attendance snapshot");
+        var sessionVerifier = new BridgeSharedServices(db);
+        var linkedBefore = await sessionVerifier.ResolveSessionAsync(nonce);
+        Require(linkedBefore is not null && linkedBefore.UserId == accountId &&
+            linkedBefore.SessionNonce == nonce,
+            "eligible archive linked session resolves before suspension");
         var admin = vm.Administration;
         Require(vm.NavigateCommand.CanExecute(NativeScreen.Administration), "eligible archive navigation allowed");
         vm.NavigateCommand.Execute(NativeScreen.Administration);
@@ -3630,7 +3670,7 @@ internal static class Program
         Require(removal.Preview is { CanApprove: true } preview && preview.BusinessDate == today &&
             preview.Candidates.Count == 1 && preview.Candidates[0].Member.PersonId == id &&
             preview.Candidates[0].Member.Revision == 1 && preview.Candidates[0].Blocker is null &&
-            preview.Candidates[0].AttendanceDays == 0 && !removal.CanConfirm &&
+            preview.Candidates[0].AttendanceDays == 1 && !removal.CanConfirm &&
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
             await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
             "eligible archive canonical preview approves scope without writing business evidence: " + removal.Error);
@@ -3662,6 +3702,19 @@ internal static class Program
             await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND' AND TargetEntityId='{accountId}';") == 1 &&
             await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE' AND TargetEntityId='{id}';") == 1,
             "eligible archive atomically suspends linked account and revokes only its session");
+        Require(await sessionVerifier.ResolveSessionAsync(nonce) is null,
+            "eligible archive previously resolvable nonce is rejected after suspension");
+        var (deniedPrincipal, deniedFailure) = await sessionVerifier.AuthenticateAsync(
+            "archive-eligible-probe", secret, CancellationToken.None);
+        Require(deniedPrincipal is null && deniedFailure is { Success: false } &&
+            deniedFailure.ErrorCode == BridgeErrorCodes.Unauthorized &&
+            deniedFailure.MessageAr == "الحساب معطّل." &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM UserSessions WHERE UserId='{accountId}';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 1 &&
+            vm.IsAuthenticated,
+            "eligible archive correct password cannot sign in after linked account suspension");
+        Require((await ReadHistoricalAttendanceAsync()).SequenceEqual(historicalAttendance, StringComparer.Ordinal),
+            "eligible archive preserves all target historical attendance snapshot fields");
         ExecuteBoundButton(presenter, removal.CloseCommand);
         await WaitForAsync(() => !removal.IsOpen && admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 0);
         Require(!removal.HasPreview && removal.Receipt is null && removal.Options.Count == 0 &&
@@ -3672,13 +3725,14 @@ internal static class Program
             admin.Rows[0].Revision == 2 && !admin.OpenRemovalCommand.CanExecute(null),
             "eligible archive archived roster retains exact original identity");
         Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == personnel + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance + 1 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
             await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == movements &&
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 2 &&
             await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
             "eligible archive preserves prior attendance and movements and writes exact audits and receipt");
         Console.WriteLine("NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS");
+        Console.WriteLine("NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS");
     }
 
     // A previous business day exists only in this isolated encrypted fixture.
