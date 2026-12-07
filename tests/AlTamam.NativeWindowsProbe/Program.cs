@@ -2033,11 +2033,97 @@ internal static class Program
                         "automatic recovery dashboard reconciles exactly one committed correction");
                     Console.WriteLine("NATIVE AUTO REGISTER LOST RECEIPT RECOVERY ACCEPTANCE PASS");
 
+                    await RecordProbeOperatorActionAsync(bulkVm, "logout with populated automatic register and pending approval");
+                    long logoutAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                    long logoutReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+                    await WaitForAsync(() => ReferenceEquals(presenter.Content, autoDashboard) &&
+                        autoDashboard.IsDataConnected && !autoDashboard.IsLoading &&
+                        !populatedRegister.IsOpen &&
+                        FindVisual<NativeDashboardView>(presenter) is { IsLoaded: true, IsVisible: true } &&
+                        FindRefreshedLeaveCard() is not null);
+                    autoDashboardView = FindVisual<NativeDashboardView>(presenter)!;
+                    var logoutCard = FindRefreshedLeaveCard()!;
+                    logoutCard.Command.Execute(logoutCard.CommandParameter);
+                    await WaitForAsync(() => populatedRegister.IsOpen && !populatedRegister.IsLoading &&
+                        FindVisual<NativeAutoPreparedRegisterView>(autoDashboardView) is { IsLoaded: true, IsVisible: true });
+                    populatedView = FindVisual<NativeAutoPreparedRegisterView>(autoDashboardView)!;
+                    Require(populatedRegister.Rows.Count == 1 && populatedRegister.Rows[0].PersonId == autoId &&
+                        populatedRegister.Rows[0].SavedStatusId == "STS-PRESENT",
+                        "automatic logout opens populated actual dashboard register");
+                    ExecuteBoundButton(populatedView, populatedRegister.SelectVisiblePageCommand);
+                    ExecuteBoundButton(populatedView, populatedRegister.ReviewSelectedCommand);
+                    await WaitForAsync(() => autoReview.IsOpen && !autoReview.IsBusy &&
+                        FindVisual<NativeAttendanceReviewView>(populatedView) is { IsLoaded: true, IsVisible: true });
+                    ChooseAttendanceStatus(populatedView, autoReview, "STS-LEAVE");
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    EnterRangeDate(populatedView, "تاريخ بداية الإجازة أو الإذن", leaveToday);
+                    EnterRangeDate(populatedView, "تاريخ نهاية الإجازة أو الإذن", leaveToday.AddDays(1));
+                    ExecuteBoundButton(populatedView, autoReview.PreviewCommand);
+                    await WaitForAsync(() => !autoReview.IsBusy);
+                    Require(autoReview.HasPreview && autoReview.ConfirmCommand.CanExecute(null) &&
+                        autoReview.PreviewPersons.Count == 1 && autoReview.PreviewPersons[0].PersonId == autoId &&
+                        autoReview.PreviewPersons[0].PreviousStatusId == "STS-PRESENT" &&
+                        populatedRegister.SelectedCount == 1 && autoReview.RangeStartDate.HasValue &&
+                        autoReview.RangeEndDate.HasValue && backend.LastIssued is not null &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == logoutAudits &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == logoutReceipts &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 6,
+                        "automatic logout starts with real uncommitted bounded approval and no durable mutation");
+                    var staleConfirm = autoReview.ConfirmCommand;
+                    var stalePreview = autoReview.PreviewCommand;
+                    string logoutNonce = backend.LastIssued!.SessionNonce;
+                    await bulkVm.LogoutAsync();
+                    await WaitForAsync(() => !populatedView.IsVisible && !populatedRegister.IsOpen && !autoReview.IsOpen);
+                    Require(bulkVm.IsReady && !bulkVm.IsAuthenticated && !autoDashboard.IsDataConnected &&
+                        autoDashboard.Rows.Count == 0 && autoDashboard.Counters.Count == 0 &&
+                        autoDashboard.TotalForce == 0 && populatedRegister.Rows.Count == 0 &&
+                        populatedRegister.CustomColumns.Count == 0 && populatedRegister.Total == 0 &&
+                        populatedRegister.SelectedCount == 0 && populatedRegister.SearchDraft == "" &&
+                        !populatedRegister.ReviewSelectedCommand.CanExecute(null),
+                        "automatic logout clears dashboard register rows counters and selection");
+                    Require(!autoReview.HasPreview && !autoReview.HasUnverifiedCommit &&
+                        !autoReview.IsCompleted && !autoReview.IsBusy && autoReview.PreviewPersons.Count == 0 &&
+                        autoReview.StatusChoices.Count == 0 && autoReview.SelectedCount == 0 &&
+                        autoReview.RangeStartDate is null && autoReview.RangeEndDate is null &&
+                        autoReview.SelectedStatusId == "" && autoReview.AuditEventId == "" &&
+                        !staleConfirm.CanExecute(null) && !stalePreview.CanExecute(null),
+                        "automatic logout clears approval identity dates and stale commands");
+                    Require(await new BridgeSharedServices(db).ResolveSessionAsync(logoutNonce) is null &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        "automatic logout independently verifies durable session revocation");
+                    // Even cached commands and direct stale asynchronous calls
+                    // must not reopen or execute the discarded approval.
+                    staleConfirm.Execute(null);
+                    stalePreview.Execute(null);
+                    await autoReview.ConfirmAsync();
+                    await autoReview.PreviewAsync();
+                    await populatedRegister.OpenReviewAsync();
+                    await populatedRegister.RefreshAsync();
+                    await autoDashboard.RefreshAsync();
+                    Require(!populatedRegister.IsOpen && populatedRegister.Rows.Count == 0 &&
+                        !autoReview.IsOpen && !autoReview.HasPreview && autoReview.PreviewPersons.Count == 0 &&
+                        autoDashboard.Rows.Count == 0 && autoDashboard.Counters.Count == 0,
+                        "automatic logout stale calls cannot restore private data or approval");
+                    Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.StatusId='STS-PRESENT' AND a.RevisionNumber=5 AND a.Source='manual' AND a.IdempotencyKey LIKE 'AUTO08H-%';") == 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 6 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NULL;") == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == logoutReceipts &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == logoutAudits + 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 1,
+                        "automatic logout leaves all attendance history and receipts unchanged");
+                    Console.WriteLine("NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS");
+
+
 
 
 
                 }
-                await bulkVm.LogoutAsync();
+                if (bulkVm.IsAuthenticated) await bulkVm.LogoutAsync();
                 Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                     daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
                     await CountsMatchAsync(db,

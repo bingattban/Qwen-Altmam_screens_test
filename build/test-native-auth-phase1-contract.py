@@ -1269,6 +1269,15 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "Synthetic lost response after durable canonical commit.", "Missing automatic recovery runtime evidence")
     require("windows_probe", "NATIVE AUTO REGISTER LOST RECEIPT RECOVERY ACCEPTANCE PASS", "Missing automatic recovery runtime evidence")
     require("release", "$output.Contains('NATIVE AUTO REGISTER LOST RECEIPT RECOVERY ACCEPTANCE PASS')", "Release must require automatic lost receipt recovery acceptance")
+    require("windows_probe", "automatic logout opens populated actual dashboard register", "Missing automatic logout privacy runtime evidence")
+    require("windows_probe", "automatic logout starts with real uncommitted bounded approval and no durable mutation", "Missing automatic logout privacy runtime evidence")
+    require("windows_probe", "automatic logout clears dashboard register rows counters and selection", "Missing automatic logout privacy runtime evidence")
+    require("windows_probe", "automatic logout clears approval identity dates and stale commands", "Missing automatic logout privacy runtime evidence")
+    require("windows_probe", "automatic logout independently verifies durable session revocation", "Missing automatic logout privacy runtime evidence")
+    require("windows_probe", "automatic logout stale calls cannot restore private data or approval", "Missing automatic logout privacy runtime evidence")
+    require("windows_probe", "automatic logout leaves all attendance history and receipts unchanged", "Missing automatic logout privacy runtime evidence")
+    require("windows_probe", "NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS", "Missing automatic logout privacy runtime evidence")
+    require("release", "$output.Contains('NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS')", "Release must require automatic register logout privacy acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -1864,6 +1873,15 @@ if __name__ == "__main__":
         ("windows_probe", "Synthetic lost response after durable canonical commit."),
         ("windows_probe", "NATIVE AUTO REGISTER LOST RECEIPT RECOVERY ACCEPTANCE PASS"),
         ("release", "$output.Contains('NATIVE AUTO REGISTER LOST RECEIPT RECOVERY ACCEPTANCE PASS')"),
+        ("windows_probe", "automatic logout opens populated actual dashboard register"),
+        ("windows_probe", "automatic logout starts with real uncommitted bounded approval and no durable mutation"),
+        ("windows_probe", "automatic logout clears dashboard register rows counters and selection"),
+        ("windows_probe", "automatic logout clears approval identity dates and stale commands"),
+        ("windows_probe", "automatic logout independently verifies durable session revocation"),
+        ("windows_probe", "automatic logout stale calls cannot restore private data or approval"),
+        ("windows_probe", "automatic logout leaves all attendance history and receipts unchanged"),
+        ("windows_probe", "NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS"),
+        ("release", "$output.Contains('NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
