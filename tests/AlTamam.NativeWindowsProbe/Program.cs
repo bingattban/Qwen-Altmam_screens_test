@@ -1602,6 +1602,7 @@ internal static class Program
                         bulkVm.Administration.IsDataConnected && !bulkVm.Administration.IsLoading &&
                         FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
                     await bulkVm.Administration.SelectSiteAsync("");
+                    await ProbeBulkInternalTransferAcceptanceAsync(presenter, bulkVm, db);
                     await RecordProbeOperatorActionAsync(bulkVm, "mixed roster archive batch");
                     await ProbeMixedRosterArchiveAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
                     await RecordProbeOperatorActionAsync(bulkVm, "archive role and session boundary");
@@ -4284,6 +4285,135 @@ internal static class Program
             window.UpdateLayout();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         }
+    }
+
+
+    // Run before archive role fixtures, using the three real UI-created people and
+    // their existing attendance. Keep the long movement/report partition unchanged.
+    private static async Task ProbeBulkInternalTransferAcceptanceAsync(ContentControl presenter,
+        NativeShellViewModel vm, AlTamamDbContext db)
+    {
+        const string source = "SITE-UNSPECIFIED", destinationName = "موقع النقل الجماعي الاختباري";
+        var admin = vm.Administration;
+        Require(admin.SelectedSiteId == "" && admin.Rows.Count == 3 &&
+            !admin.OpenBulkInternalTransferCommand.CanExecute(null) &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, admin.OpenBulkInternalTransferCommand)) is { IsEnabled: false },
+            "bulk transfer all-sites entry denied");
+        admin.OpenBulkInternalTransferCommand.Execute(null);
+        Require(!admin.BulkMovement.IsOpen, "bulk transfer direct all-sites entry denied");
+        await RecordProbeOperatorActionAsync(vm, "bulk internal transfer create destination");
+        ExecuteBoundButton(presenter, admin.OpenSiteCatalogCommand);
+        var catalog = admin.SiteCatalog;
+        await WaitForAsync(() => catalog.IsOpen && !catalog.IsBusy && catalog.CanRead);
+        ExecuteBoundButton(presenter, catalog.CreateCommand);
+        await WaitForAsync(() => catalog.IsCreating && FindVisible<TextBox>(presenter,
+            t => System.Windows.Automation.AutomationProperties.GetName(t) == "اسم الموقع الجديد") is not null);
+        EnterText(presenter, "اسم الموقع الجديد", destinationName);
+        ExecuteBoundButton(presenter, catalog.ReviewCommand);
+        Require(catalog.IsReviewing && catalog.CanConfirm, "bulk transfer destination catalogue review");
+        ExecuteBoundButton(presenter, catalog.ConfirmCommand);
+        await WaitForAsync(() => !catalog.IsBusy);
+        Require(catalog.Receipt is { Revision: 1 } && catalog.Receipt.Name == destinationName &&
+            !catalog.HasUnverifiedCommit, "bulk transfer destination canonical receipt");
+        string destination = catalog.Receipt!.SiteId;
+        ExecuteBoundButton(presenter, catalog.CloseCommand);
+        await WaitForAsync(() => !catalog.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
+            admin.Rows.Count == 3 && admin.SiteOptions.Any(x => x.SiteId == destination));
+        await RecordProbeOperatorActionAsync(vm, "bulk internal transfer explicit source");
+        await admin.SelectSiteAsync(source);
+        await WaitForAsync(() => admin.SelectedSiteId == source && admin.IsDataConnected && !admin.IsLoading &&
+            admin.Rows.Count == 3 && admin.OpenBulkInternalTransferCommand.CanExecute(null));
+        var selected = admin.Rows.Where(x => x.ServiceNumberA is "923451" or "923452").Select(x => x.PersonId)
+            .ToHashSet(StringComparer.Ordinal);
+        Require(selected.Count == 2, "bulk transfer fixture exact two prepared people");
+        long moves = await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long attendance = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
+        long revisions = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;");
+        ExecuteBoundButton(presenter, admin.OpenBulkInternalTransferCommand);
+        var bulk = admin.BulkMovement;
+        await WaitForAsync(() => bulk.IsOpen && FindVisible<DataGrid>(presenter, g =>
+            ReferenceEquals(g.ItemsSource, bulk.Options)) is not null);
+        var grid = FindVisible<DataGrid>(presenter, g => ReferenceEquals(g.ItemsSource, bulk.Options))!;
+        Require(grid.FlowDirection == FlowDirection.RightToLeft && grid.Items.Count == 3 &&
+            bulk.Options.Select(x => x.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(admin.Rows.Select(x => x.PersonId)) &&
+            bulk.SourceSiteId == source && bulk.SelectedCount == 0 && !bulk.CanPreview && !bulk.CanConfirm,
+            "bulk transfer actual RTL current-page options and no implicit selection");
+        var target = FindVisible<ComboBox>(presenter, c =>
+            System.Windows.Automation.AutomationProperties.GetName(c) == "موقع الوجهة للنقل الجماعي الداخلي")!;
+        Require(target is { IsEnabled: true } && bulk.SiteOptions.All(x => x.SiteId != source),
+            "bulk transfer excludes source from actual destination picker");
+        grid.SelectedItem = bulk.Options.Single(x => !selected.Contains(x.PersonId));
+        Require(bulk.SelectedCount == 0, "bulk transfer row highlight is not approval");
+        foreach (var option in bulk.Options.Where(x => selected.Contains(x.PersonId))) option.IsSelected = true;
+        bulk.DestinationSiteId = source;
+        Require(!bulk.CanPreview && !bulk.CanConfirm, "bulk transfer same-source destination rejected");
+        target.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, destination);
+        target.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+        Require(bulk.SelectedCount == 2 && bulk.DestinationSiteId == destination && bulk.CanPreview && !bulk.CanConfirm,
+            "bulk transfer exact selection and destination require preview");
+        ExecuteBoundButton(presenter, bulk.PreviewCommand);
+        await WaitForAsync(() => !bulk.IsBusy);
+        Require(bulk.Preview is { } first && first.Persons.Count == 2 &&
+            selected.SetEquals(first.Persons.Select(x => x.PersonId)) && first.Draft.SourceSiteId == source &&
+            first.Draft.DestinationSiteId == destination && !bulk.ReviewAcknowledged && !bulk.CanConfirm,
+            "bulk transfer canonical exact preview without consent: " + bulk.Error);
+        await WaitForAsync(() => FindVisible<CheckBox>(presenter, b =>
+            System.Windows.Automation.AutomationProperties.GetName(b) == "إقرار صريح بهوية جميع الأفراد المحددين والوجهة") is { IsEnabled: true });
+        var consent = FindVisible<CheckBox>(presenter, b =>
+            System.Windows.Automation.AutomationProperties.GetName(b) == "إقرار صريح بهوية جميع الأفراد المحددين والوجهة")!;
+        consent.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        consent.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        Require(bulk.ReviewAcknowledged && bulk.CanConfirm, "bulk transfer actual bound consent enables approval");
+        var changed = bulk.Options.First(x => x.IsSelected);
+        changed.IsSelected = false;
+        Require(!bulk.HasPreview && !bulk.ReviewAcknowledged && !bulk.CanConfirm &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == moves &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "bulk transfer selection change invalidates preview and consent without writes");
+        changed.IsSelected = true;
+        ExecuteBoundButton(presenter, bulk.PreviewCommand);
+        await WaitForAsync(() => !bulk.IsBusy);
+        Require(bulk.Preview is { } fresh && fresh.Persons.Count == 2 &&
+            selected.SetEquals(fresh.Persons.Select(x => x.PersonId)) &&
+            fresh.Draft.DestinationSiteId == destination && !bulk.ReviewAcknowledged && !bulk.CanConfirm,
+            "bulk transfer fresh exact batch requires fresh consent: " + bulk.Error);
+        await WaitForAsync(() => FindVisible<CheckBox>(presenter, b =>
+            System.Windows.Automation.AutomationProperties.GetName(b) == "إقرار صريح بهوية جميع الأفراد المحددين والوجهة") is { IsEnabled: true });
+        consent = FindVisible<CheckBox>(presenter, b =>
+            System.Windows.Automation.AutomationProperties.GetName(b) == "إقرار صريح بهوية جميع الأفراد المحددين والوجهة")!;
+        consent.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        consent.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        Require(bulk.CanConfirm, "bulk transfer fresh reviewed batch ready");
+        ExecuteBoundButton(presenter, bulk.ConfirmCommand);
+        await WaitForAsync(() => !bulk.IsBusy);
+        Require(bulk.Receipt is { Count: 2 } receipt && receipt.DestinationName == destinationName &&
+            !bulk.HasUnverifiedCommit && !bulk.CanConfirm,
+            "bulk transfer one verified two-person receipt: " + bulk.Error);
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == moves + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE SiteIdAtEffectiveDate='SITE-UNSPECIFIED' AND StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements m JOIN Persons p ON p.PersonId=m.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND m.MovementType=1 AND m.SourceSiteId='SITE-UNSPECIFIED' AND m.DestinationSiteId=(SELECT SiteId FROM Sites WHERE VisibleName='موقع النقل الجماعي الاختباري');") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.ValidToLocalDate IS NULL AND a.SiteId=(SELECT SiteId FROM Sites WHERE VisibleName='موقع النقل الجماعي الاختباري');") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.ValidToLocalDate IS NULL AND a.SiteId='SITE-UNSPECIFIED';") == 1,
+            "bulk transfer durable exact two movements one receipt and preserved attendance and excluded assignment");
+        ExecuteBoundButton(presenter, bulk.CloseCommand);
+        await WaitForAsync(() => !bulk.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
+            admin.Rows.Count == 1 && admin.Rows[0].ServiceNumberA == "923453");
+        Require(bulk.Options.Count == 0 && bulk.Preview is null && bulk.Receipt is null &&
+            bulk.SelectedCount == 0 && !bulk.ReviewAcknowledged && !bulk.CanConfirm,
+            "bulk transfer close scrubs approved identities");
+        await admin.SelectSiteAsync(destination);
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 2 &&
+            selected.SetEquals(admin.Rows.Select(x => x.PersonId)));
+        await admin.SelectSiteAsync("");
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 3);
+        Console.WriteLine("NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS");
     }
 
     // A previous business day exists only in this isolated encrypted fixture.
