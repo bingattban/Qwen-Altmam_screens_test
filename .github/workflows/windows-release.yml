@@ -523,7 +523,7 @@ jobs:
       fail-fast: false
       matrix:
         runtime: [win-x86, win-x64]
-        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage]
+        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles]
     env:
       RUNTIME: ${{ matrix.runtime }}
       NATIVE_SCENARIO: ${{ matrix.scenario }}
@@ -778,8 +778,6 @@ jobs:
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified') -or
                   -not $output.Contains('NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS') -or
-                  -not $output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS') -or
-                  -not $output.Contains('NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified') -or
                   -not $output.Contains('NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS') -or
@@ -819,6 +817,31 @@ jobs:
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: multi-page group selection and exact Excel approval verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified')) {
                 throw "Native isolated return probe failed: $errors"
+              }
+            }
+            elseif ($env:NATIVE_SCENARIO -eq 'archive-roles') {
+              # Isolated fixture on each architecture; no cumulative movement/report timeout.
+              $stdout = Join-Path $probe 'archive-roles.stdout.txt'
+              $stderr = Join-Path $probe 'archive-roles.stderr.txt'
+              $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--archive-roles' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (-not $process.WaitForExit(900000)) {
+                try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+                finally {
+                  foreach ($log in @($stdout, $stderr)) {
+                    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
+                  }
+                }
+                throw 'Native isolated archive roles probe timed out after 900 seconds'
+              }
+              $output = Get-Content -LiteralPath $stdout -Raw
+              $errors = Get-Content -LiteralPath $stderr -Raw
+              Write-Host $output
+              if ($process.ExitCode -ne 0 -or -not $output -or
+                  -not $output.Contains('NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries') -or
+                  -not $output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS')) {
+                throw "Native isolated archive roles probe failed: $errors"
               }
             }
             else { throw 'Unknown native acceptance scenario' }
