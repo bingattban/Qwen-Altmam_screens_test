@@ -141,7 +141,7 @@
         "tests/AlTamam.UnitTests/NativeRosterRemovalCommitPhase12Tests.cs",
         "tests/AlTamam.Tests/Bridge/Section02RosterLifecycleTests.cs"
       ],
-      "note": "Native explicit current-page archive selection, canonical preview, identity and account-suspension acknowledgement and atomic archive commit; exact per-member revisions and receipt, no automatic retry or hard deletion. Distinct from separation. Primary x86/x64 runtime same-day blocker preview, acknowledgment and cancel passed Phase 12C.1. Phase 12C.2 movements x86/x64 eligible archive, linked account suspension and durable session revocation passed. Phase 12C.3 target historical attendance snapshot preservation and canonical login rejection passed on x86/x64. Phase 12C.4 mixed blocked and successful two-member archive, fresh preview and atomic receipt passed x86/x64. Phase 12C.5 real supervisor login, rejected direct archive calls, forged-role denial and revoked founder approval rejection passed x86/x64. Phase 12C.6 real ordinary administrator login, fresh reviewed archive, prior founder approval rejection and isolated archive-roles passed x86/x64. Phase 12C.7 adds actual WPF RTL arranged-control bounds at 1200x760 and 1024x720, Arabic column headers and bound acknowledgement/confirmation states (CI pending); physical visual acceptance remains outstanding. Source-level candidate only.",
+      "note": "Native explicit current-page archive selection, canonical preview, identity and account-suspension acknowledgement and atomic archive commit; exact per-member revisions and receipt, no automatic retry or hard deletion. Distinct from separation. Primary x86/x64 runtime same-day blocker preview, acknowledgment and cancel passed Phase 12C.1. Phase 12C.2 movements x86/x64 eligible archive, linked account suspension and durable session revocation passed. Phase 12C.3 target historical attendance snapshot preservation and canonical login rejection passed on x86/x64. Phase 12C.4 mixed blocked and successful two-member archive, fresh preview and atomic receipt passed x86/x64. Phase 12C.5 real supervisor login, rejected direct archive calls, forged-role denial and revoked founder approval rejection passed x86/x64. Phase 12C.6 real ordinary administrator login, fresh reviewed archive, prior founder approval rejection and isolated archive-roles passed x86/x64. Phase 12C.7 actual WPF RTL arranged-control bounds at 1200x760 and 1024x720, Arabic column headers and bound acknowledgement/confirmation states passed x86/x64; physical visual acceptance remains outstanding. Source-level candidate only.",
       "functionalParityVerified": false
     },
     {
@@ -153,7 +153,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeBulkInternalTransferView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeBulkExternalTransferView.xaml"
       ],
-      "note": "Single/bulk reviewed transfers; check legacy entry/confirmation paths.",
+      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy (CI pending). Bulk and full physical route/visual parity remain outstanding.",
       "functionalParityVerified": false
     },
     {
@@ -165,7 +165,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeBulkInternalTransferView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeBulkExternalTransferView.xaml"
       ],
-      "note": "Single/bulk reviewed transfers; check legacy entry/confirmation paths.",
+      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy (CI pending). Bulk and full physical route/visual parity remain outstanding.",
       "functionalParityVerified": false
     },
     {
@@ -177,7 +177,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeBulkInternalTransferView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeBulkExternalTransferView.xaml"
       ],
-      "note": "Single/bulk reviewed transfers; check legacy entry/confirmation paths.",
+      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy (CI pending). Bulk and full physical route/visual parity remain outstanding.",
       "functionalParityVerified": false
     },
     {
@@ -189,7 +189,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeBulkInternalTransferView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeBulkExternalTransferView.xaml"
       ],
-      "note": "Single/bulk reviewed transfers; check legacy entry/confirmation paths.",
+      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy (CI pending). Bulk and full physical route/visual parity remain outstanding.",
       "functionalParityVerified": false
     },
     {
@@ -201,7 +201,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeBulkInternalTransferView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeBulkExternalTransferView.xaml"
       ],
-      "note": "Single/bulk reviewed transfers; check legacy entry/confirmation paths.",
+      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy (CI pending). Bulk and full physical route/visual parity remain outstanding.",
       "functionalParityVerified": false
     },
     {
