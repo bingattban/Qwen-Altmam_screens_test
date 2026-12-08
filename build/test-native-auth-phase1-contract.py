@@ -426,6 +426,43 @@ def check(files: dict[str, str]) -> list[str]:
         require("release", marker, "Release must require bulk runtime marker")
     if files["release"].find("-ArgumentList '--bulk'") < files["release"].find("Missing native attendance runtime evidence:"):
         problems.append("Bulk scenario branch must retain existing primary evidence checks")
+    # The external-batch and archive-roles partitions return before the
+    # shared reports/movements path. Never treat their independent logout
+    # as the end of the reports/movements acceptance sequence.
+    external_start = probe.find("if (externalBatchOnly)")
+    archive_start = probe.find("if (archiveRolesOnly)")
+    reports_start = probe.find("if (!movementsOnly)")
+    reports_logout = -1
+    if not 0 <= external_start < archive_start < reports_start:
+        problems.append("Native independent partitions must precede shared reports")
+    else:
+        external_leg = probe[external_start:archive_start]
+        archive_leg = probe[archive_start:reports_start]
+        external_tokens = (
+            "await ProbeBulkExternalTransferAcceptanceAsync(presenter, bulkVm, db, services, backend.LastIssued!);",
+            "await bulkVm.LogoutAsync();",
+            "external batch partition durable founder logout and scrubbed attendance",
+            "return;",
+        )
+        external_positions = [external_leg.find(token) for token in external_tokens]
+        if min(external_positions) < 0 or external_positions != sorted(external_positions):
+            problems.append("External batch must verify its own logout and return before reports")
+        archive_tokens = (
+            "await ProbeBulkInternalTransferAcceptanceAsync(presenter, bulkVm, db);",
+            "await ProbeArchiveRoleSessionAsync(presenter, bulkVm, db, services, backend, operations);",
+            "archive partition three durable logouts and scrubbed attendance",
+            "return;",
+        )
+        archive_positions = [archive_leg.find(token) for token in archive_tokens]
+        if min(archive_positions) < 0 or archive_positions != sorted(archive_positions):
+            problems.append("Archive roles must verify its own logout and return before reports")
+        # End at the common logout readback, not an unrelated method later in
+        # the source. The first logout within this path must follow all reports.
+        reports_end = probe.find("bulk logout scrubs selection and revokes durable session", reports_start)
+        if reports_end > reports_start:
+            reports_logout = probe.find("await bulkVm.LogoutAsync();", reports_start, reports_end)
+        if reports_logout < 0:
+            problems.append("Shared reports path requires its own durable logout")
     bulk_tokens = (
         "group initial preview writes no attendance or audit",
         "group initial exactly two records and audits",
@@ -435,7 +472,7 @@ def check(files: dict[str, str]) -> list[str]:
         "await bulkVm.LogoutAsync();",
         "bulk logout scrubs selection and revokes durable session",
     )
-    bulk_positions = [probe.find(token) for token in bulk_tokens]
+    bulk_positions = [reports_logout if token == "await bulkVm.LogoutAsync();" else probe.find(token) for token in bulk_tokens]
     if min(bulk_positions)<0 or bulk_positions!=sorted(bulk_positions):
         problems.append("Bulk initial, mixed rejection, revision and logout ordering violated")
     for token in (
@@ -456,7 +493,7 @@ def check(files: dict[str, str]) -> list[str]:
     ):
         require("windows_probe", token, "Monthly Excel runtime evidence removed: "+token)
     export=probe.find("await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);")
-    if not probe.find("group roster readback retains exact selected identities")<export<probe.find("await bulkVm.LogoutAsync();"):
+    if not probe.find("group roster readback retains exact selected identities")<export<reports_logout:
         problems.append("Excel acceptance must follow verified bulk roster and precede logout")
     marker="NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified"
     require("windows_probe", marker, "Missing monthly Excel runtime marker")
@@ -479,7 +516,7 @@ def check(files: dict[str, str]) -> list[str]:
     ):
         require("windows_probe", token, "Individual Excel evidence removed: "+token)
     individual=probe.find("await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);")
-    if not export<individual<probe.find("await bulkVm.LogoutAsync();"):
+    if not export<individual<reports_logout:
         problems.append("Individual export must follow monthly export and precede durable logout")
     marker="NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified"
     require("windows_probe", marker, "Missing individual Excel runtime marker")
@@ -634,7 +671,7 @@ def check(files: dict[str, str]) -> list[str]:
         require("windows_probe", token, "Group Excel evidence removed: "+token)
     require("group_view", "عند إتاحة التنقل بين الصفحات، أضف المحددين صراحة من كل صفحة؛ الحد الأقصى 100 فرد.", "Group picker instructions must describe explicit cross-page approval")
     group_export=probe.find("await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);")
-    if not individual<group_export<probe.find("await bulkVm.LogoutAsync();"):
+    if not individual<group_export<reports_logout:
         problems.append("Group export must follow individual export and precede durable logout")
     marker="NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified"
     require("windows_probe", marker, "Missing group Excel runtime marker")
@@ -654,19 +691,19 @@ def check(files: dict[str, str]) -> list[str]:
         if "_catalogueLoaded = false;" not in handler or "_ = RefreshAsync();" not in handler or handler.index("_catalogueLoaded = false;")>handler.index("_ = RefreshAsync();"):
             problems.append("Verified site mutation must invalidate cached catalogue before directory refresh")
     cross_site=probe.find("await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);")
-    if not group_export<cross_site<probe.find("await bulkVm.LogoutAsync();"):
+    if not group_export<cross_site<reports_logout:
         problems.append("Cross-site scenario must follow original group acceptance and precede logout")
     marker="NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified"
     require("windows_probe", marker, "Missing populated cross-site runtime marker")
     require("release", marker, "Release must require populated cross-site runtime marker")
     movement_probe=probe.find("await ProbeGroupMovementAsync(presenter, bulkVm, db, outputFolder);")
-    if not cross_site<movement_probe<probe.find("await bulkVm.LogoutAsync();"):
+    if not cross_site<movement_probe<reports_logout:
         problems.append("Populated movement must follow cross-site acceptance and precede logout")
     marker="NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified"
     require("windows_probe", marker, "Missing populated movement runtime marker")
     require("release", marker, "Release must require populated movement runtime marker")
     external_probe=probe.find("await ProbeGroupExternalMovementAsync(presenter, bulkVm, db, outputFolder);")
-    if not movement_probe<external_probe<probe.find("await bulkVm.LogoutAsync();"):
+    if not movement_probe<external_probe<reports_logout:
         problems.append("External movement must follow internal movement acceptance and precede logout")
     marker="NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified"
     require("windows_probe", marker, "Missing populated external movement runtime marker")
@@ -681,7 +718,7 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", marker, "Missing historical group date boundary runtime marker")
     require("release", marker, "Release must require historical group date boundary runtime marker")
     separation_probe=probe.find("await ProbeGroupSeparationAsync(presenter, bulkVm, db, outputFolder);")
-    if not external_probe<separation_probe<probe.find("await bulkVm.LogoutAsync();"):
+    if not external_probe<separation_probe<reports_logout:
         problems.append("Separation must follow external movement and precede logout")
     marker="NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified"
     require("windows_probe", marker, "Missing populated separation runtime marker")
@@ -2367,6 +2404,20 @@ if __name__ == "__main__":
         changed=files.copy()
         changed[key]=changed[key].replace(term,"INTENTIONALLY_REMOVED")
         assert check(changed),f"Negative-path regression was bypassed for {key}: {term}"
+    # An early logout in the shared path must fail even when the isolated
+    # branch has a valid logout. Each isolated branch must exit explicitly.
+    for before, after in (
+        ("await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);",
+         "await bulkVm.LogoutAsync();\n                    await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);"),
+        ('"external batch partition durable founder logout and scrubbed attendance");\n                    return;',
+         '"external batch partition durable founder logout and scrubbed attendance");'),
+        ('"archive partition three durable logouts and scrubbed attendance");\n                    return;',
+         '"archive partition three durable logouts and scrubbed attendance");'),
+    ):
+        changed = files.copy()
+        changed["windows_probe"] = changed["windows_probe"].replace(before, after, 1)
+        assert changed["windows_probe"] != files["windows_probe"], "Missing partition ordering mutation target: " + before
+        assert check(changed), "Native partition ordering regression was bypassed: " + before
     # Negative mutations specific to job vs cleanup semantics. The cleanup
     # exemption must never extend to a build or upload step.
     for before, after in (
