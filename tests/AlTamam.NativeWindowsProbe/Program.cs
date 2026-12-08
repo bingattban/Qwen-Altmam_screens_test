@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, archiveRolesOnly: true);
                     Console.WriteLine("NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--external-batch" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, externalBatchOnly: true);
+                    Console.WriteLine("NATIVE EXTERNAL BATCH PROBE PASS: independent encrypted transfer and account lifecycle");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--bulk-all" }, StringComparer.Ordinal))
                 {
                     // Optional connected end-to-end regression, never a substitute
@@ -1436,7 +1441,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1591,6 +1596,25 @@ internal static class Program
                     daily.Rows.Count == 3 && daily.Rows.Count(row => row.IsUnprepared) == 1);
                 Require(daily.Rows.Where(row => !row.IsUnprepared).Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(selectedIds),
                     "group roster readback retains exact selected identities");
+                if (externalBatchOnly)
+                {
+                    await RecordProbeOperatorActionAsync(bulkVm, "external batch partition open administration");
+                    Require(bulkVm.NavigateCommand.CanExecute(NativeScreen.Administration), "external batch administration authorized");
+                    bulkVm.NavigateCommand.Execute(NativeScreen.Administration);
+                    await WaitForAsync(() => ReferenceEquals(presenter.Content, bulkVm.Administration) &&
+                        bulkVm.Administration.IsDataConnected && !bulkVm.Administration.IsLoading &&
+                        FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+                    await bulkVm.Administration.SelectSiteAsync("");
+                    await ProbeBulkExternalTransferAcceptanceAsync(presenter, bulkVm, db, services, backend.LastIssued!);
+                    await bulkVm.LogoutAsync();
+                    Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
+                        daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
+                        await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        "external batch partition durable founder logout and scrubbed attendance");
+                    return;
+                }
                 if (archiveRolesOnly)
                 {
                     // Keep the real UI-created identities and historical attendance, but isolate the
@@ -4414,6 +4438,166 @@ internal static class Program
         await admin.SelectSiteAsync("");
         await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 3);
         Console.WriteLine("NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS");
+    }
+
+
+    // Independent disposable SQLCipher fixture: canonical founder session and real
+    // attendance; linked account/session rows are synthetic, not concurrent sign-ins.
+    private static async Task ProbeBulkExternalTransferAcceptanceAsync(ContentControl presenter,
+        NativeShellViewModel vm, AlTamamDbContext db, BridgeSharedServices services, NativeIdentity actor)
+    {
+        const string source = "SITE-UNSPECIFIED", destination = "جهة النقل الجماعي الخارجي الاختبارية";
+        var admin = vm.Administration;
+        Require(admin.SelectedSiteId == "" && admin.Rows.Count == 3 &&
+            !admin.OpenBulkExternalTransferCommand.CanExecute(null) &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, admin.OpenBulkExternalTransferCommand)) is { IsEnabled: false },
+            "external batch all-sites actual entry denied");
+        admin.OpenBulkExternalTransferCommand.Execute(null);
+        Require(!admin.BulkExternalMovement.IsOpen, "external batch direct all-sites entry denied");
+        await RecordProbeOperatorActionAsync(vm, "external batch explicit source");
+        await admin.SelectSiteAsync(source);
+        await WaitForAsync(() => admin.SelectedSiteId == source && admin.IsDataConnected && !admin.IsLoading &&
+            admin.Rows.Count == 3 && admin.OpenBulkExternalTransferCommand.CanExecute(null));
+        var selected = admin.Rows.Where(x => x.ServiceNumberA is "923451" or "923452").Select(x => x.PersonId)
+            .ToHashSet(StringComparer.Ordinal);
+        Require(selected.Count == 2, "external batch exact two prepared identities");
+        var nonces = new List<string>();
+        var now = DateTimeOffset.UtcNow;
+        var (hash, salt) = AlTamam.Infrastructure.Security.PasswordSecurity.HashPassword(
+            "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12)));
+        using (var connection = db.CreateOpenConnection())
+        using (var transaction = connection.BeginTransaction())
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO Users(UserId,LinkedPersonId,Username,NormalizedUsername,Role,
+                    CredentialHash,PasswordSalt,RequiresFirstRunSetup,ActiveFlag,FailedLoginCount,
+                    CreatedByUserId,CreatedByDisplaySnapshot,CreatedAtUtc,RowVersion)
+                VALUES($account,$person,$username,$username,3,$hash,$salt,0,1,0,$actor,$display,$now,1);
+                INSERT INTO UserSessions(SessionNonce,UserId,Role,IssuedAtUtc,ExpiresAtUtc,RevokedFlag)
+                SELECT $nonce,$account,3,$now,$expires,0 WHERE $selected=1;
+                """;
+            command.Parameters.AddWithValue("$account", "");
+            command.Parameters.AddWithValue("$person", "");
+            command.Parameters.AddWithValue("$username", "");
+            command.Parameters.AddWithValue("$nonce", "");
+            command.Parameters.AddWithValue("$selected", 0);
+            command.Parameters.AddWithValue("$hash", hash);
+            command.Parameters.AddWithValue("$salt", salt);
+            command.Parameters.AddWithValue("$actor", actor.UserId);
+            command.Parameters.AddWithValue("$display", actor.Username);
+            command.Parameters.AddWithValue("$now", now.ToString("O", CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue("$expires", now.AddMinutes(10).ToString("O", CultureInfo.InvariantCulture));
+            foreach (var row in admin.Rows)
+            {
+                bool included = selected.Contains(row.PersonId);
+                string nonce = Guid.NewGuid().ToString("N");
+                command.Parameters["$account"].Value = "USR-EXTERNAL-BATCH-" + row.ServiceNumberA;
+                command.Parameters["$person"].Value = row.PersonId;
+                command.Parameters["$username"].Value = "external-batch-" + row.ServiceNumberA;
+                command.Parameters["$nonce"].Value = nonce;
+                command.Parameters["$selected"].Value = included ? 1 : 0;
+                await command.ExecuteNonQueryAsync();
+                if (included) nonces.Add(nonce);
+            }
+            transaction.Commit();
+        }
+        Require(nonces.Count == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Users WHERE UserId LIKE 'USR-EXTERNAL-BATCH-%' AND ActiveFlag=1 AND RowVersion=1;") == 3,
+            "external batch seeded three active linked accounts and two sessions");
+        foreach (string nonce in nonces)
+            Require(await services.ResolveSessionAsync(nonce) is not null, "external batch linked session resolves before transfer");
+        long moves = await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long attendance = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
+        long revisions = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;");
+        ExecuteBoundButton(presenter, admin.OpenBulkExternalTransferCommand);
+        var bulk = admin.BulkExternalMovement;
+        await WaitForAsync(() => bulk.IsOpen && FindVisible<DataGrid>(presenter, g =>
+            ReferenceEquals(g.ItemsSource, bulk.Options)) is not null);
+        var grid = FindVisible<DataGrid>(presenter, g => ReferenceEquals(g.ItemsSource, bulk.Options))!;
+        Require(grid.FlowDirection == FlowDirection.RightToLeft && grid.Items.Count == 3 &&
+            bulk.Options.Select(x => x.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(admin.Rows.Select(x => x.PersonId)) &&
+            bulk.SourceSiteId == source && bulk.SelectedCount == 0 && !bulk.CanPreview && !bulk.CanConfirm,
+            "external batch actual RTL current-page selection starts empty");
+        grid.SelectedItem = bulk.Options.Single(x => !selected.Contains(x.PersonId));
+        Require(bulk.SelectedCount == 0, "external batch highlighting is not consent");
+        foreach (var option in bulk.Options.Where(x => selected.Contains(x.PersonId))) option.IsSelected = true;
+        EnterText(presenter, "اسم الجهة الخارجية المعتمدة", "أ");
+        Require(!bulk.CanPreview && !bulk.CanConfirm, "external batch rejects short destination");
+        EnterText(presenter, "اسم الجهة الخارجية المعتمدة", destination);
+        Require(bulk.SelectedCount == 2 && bulk.CanPreview && !bulk.CanConfirm, "external batch exact selection needs preview");
+        ExecuteBoundButton(presenter, bulk.PreviewCommand);
+        await WaitForAsync(() => !bulk.IsBusy);
+        Require(bulk.Preview is { IsExternal: true } first && first.Persons.Count == 2 &&
+            selected.SetEquals(first.Persons.Select(x => x.PersonId)) && first.Draft.SourceSiteId == source &&
+            first.DestinationName == destination && !bulk.IdentityReviewed &&
+            !bulk.AccountSuspensionAcknowledged && !bulk.CanConfirm, "external batch canonical exact preview without approval: " + bulk.Error);
+        async Task AcknowledgeBothAsync()
+        {
+            await WaitForAsync(() => FindVisible<CheckBox>(presenter, b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == "أؤكد هويات الأفراد والجهة الخارجية") is { IsEnabled: true });
+            var identity = FindVisible<CheckBox>(presenter, b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == "أؤكد هويات الأفراد والجهة الخارجية")!;
+            var account = FindVisible<CheckBox>(presenter, b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == "أفهم تعليق حسابات الأفراد وإلغاء جلساتهم")!;
+            identity.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+            identity.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+            Require(bulk.IdentityReviewed && !bulk.CanConfirm, "external batch identity consent alone insufficient");
+            account.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+            account.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+            Require(bulk.AccountSuspensionAcknowledged && bulk.CanConfirm, "external batch actual dual consent enables confirmation");
+        }
+        await AcknowledgeBothAsync();
+        EnterText(presenter, "اسم الجهة الخارجية المعتمدة", destination + " أخرى");
+        Require(!bulk.HasPreview && !bulk.IdentityReviewed && !bulk.AccountSuspensionAcknowledged && !bulk.CanConfirm &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == moves &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Users WHERE UserId LIKE 'USR-EXTERNAL-BATCH-%' AND ActiveFlag=1;") == 3,
+            "external batch destination change invalidates both consents without writes");
+        EnterText(presenter, "اسم الجهة الخارجية المعتمدة", destination);
+        ExecuteBoundButton(presenter, bulk.PreviewCommand);
+        await WaitForAsync(() => !bulk.IsBusy);
+        Require(bulk.Preview is { IsExternal: true } fresh && fresh.Persons.Count == 2 &&
+            selected.SetEquals(fresh.Persons.Select(x => x.PersonId)) && fresh.DestinationName == destination &&
+            !bulk.IdentityReviewed && !bulk.AccountSuspensionAcknowledged && !bulk.CanConfirm,
+            "external batch fresh exact preview needs both consents: " + bulk.Error);
+        await AcknowledgeBothAsync();
+        await RecordProbeOperatorActionAsync(vm, "external batch canonical commit");
+        ExecuteBoundButton(presenter, bulk.ConfirmCommand);
+        await WaitForAsync(() => !bulk.IsBusy);
+        Require(bulk.Receipt is { Count: 2, IsExternal: true } receipt && receipt.DestinationName == destination &&
+            !bulk.HasUnverifiedCommit && !bulk.CanConfirm, "external batch verified single two-person receipt: " + bulk.Error);
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == moves + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 4 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='TRANSFER_EXTERNAL';") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND';") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA IN ('923451','923452') AND ActiveFlag=0 AND OrganizationalStatus=2;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements m JOIN Persons p ON p.PersonId=m.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND m.MovementType=2 AND m.SourceSiteId='SITE-UNSPECIFIED' AND m.DestinationSiteId IS NULL AND m.DestinationExternalName='جهة النقل الجماعي الخارجي الاختبارية';") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.ValidToLocalDate IS NULL;") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Users WHERE UserId IN ('USR-EXTERNAL-BATCH-923451','USR-EXTERNAL-BATCH-923452') AND ActiveFlag=0 AND RowVersion=2;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE UserId IN ('USR-EXTERNAL-BATCH-923451','USR-EXTERNAL-BATCH-923452') AND RevokedFlag=1;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Users WHERE UserId='USR-EXTERNAL-BATCH-923453' AND ActiveFlag=1 AND RowVersion=1;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons p JOIN PersonAssignments a ON a.PersonId=p.PersonId WHERE p.CurrentServiceNumberA='923453' AND p.ActiveFlag=1 AND p.OrganizationalStatus=1 AND a.ValidToLocalDate IS NULL AND a.SiteId='SITE-UNSPECIFIED';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE SiteIdAtEffectiveDate='SITE-UNSPECIFIED' AND StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2,
+            "external batch atomic durable transfers and account suspensions preserve attendance and excluded person");
+        foreach (string nonce in nonces)
+            Require(await services.ResolveSessionAsync(nonce) is null, "external batch linked session no longer resolves");
+        Require(await services.ResolveSessionAsync(actor.SessionNonce) is not null && vm.IsAuthenticated,
+            "external batch founder session unaffected");
+        ExecuteBoundButton(presenter, bulk.CloseCommand);
+        await WaitForAsync(() => !bulk.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
+            admin.Rows.Count == 1 && admin.Rows[0].ServiceNumberA == "923453");
+        Require(bulk.Options.Count == 0 && bulk.Preview is null && bulk.Receipt is null &&
+            bulk.SelectedCount == 0 && !bulk.IdentityReviewed && !bulk.AccountSuspensionAcknowledged && !bulk.CanConfirm,
+            "external batch close scrubs approval and active roster reconciles exclusion");
+        Console.WriteLine("NATIVE BULK EXTERNAL TRANSFER ATOMIC ACCEPTANCE PASS");
     }
 
     // A previous business day exists only in this isolated encrypted fixture.
