@@ -4128,10 +4128,20 @@ internal static class Program
             fresh.Candidates.Count == 1 && fresh.Candidates[0].Member.PersonId == target &&
             !removal.CanConfirm, "ordinary archive fresh canonical session-bound preview");
         var token = removal.Preview!.PreviewToken;
-        removal.IdentityReviewed = true;
-        Require(!removal.CanConfirm, "ordinary archive single acknowledgement insufficient");
-        removal.AccountSuspensionAcknowledged = true;
-        Require(removal.CanConfirm, "ordinary archive fresh dual approval authorizes commit");
+        await ProbeArchiveReviewLayoutAsync(presenter, removal);
+        var identity = FindVisible<CheckBox>(presenter, b => Equals(b.Content, "راجعت هويات الأفراد المحددين وأثر الأرشفة"));
+        var account = FindVisible<CheckBox>(presenter, b => Equals(b.Content, "أقر بتعليق الحسابات المرتبطة بالأفراد"));
+        Require(identity is { IsEnabled: true } && account is { IsEnabled: true }, "archive visual actual acknowledgement controls");
+        identity!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        identity.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        Require(removal.IdentityReviewed && !removal.CanConfirm, "ordinary archive single acknowledgement insufficient");
+        account!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        account.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        Require(removal.AccountSuspensionAcknowledged && removal.CanConfirm, "ordinary archive fresh dual approval authorizes commit");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, removal.ConfirmCommand)) is { IsEnabled: true },
+            "archive visual actual confirmation enabled only after both acknowledgements");
+        Console.WriteLine("NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS");
         ExecuteBoundButton(presenter, removal.ConfirmCommand);
         await WaitForAsync(() => !removal.IsBusy);
         Require(removal.Receipt is { } receipt && receipt.PreviewToken == token && receipt.BusinessDate == today &&
@@ -4160,6 +4170,63 @@ internal static class Program
             !removal.IsOpen && removal.Options.Count == 0 && removal.Receipt is null,
             "ordinary archive logout revokes session and clears evidence");
         Console.WriteLine("NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS");
+    }
+
+
+    // Actual arranged WPF review controls, not a screenshot or physical-machine UAT.
+    private static async Task ProbeArchiveReviewLayoutAsync(ContentControl presenter, NativeRosterRemovalViewModel removal)
+    {
+        var window = Window.GetWindow(presenter) ?? throw new InvalidDataException("Archive review window missing.");
+        double originalWidth = window.Width, originalHeight = window.Height;
+        bool WithinPresenter(FrameworkElement control)
+        {
+            if (!control.IsLoaded || !control.IsVisible || control.ActualWidth <= 0 || control.ActualHeight <= 0)
+                return false;
+            Rect bounds = control.TransformToAncestor(presenter).TransformBounds(
+                new Rect(0, 0, control.ActualWidth, control.ActualHeight));
+            return bounds.Left >= -1 && bounds.Top >= -1 &&
+                bounds.Right <= presenter.ActualWidth + 1 && bounds.Bottom <= presenter.ActualHeight + 1;
+        }
+        try
+        {
+            foreach (var size in new[] { (Width: 1200d, Height: 760d), (Width: 1024d, Height: 720d) })
+            {
+                window.Width = size.Width;
+                window.Height = size.Height;
+                window.UpdateLayout();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var options = FindVisible<DataGrid>(presenter, g => ReferenceEquals(g.ItemsSource, removal.Options));
+                var candidates = FindVisible<DataGrid>(presenter, g => ReferenceEquals(g.ItemsSource, removal.Candidates));
+                var reason = FindVisible<TextBox>(presenter, t => ReferenceEquals(t.DataContext, removal) &&
+                    t.GetBindingExpression(TextBox.TextProperty) is not null);
+                var identity = FindVisible<CheckBox>(presenter, b => Equals(b.Content, "راجعت هويات الأفراد المحددين وأثر الأرشفة"));
+                var account = FindVisible<CheckBox>(presenter, b => Equals(b.Content, "أقر بتعليق الحسابات المرتبطة بالأفراد"));
+                var preview = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, removal.PreviewCommand));
+                var confirm = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, removal.ConfirmCommand));
+                var close = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, removal.CloseCommand));
+                Require(options is not null && candidates is not null && reason is not null && identity is not null &&
+                    account is not null && preview is not null && confirm is not null && close is not null,
+                    "archive visual all review controls realized");
+                FrameworkElement[] controls = [options!, candidates!, reason!, identity!, account!, preview!, confirm!, close!];
+                Require(controls.All(c => c.FlowDirection == FlowDirection.RightToLeft && WithinPresenter(c)),
+                    "archive visual RTL controls fit arranged presenter at " + size.Width + "x" + size.Height);
+                Require(options!.Items.Count == 1 && candidates!.Items.Count == 1 && candidates.IsReadOnly &&
+                    options.Columns.Select(c => c.Header?.ToString()).SequenceEqual(new[] { "اختيار", "الرقم (ع)", "الرتبة", "الاسم" }) &&
+                    candidates.Columns.Select(c => c.Header?.ToString()).SequenceEqual(new[] { "الاسم", "الموقع", "أيام التحضير", "مانع الأرشفة" }),
+                    "archive visual exact Arabic selection and review column headers");
+                Require(reason!.IsEnabled && reason.MaxLength == 1000 && identity!.IsEnabled && account!.IsEnabled &&
+                    identity.IsChecked == false && account.IsChecked == false && preview!.IsEnabled && close!.IsEnabled &&
+                    !confirm!.IsEnabled && !removal.CanConfirm && removal.HasPreview,
+                    "archive visual resize preserves fresh preview and disabled confirmation");
+            }
+        }
+        finally
+        {
+            window.Width = originalWidth;
+            window.Height = originalHeight;
+            window.UpdateLayout();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        }
     }
 
     // A previous business day exists only in this isolated encrypted fixture.
