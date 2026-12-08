@@ -992,7 +992,7 @@ def check(files: dict[str, str]) -> list[str]:
         problems.append("Independent native scenarios require fail-fast false and bounded jobs")
     for scenario, argument, bound, markers in (
         ("bulk", "--bulk", 1200000, ("NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout",)),
-        ("archive-roles", "--archive-roles", 900000, ("$output.Contains(\'NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS\')")),
+        ("archive-roles", "--archive-roles", 900000, ("$output.Contains(\'NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS\')")),
         ("crash-individual", "--export-crash-individual", 360000, ("NATIVE INDIVIDUAL HOLDER PROBE PASS",)),
         ("crash-group", "--export-crash-group", 360000, ("NATIVE GROUP HOLDER PROBE PASS",)),
         ("mixed-audited", "--export-mixed-lease", 120000, ("NATIVE MIXED LEASE PASS: parent=32 holder=64", "NATIVE MIXED LEASE PASS: parent=64 holder=32", "$output.Contains($mixedMarker)")),
@@ -1359,9 +1359,19 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "ordinary archive reconciles archived roster and denies repeat", "Missing mixed archive runtime evidence")
     require("windows_probe", "ordinary archive logout revokes session and clears evidence", "Missing mixed archive runtime evidence")
     require("windows_probe", "NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive visual all review controls realized", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive visual RTL controls fit arranged presenter at ", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive visual exact Arabic selection and review column headers", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive visual resize preserves fresh preview and disabled confirmation", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive visual actual acknowledgement controls", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive visual actual confirmation enabled only after both acknowledgements", "Missing mixed archive runtime evidence")
+    require("windows_probe", "(Width: 1024d, Height: 720d)", "Missing mixed archive runtime evidence")
+    require("windows_probe", "control.TransformToAncestor(presenter).TransformBounds(", "Missing mixed archive runtime evidence")
+    require("windows_probe", "NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS", "Missing mixed archive runtime evidence")
     require("release", "$output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
     require("release", "$output.Contains('NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
     require("release", "$output.Contains('NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
+    require("release", "$output.Contains('NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -2047,9 +2057,19 @@ if __name__ == "__main__":
         ("windows_probe", "ordinary archive reconciles archived roster and denies repeat"),
         ("windows_probe", "ordinary archive logout revokes session and clears evidence"),
         ("windows_probe", "NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS"),
+        ("windows_probe", "archive visual all review controls realized"),
+        ("windows_probe", "archive visual RTL controls fit arranged presenter at "),
+        ("windows_probe", "archive visual exact Arabic selection and review column headers"),
+        ("windows_probe", "archive visual resize preserves fresh preview and disabled confirmation"),
+        ("windows_probe", "archive visual actual acknowledgement controls"),
+        ("windows_probe", "archive visual actual confirmation enabled only after both acknowledgements"),
+        ("windows_probe", "(Width: 1024d, Height: 720d)"),
+        ("windows_probe", "control.TransformToAncestor(presenter).TransformBounds("),
+        ("windows_probe", "NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS"),
         ("release", "$output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS')"),
         ("release", "$output.Contains('NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS')"),
         ("release", "$output.Contains('NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS')"),
+        ("release", "$output.Contains('NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
