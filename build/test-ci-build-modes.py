@@ -36,7 +36,7 @@ class BuildModes(unittest.TestCase):
         self.assertIn(matrix_expression(ARCHS,ARCHS[:1]),job(release,"package"))
         self.assertIn(matrix_expression(ACCEPTANCE,ACCEPTANCE[:1]),job(release,"package-acceptance"))
         self.assertIn("runtime: [win-x86, win-x64]",job(release,"native-acceptance"))
-        self.assertIn("scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles]",job(release,"native-acceptance"))
+        self.assertIn("scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch]",job(release,"native-acceptance"))
         self.assertIn("tags: ['v*']",release)
         for name in ("package","package-acceptance"):
             expression=next(line for line in job(release,name).splitlines() if "include: ${{" in line)
