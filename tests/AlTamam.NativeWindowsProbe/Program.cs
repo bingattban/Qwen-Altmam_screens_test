@@ -42,6 +42,11 @@ internal static class Program
                     await RunBulkAsync(app, movementsOnly: true);
                     Console.WriteLine("NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--archive-roles" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, archiveRolesOnly: true);
+                    Console.WriteLine("NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--bulk-all" }, StringComparer.Ordinal))
                 {
                     // Optional connected end-to-end regression, never a substitute
@@ -1431,7 +1436,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1586,6 +1591,28 @@ internal static class Program
                     daily.Rows.Count == 3 && daily.Rows.Count(row => row.IsUnprepared) == 1);
                 Require(daily.Rows.Where(row => !row.IsUnprepared).Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(selectedIds),
                     "group roster readback retains exact selected identities");
+                if (archiveRolesOnly)
+                {
+                    // Keep the real UI-created identities and historical attendance, but isolate the
+                    // cumulative archive role checks from the long movement/report process.
+                    await RecordProbeOperatorActionAsync(bulkVm, "archive partition open administration");
+                    Require(bulkVm.NavigateCommand.CanExecute(NativeScreen.Administration), "archive partition administration authorized");
+                    bulkVm.NavigateCommand.Execute(NativeScreen.Administration);
+                    await WaitForAsync(() => ReferenceEquals(presenter.Content, bulkVm.Administration) &&
+                        bulkVm.Administration.IsDataConnected && !bulkVm.Administration.IsLoading &&
+                        FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+                    await bulkVm.Administration.SelectSiteAsync("");
+                    await RecordProbeOperatorActionAsync(bulkVm, "mixed roster archive batch");
+                    await ProbeMixedRosterArchiveAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
+                    await RecordProbeOperatorActionAsync(bulkVm, "archive role and session boundary");
+                    await ProbeArchiveRoleSessionAsync(presenter, bulkVm, db, services, backend, operations);
+                    Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
+                        daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 3,
+                        "archive partition three durable logouts and scrubbed attendance");
+                    return;
+                }
                 if (!movementsOnly)
                 {
                     await RecordProbeOperatorActionAsync(bulkVm, "monthly Excel export");
@@ -1610,10 +1637,6 @@ internal static class Program
                     {
                         await RecordProbeOperatorActionAsync(bulkVm, "eligible roster archive with linked account");
                         await ProbeEligibleRosterArchiveAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
-                        await RecordProbeOperatorActionAsync(bulkVm, "mixed roster archive batch");
-                        await ProbeMixedRosterArchiveAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
-                        await RecordProbeOperatorActionAsync(bulkVm, "archive role and session boundary");
-                        await ProbeArchiveRoleSessionAsync(presenter, bulkVm, db, services, backend, operations);
                     }
                 }
                 // Run only in the isolated bulk partition after all prior
@@ -2216,13 +2239,11 @@ internal static class Program
 
                 }
                 if (bulkVm.IsAuthenticated) await bulkVm.LogoutAsync();
-                // The movements partition explicitly logs out founder, supervisor and ordinary administrator.
-                int expectedLogoutCount = movementsOnly && !combined ? 3 : 1;
                 Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                     daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
                     await CountsMatchAsync(db,
                         ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0),
-                        ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", expectedLogoutCount)),
+                        ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", 1)),
                     "bulk logout scrubs selection and revokes durable session");
                 Console.WriteLine("NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified");
             }
