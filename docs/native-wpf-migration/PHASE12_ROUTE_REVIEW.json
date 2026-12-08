@@ -153,7 +153,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeBulkInternalTransferView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeBulkExternalTransferView.xaml"
       ],
-      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy (CI pending). Bulk and full physical route/visual parity remain outstanding.",
+      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy passed x86/x64. Bulk and full physical route/visual parity remain outstanding. Phase 12D.2 adds actual isolated two-person internal bulk transfer, explicit source/current-page selection, consent invalidation and exact durable readback (CI pending).",
       "functionalParityVerified": false
     },
     {
@@ -165,7 +165,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeBulkInternalTransferView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeBulkExternalTransferView.xaml"
       ],
-      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy (CI pending). Bulk and full physical route/visual parity remain outstanding.",
+      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy passed x86/x64. Bulk and full physical route/visual parity remain outstanding. Phase 12D.2 adds actual isolated two-person internal bulk transfer, explicit source/current-page selection, consent invalidation and exact durable readback (CI pending).",
       "functionalParityVerified": false
     },
     {
@@ -177,7 +177,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeBulkInternalTransferView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeBulkExternalTransferView.xaml"
       ],
-      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy (CI pending). Bulk and full physical route/visual parity remain outstanding.",
+      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy passed x86/x64. Bulk and full physical route/visual parity remain outstanding. Phase 12D.2 adds actual isolated two-person internal bulk transfer, explicit source/current-page selection, consent invalidation and exact durable readback (CI pending).",
       "functionalParityVerified": false
     },
     {
@@ -189,7 +189,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeBulkInternalTransferView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeBulkExternalTransferView.xaml"
       ],
-      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy (CI pending). Bulk and full physical route/visual parity remain outstanding.",
+      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy passed x86/x64. Bulk and full physical route/visual parity remain outstanding.",
       "functionalParityVerified": false
     },
     {
@@ -201,7 +201,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeBulkInternalTransferView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeBulkExternalTransferView.xaml"
       ],
-      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy (CI pending). Bulk and full physical route/visual parity remain outstanding.",
+      "note": "Single/bulk reviewed transfers. Phase 12D.1 extends actual single internal/external movement fixture: both commands denied in all-sites view, explicit source, exact RTL identity, invalid target rejection, bound confirmation only after canonical preview, actual commit/readback and obsolete-row/close privacy passed x86/x64. Bulk and full physical route/visual parity remain outstanding.",
       "functionalParityVerified": false
     },
     {
