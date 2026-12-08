@@ -1340,8 +1340,23 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "archive role rejected attempts preserve roster history and mutation evidence", "Missing mixed archive runtime evidence")
     require("windows_probe", "archive role supervisor logout revokes actual session", "Missing mixed archive runtime evidence")
     require("windows_probe", "NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive actual canonical administrator login succeeds", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive distinct durable identity and nonce", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive refuses previous founder approval without writes", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive authorized navigation", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive exact still-active target", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive no inherited selection or approval", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive fresh canonical session-bound preview", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive single acknowledgement insufficient", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive fresh dual approval authorizes commit", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive verified exact canonical receipt", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive exact durable write preserves actor and historical records", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive reconciles archived roster and denies repeat", "Missing mixed archive runtime evidence")
+    require("windows_probe", "ordinary archive logout revokes session and clears evidence", "Missing mixed archive runtime evidence")
+    require("windows_probe", "NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS", "Missing mixed archive runtime evidence")
     require("release", "$output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
     require("release", "$output.Contains('NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
+    require("release", "$output.Contains('NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -2008,8 +2023,23 @@ if __name__ == "__main__":
         ("windows_probe", "archive role rejected attempts preserve roster history and mutation evidence"),
         ("windows_probe", "archive role supervisor logout revokes actual session"),
         ("windows_probe", "NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS"),
+        ("windows_probe", "ordinary archive actual canonical administrator login succeeds"),
+        ("windows_probe", "ordinary archive distinct durable identity and nonce"),
+        ("windows_probe", "ordinary archive refuses previous founder approval without writes"),
+        ("windows_probe", "ordinary archive authorized navigation"),
+        ("windows_probe", "ordinary archive exact still-active target"),
+        ("windows_probe", "ordinary archive no inherited selection or approval"),
+        ("windows_probe", "ordinary archive fresh canonical session-bound preview"),
+        ("windows_probe", "ordinary archive single acknowledgement insufficient"),
+        ("windows_probe", "ordinary archive fresh dual approval authorizes commit"),
+        ("windows_probe", "ordinary archive verified exact canonical receipt"),
+        ("windows_probe", "ordinary archive exact durable write preserves actor and historical records"),
+        ("windows_probe", "ordinary archive reconciles archived roster and denies repeat"),
+        ("windows_probe", "ordinary archive logout revokes session and clears evidence"),
+        ("windows_probe", "NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS"),
         ("release", "$output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS')"),
         ("release", "$output.Contains('NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS')"),
+        ("release", "$output.Contains('NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
