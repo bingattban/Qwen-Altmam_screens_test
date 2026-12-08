@@ -426,6 +426,43 @@ def check(files: dict[str, str]) -> list[str]:
         require("release", marker, "Release must require bulk runtime marker")
     if files["release"].find("-ArgumentList '--bulk'") < files["release"].find("Missing native attendance runtime evidence:"):
         problems.append("Bulk scenario branch must retain existing primary evidence checks")
+    # The external-batch and archive-roles partitions return before the
+    # shared reports/movements path. Never treat their independent logout
+    # as the end of the reports/movements acceptance sequence.
+    external_start = probe.find("if (externalBatchOnly)")
+    archive_start = probe.find("if (archiveRolesOnly)")
+    reports_start = probe.find("if (!movementsOnly)")
+    reports_logout = -1
+    if not 0 <= external_start < archive_start < reports_start:
+        problems.append("Native independent partitions must precede shared reports")
+    else:
+        external_leg = probe[external_start:archive_start]
+        archive_leg = probe[archive_start:reports_start]
+        external_tokens = (
+            "await ProbeBulkExternalTransferAcceptanceAsync(presenter, bulkVm, db, services, backend.LastIssued!);",
+            "await bulkVm.LogoutAsync();",
+            "external batch partition durable founder logout and scrubbed attendance",
+            "return;",
+        )
+        external_positions = [external_leg.find(token) for token in external_tokens]
+        if min(external_positions) < 0 or external_positions != sorted(external_positions):
+            problems.append("External batch must verify its own logout and return before reports")
+        archive_tokens = (
+            "await ProbeBulkInternalTransferAcceptanceAsync(presenter, bulkVm, db);",
+            "await ProbeArchiveRoleSessionAsync(presenter, bulkVm, db, services, backend, operations);",
+            "archive partition three durable logouts and scrubbed attendance",
+            "return;",
+        )
+        archive_positions = [archive_leg.find(token) for token in archive_tokens]
+        if min(archive_positions) < 0 or archive_positions != sorted(archive_positions):
+            problems.append("Archive roles must verify its own logout and return before reports")
+        # End at the common logout readback, not an unrelated method later in
+        # the source. The first logout within this path must follow all reports.
+        reports_end = probe.find("bulk logout scrubs selection and revokes durable session", reports_start)
+        if reports_end > reports_start:
+            reports_logout = probe.find("await bulkVm.LogoutAsync();", reports_start, reports_end)
+        if reports_logout < 0:
+            problems.append("Shared reports path requires its own durable logout")
     bulk_tokens = (
         "group initial preview writes no attendance or audit",
         "group initial exactly two records and audits",
@@ -435,7 +472,7 @@ def check(files: dict[str, str]) -> list[str]:
         "await bulkVm.LogoutAsync();",
         "bulk logout scrubs selection and revokes durable session",
     )
-    bulk_positions = [probe.find(token) for token in bulk_tokens]
+    bulk_positions = [reports_logout if token == "await bulkVm.LogoutAsync();" else probe.find(token) for token in bulk_tokens]
     if min(bulk_positions)<0 or bulk_positions!=sorted(bulk_positions):
         problems.append("Bulk initial, mixed rejection, revision and logout ordering violated")
     for token in (
@@ -456,7 +493,7 @@ def check(files: dict[str, str]) -> list[str]:
     ):
         require("windows_probe", token, "Monthly Excel runtime evidence removed: "+token)
     export=probe.find("await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);")
-    if not probe.find("group roster readback retains exact selected identities")<export<probe.find("await bulkVm.LogoutAsync();"):
+    if not probe.find("group roster readback retains exact selected identities")<export<reports_logout:
         problems.append("Excel acceptance must follow verified bulk roster and precede logout")
     marker="NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified"
     require("windows_probe", marker, "Missing monthly Excel runtime marker")
@@ -479,7 +516,7 @@ def check(files: dict[str, str]) -> list[str]:
     ):
         require("windows_probe", token, "Individual Excel evidence removed: "+token)
     individual=probe.find("await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);")
-    if not export<individual<probe.find("await bulkVm.LogoutAsync();"):
+    if not export<individual<reports_logout:
         problems.append("Individual export must follow monthly export and precede durable logout")
     marker="NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified"
     require("windows_probe", marker, "Missing individual Excel runtime marker")
@@ -634,7 +671,7 @@ def check(files: dict[str, str]) -> list[str]:
         require("windows_probe", token, "Group Excel evidence removed: "+token)
     require("group_view", "عند إتاحة التنقل بين الصفحات، أضف المحددين صراحة من كل صفحة؛ الحد الأقصى 100 فرد.", "Group picker instructions must describe explicit cross-page approval")
     group_export=probe.find("await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);")
-    if not individual<group_export<probe.find("await bulkVm.LogoutAsync();"):
+    if not individual<group_export<reports_logout:
         problems.append("Group export must follow individual export and precede durable logout")
     marker="NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified"
     require("windows_probe", marker, "Missing group Excel runtime marker")
@@ -654,19 +691,19 @@ def check(files: dict[str, str]) -> list[str]:
         if "_catalogueLoaded = false;" not in handler or "_ = RefreshAsync();" not in handler or handler.index("_catalogueLoaded = false;")>handler.index("_ = RefreshAsync();"):
             problems.append("Verified site mutation must invalidate cached catalogue before directory refresh")
     cross_site=probe.find("await ProbeCrossSiteGroupAsync(presenter, bulkVm, db, outputFolder);")
-    if not group_export<cross_site<probe.find("await bulkVm.LogoutAsync();"):
+    if not group_export<cross_site<reports_logout:
         problems.append("Cross-site scenario must follow original group acceptance and precede logout")
     marker="NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified"
     require("windows_probe", marker, "Missing populated cross-site runtime marker")
     require("release", marker, "Release must require populated cross-site runtime marker")
     movement_probe=probe.find("await ProbeGroupMovementAsync(presenter, bulkVm, db, outputFolder);")
-    if not cross_site<movement_probe<probe.find("await bulkVm.LogoutAsync();"):
+    if not cross_site<movement_probe<reports_logout:
         problems.append("Populated movement must follow cross-site acceptance and precede logout")
     marker="NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified"
     require("windows_probe", marker, "Missing populated movement runtime marker")
     require("release", marker, "Release must require populated movement runtime marker")
     external_probe=probe.find("await ProbeGroupExternalMovementAsync(presenter, bulkVm, db, outputFolder);")
-    if not movement_probe<external_probe<probe.find("await bulkVm.LogoutAsync();"):
+    if not movement_probe<external_probe<reports_logout:
         problems.append("External movement must follow internal movement acceptance and precede logout")
     marker="NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified"
     require("windows_probe", marker, "Missing populated external movement runtime marker")
@@ -681,7 +718,7 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", marker, "Missing historical group date boundary runtime marker")
     require("release", marker, "Release must require historical group date boundary runtime marker")
     separation_probe=probe.find("await ProbeGroupSeparationAsync(presenter, bulkVm, db, outputFolder);")
-    if not external_probe<separation_probe<probe.find("await bulkVm.LogoutAsync();"):
+    if not external_probe<separation_probe<reports_logout:
         problems.append("Separation must follow external movement and precede logout")
     marker="NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified"
     require("windows_probe", marker, "Missing populated separation runtime marker")
@@ -985,7 +1022,7 @@ def check(files: dict[str, str]) -> list[str]:
             return ""
         return native.split(opening, 1)[1].split("\n            }\n            elseif (", 1)[0].split("\n            }\n            else {", 1)[0]
     # Matrix completeness is a packaging prerequisite, not an optional fast path.
-    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles]"
+    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch]"
     if native.count(matrix_shape) != 1 or re.search(r"(?m)^\s*(?:include|exclude|max-parallel):", native):
         problems.append("All native scenarios must run on both architectures without exclusions")
     if "      fail-fast: false" not in native or "    timeout-minutes: 30" not in native:
@@ -993,6 +1030,7 @@ def check(files: dict[str, str]) -> list[str]:
     for scenario, argument, bound, markers in (
         ("bulk", "--bulk", 1200000, ("NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout",)),
         ("archive-roles", "--archive-roles", 900000, ("$output.Contains(\'NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS\')")),
+        ("external-batch", "--external-batch", 720000, ("$output.Contains('NATIVE EXTERNAL BATCH PROBE PASS: independent encrypted transfer and account lifecycle')", "$output.Contains('NATIVE BULK EXTERNAL TRANSFER ATOMIC ACCEPTANCE PASS')")),
         ("crash-individual", "--export-crash-individual", 360000, ("NATIVE INDIVIDUAL HOLDER PROBE PASS",)),
         ("crash-group", "--export-crash-group", 360000, ("NATIVE GROUP HOLDER PROBE PASS",)),
         ("mixed-audited", "--export-mixed-lease", 120000, ("NATIVE MIXED LEASE PASS: parent=32 holder=64", "NATIVE MIXED LEASE PASS: parent=64 holder=32", "$output.Contains($mixedMarker)")),
@@ -1044,7 +1082,7 @@ def check(files: dict[str, str]) -> list[str]:
             problems.append("Missing mandatory isolated storage evidence: " + token)
     for token in (
         "  native-acceptance:\n",
-        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles]",
+        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch]",
         "NATIVE_SCENARIO: ${{ matrix.scenario }}",
         "runtime: [win-x86, win-x64]",
         "if ($env:NATIVE_SCENARIO -eq 'primary') {",
@@ -1160,6 +1198,35 @@ def check(files: dict[str, str]) -> list[str]:
         problems.append("Movements acceptance belongs before package job")
     if "-ArgumentList '--archive-roles'" in package:
         problems.append("Archive roles acceptance belongs before package job")
+    if "-ArgumentList '--external-batch'" in package:
+        problems.append("External batch acceptance belongs before package job")
+    for token in (
+        "await RunBulkAsync(app, externalBatchOnly: true);",
+        "if (externalBatchOnly)",
+        "external batch partition durable founder logout and scrubbed attendance",
+        "external batch all-sites actual entry denied",
+        "external batch direct all-sites entry denied",
+        "external batch exact two prepared identities",
+        "external batch seeded three active linked accounts and two sessions",
+        "external batch linked session resolves before transfer",
+        "external batch actual RTL current-page selection starts empty",
+        "external batch highlighting is not consent",
+        "external batch rejects short destination",
+        "external batch exact selection needs preview",
+        "external batch canonical exact preview without approval",
+        "external batch identity consent alone insufficient",
+        "external batch actual dual consent enables confirmation",
+        "external batch destination change invalidates both consents without writes",
+        "external batch fresh exact preview needs both consents",
+        "external batch verified single two-person receipt",
+        "external batch atomic durable transfers and account suspensions preserve attendance and excluded person",
+        "external batch linked session no longer resolves",
+        "external batch founder session unaffected",
+        "external batch close scrubs approval and active roster reconciles exclusion",
+        "NATIVE BULK EXTERNAL TRANSFER ATOMIC ACCEPTANCE PASS",
+        "NATIVE EXTERNAL BATCH PROBE PASS: independent encrypted transfer and account lifecycle",
+    ):
+        require("windows_probe", token, "Missing isolated external batch evidence: "+token)
     for token in ("await RunBulkAsync(app, archiveRolesOnly: true);", "if (archiveRolesOnly)", "archive partition three durable logouts and scrubbed attendance"):
         require("windows_probe", token, "Missing isolated archive roles evidence: "+token)
     require("windows_probe", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified", "Missing empty period workbook checkpoint")
@@ -1831,7 +1898,7 @@ if __name__ == "__main__":
         ("windows_probe", "if (actual != check.Expected)"),
         ("windows_probe", "matched = false;"),
         ("windows_probe", "return matched;"),
-        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles]"),
+        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch]"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-group') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'mixed-audited') {"),
@@ -1854,6 +1921,34 @@ if __name__ == "__main__":
         ("windows_probe", "NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout"),
         ("release", "-ArgumentList '--movements'"),
         ("release", "-ArgumentList '--archive-roles'"),
+        ("release", "-ArgumentList '--external-batch'"),
+        ("release", "$process.WaitForExit(720000)"),
+        ("release", "$output.Contains('NATIVE EXTERNAL BATCH PROBE PASS: independent encrypted transfer and account lifecycle')"),
+        ("release", "$output.Contains('NATIVE BULK EXTERNAL TRANSFER ATOMIC ACCEPTANCE PASS')"),
+        ("windows_probe", "await RunBulkAsync(app, externalBatchOnly: true);"),
+        ("windows_probe", "if (externalBatchOnly)"),
+        ("windows_probe", "external batch partition durable founder logout and scrubbed attendance"),
+        ("windows_probe", "external batch all-sites actual entry denied"),
+        ("windows_probe", "external batch direct all-sites entry denied"),
+        ("windows_probe", "external batch exact two prepared identities"),
+        ("windows_probe", "external batch seeded three active linked accounts and two sessions"),
+        ("windows_probe", "external batch linked session resolves before transfer"),
+        ("windows_probe", "external batch actual RTL current-page selection starts empty"),
+        ("windows_probe", "external batch highlighting is not consent"),
+        ("windows_probe", "external batch rejects short destination"),
+        ("windows_probe", "external batch exact selection needs preview"),
+        ("windows_probe", "external batch canonical exact preview without approval"),
+        ("windows_probe", "external batch identity consent alone insufficient"),
+        ("windows_probe", "external batch actual dual consent enables confirmation"),
+        ("windows_probe", "external batch destination change invalidates both consents without writes"),
+        ("windows_probe", "external batch fresh exact preview needs both consents"),
+        ("windows_probe", "external batch verified single two-person receipt"),
+        ("windows_probe", "external batch atomic durable transfers and account suspensions preserve attendance and excluded person"),
+        ("windows_probe", "external batch linked session no longer resolves"),
+        ("windows_probe", "external batch founder session unaffected"),
+        ("windows_probe", "external batch close scrubs approval and active roster reconciles exclusion"),
+        ("windows_probe", "NATIVE BULK EXTERNAL TRANSFER ATOMIC ACCEPTANCE PASS"),
+        ("windows_probe", "NATIVE EXTERNAL BATCH PROBE PASS: independent encrypted transfer and account lifecycle"),
         ("release", "$process.WaitForExit(900000)"),
         ("release", "$output.Contains('NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries')"),
         ("windows_probe", "await RunBulkAsync(app, archiveRolesOnly: true);"),
@@ -2309,6 +2404,20 @@ if __name__ == "__main__":
         changed=files.copy()
         changed[key]=changed[key].replace(term,"INTENTIONALLY_REMOVED")
         assert check(changed),f"Negative-path regression was bypassed for {key}: {term}"
+    # An early logout in the shared path must fail even when the isolated
+    # branch has a valid logout. Each isolated branch must exit explicitly.
+    for before, after in (
+        ("await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);",
+         "await bulkVm.LogoutAsync();\n                    await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);"),
+        ('"external batch partition durable founder logout and scrubbed attendance");\n                    return;',
+         '"external batch partition durable founder logout and scrubbed attendance");'),
+        ('"archive partition three durable logouts and scrubbed attendance");\n                    return;',
+         '"archive partition three durable logouts and scrubbed attendance");'),
+    ):
+        changed = files.copy()
+        changed["windows_probe"] = changed["windows_probe"].replace(before, after, 1)
+        assert changed["windows_probe"] != files["windows_probe"], "Missing partition ordering mutation target: " + before
+        assert check(changed), "Native partition ordering regression was bypassed: " + before
     # Negative mutations specific to job vs cleanup semantics. The cleanup
     # exemption must never extend to a build or upload step.
     for before, after in (
@@ -2328,7 +2437,7 @@ if __name__ == "__main__":
         assert check(changed), "Package failure bypass not rejected: " + before
     # Removing a single independent leg or allowing a matrix exclusion must fail.
     for before, after in (
-        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
+        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
         ("elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {", "elseif ($env:NATIVE_SCENARIO -eq 'not-required') {"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 55"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging."),
