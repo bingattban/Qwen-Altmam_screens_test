@@ -985,7 +985,7 @@ def check(files: dict[str, str]) -> list[str]:
             return ""
         return native.split(opening, 1)[1].split("\n            }\n            elseif (", 1)[0].split("\n            }\n            else {", 1)[0]
     # Matrix completeness is a packaging prerequisite, not an optional fast path.
-    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles]"
+    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch]"
     if native.count(matrix_shape) != 1 or re.search(r"(?m)^\s*(?:include|exclude|max-parallel):", native):
         problems.append("All native scenarios must run on both architectures without exclusions")
     if "      fail-fast: false" not in native or "    timeout-minutes: 30" not in native:
@@ -993,6 +993,7 @@ def check(files: dict[str, str]) -> list[str]:
     for scenario, argument, bound, markers in (
         ("bulk", "--bulk", 1200000, ("NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout",)),
         ("archive-roles", "--archive-roles", 900000, ("$output.Contains(\'NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS\')")),
+        ("external-batch", "--external-batch", 720000, ("$output.Contains('NATIVE EXTERNAL BATCH PROBE PASS: independent encrypted transfer and account lifecycle')", "$output.Contains('NATIVE BULK EXTERNAL TRANSFER ATOMIC ACCEPTANCE PASS')")),
         ("crash-individual", "--export-crash-individual", 360000, ("NATIVE INDIVIDUAL HOLDER PROBE PASS",)),
         ("crash-group", "--export-crash-group", 360000, ("NATIVE GROUP HOLDER PROBE PASS",)),
         ("mixed-audited", "--export-mixed-lease", 120000, ("NATIVE MIXED LEASE PASS: parent=32 holder=64", "NATIVE MIXED LEASE PASS: parent=64 holder=32", "$output.Contains($mixedMarker)")),
@@ -1044,7 +1045,7 @@ def check(files: dict[str, str]) -> list[str]:
             problems.append("Missing mandatory isolated storage evidence: " + token)
     for token in (
         "  native-acceptance:\n",
-        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles]",
+        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch]",
         "NATIVE_SCENARIO: ${{ matrix.scenario }}",
         "runtime: [win-x86, win-x64]",
         "if ($env:NATIVE_SCENARIO -eq 'primary') {",
@@ -1160,6 +1161,35 @@ def check(files: dict[str, str]) -> list[str]:
         problems.append("Movements acceptance belongs before package job")
     if "-ArgumentList '--archive-roles'" in package:
         problems.append("Archive roles acceptance belongs before package job")
+    if "-ArgumentList '--external-batch'" in package:
+        problems.append("External batch acceptance belongs before package job")
+    for token in (
+        "await RunBulkAsync(app, externalBatchOnly: true);",
+        "if (externalBatchOnly)",
+        "external batch partition durable founder logout and scrubbed attendance",
+        "external batch all-sites actual entry denied",
+        "external batch direct all-sites entry denied",
+        "external batch exact two prepared identities",
+        "external batch seeded three active linked accounts and two sessions",
+        "external batch linked session resolves before transfer",
+        "external batch actual RTL current-page selection starts empty",
+        "external batch highlighting is not consent",
+        "external batch rejects short destination",
+        "external batch exact selection needs preview",
+        "external batch canonical exact preview without approval",
+        "external batch identity consent alone insufficient",
+        "external batch actual dual consent enables confirmation",
+        "external batch destination change invalidates both consents without writes",
+        "external batch fresh exact preview needs both consents",
+        "external batch verified single two-person receipt",
+        "external batch atomic durable transfers and account suspensions preserve attendance and excluded person",
+        "external batch linked session no longer resolves",
+        "external batch founder session unaffected",
+        "external batch close scrubs approval and active roster reconciles exclusion",
+        "NATIVE BULK EXTERNAL TRANSFER ATOMIC ACCEPTANCE PASS",
+        "NATIVE EXTERNAL BATCH PROBE PASS: independent encrypted transfer and account lifecycle",
+    ):
+        require("windows_probe", token, "Missing isolated external batch evidence: "+token)
     for token in ("await RunBulkAsync(app, archiveRolesOnly: true);", "if (archiveRolesOnly)", "archive partition three durable logouts and scrubbed attendance"):
         require("windows_probe", token, "Missing isolated archive roles evidence: "+token)
     require("windows_probe", "NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified", "Missing empty period workbook checkpoint")
@@ -1831,7 +1861,7 @@ if __name__ == "__main__":
         ("windows_probe", "if (actual != check.Expected)"),
         ("windows_probe", "matched = false;"),
         ("windows_probe", "return matched;"),
-        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles]"),
+        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch]"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-group') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'mixed-audited') {"),
@@ -1854,6 +1884,34 @@ if __name__ == "__main__":
         ("windows_probe", "NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout"),
         ("release", "-ArgumentList '--movements'"),
         ("release", "-ArgumentList '--archive-roles'"),
+        ("release", "-ArgumentList '--external-batch'"),
+        ("release", "$process.WaitForExit(720000)"),
+        ("release", "$output.Contains('NATIVE EXTERNAL BATCH PROBE PASS: independent encrypted transfer and account lifecycle')"),
+        ("release", "$output.Contains('NATIVE BULK EXTERNAL TRANSFER ATOMIC ACCEPTANCE PASS')"),
+        ("windows_probe", "await RunBulkAsync(app, externalBatchOnly: true);"),
+        ("windows_probe", "if (externalBatchOnly)"),
+        ("windows_probe", "external batch partition durable founder logout and scrubbed attendance"),
+        ("windows_probe", "external batch all-sites actual entry denied"),
+        ("windows_probe", "external batch direct all-sites entry denied"),
+        ("windows_probe", "external batch exact two prepared identities"),
+        ("windows_probe", "external batch seeded three active linked accounts and two sessions"),
+        ("windows_probe", "external batch linked session resolves before transfer"),
+        ("windows_probe", "external batch actual RTL current-page selection starts empty"),
+        ("windows_probe", "external batch highlighting is not consent"),
+        ("windows_probe", "external batch rejects short destination"),
+        ("windows_probe", "external batch exact selection needs preview"),
+        ("windows_probe", "external batch canonical exact preview without approval"),
+        ("windows_probe", "external batch identity consent alone insufficient"),
+        ("windows_probe", "external batch actual dual consent enables confirmation"),
+        ("windows_probe", "external batch destination change invalidates both consents without writes"),
+        ("windows_probe", "external batch fresh exact preview needs both consents"),
+        ("windows_probe", "external batch verified single two-person receipt"),
+        ("windows_probe", "external batch atomic durable transfers and account suspensions preserve attendance and excluded person"),
+        ("windows_probe", "external batch linked session no longer resolves"),
+        ("windows_probe", "external batch founder session unaffected"),
+        ("windows_probe", "external batch close scrubs approval and active roster reconciles exclusion"),
+        ("windows_probe", "NATIVE BULK EXTERNAL TRANSFER ATOMIC ACCEPTANCE PASS"),
+        ("windows_probe", "NATIVE EXTERNAL BATCH PROBE PASS: independent encrypted transfer and account lifecycle"),
         ("release", "$process.WaitForExit(900000)"),
         ("release", "$output.Contains('NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries')"),
         ("windows_probe", "await RunBulkAsync(app, archiveRolesOnly: true);"),
@@ -2328,7 +2386,7 @@ if __name__ == "__main__":
         assert check(changed), "Package failure bypass not rejected: " + before
     # Removing a single independent leg or allowing a matrix exclusion must fail.
     for before, after in (
-        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
+        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
         ("elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {", "elseif ($env:NATIVE_SCENARIO -eq 'not-required') {"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 55"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging."),
