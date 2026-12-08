@@ -780,6 +780,7 @@ jobs:
                   -not $output.Contains('NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified') -or
                   -not $output.Contains('NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS') -or
