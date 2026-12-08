@@ -1144,6 +1144,8 @@ def check(files: dict[str, str]) -> list[str]:
             "NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified",
             "NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified",
             "NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS",
+            "NATIVE SINGLE INTERNAL TRANSFER ENTRY ACCEPTANCE PASS",
+            "NATIVE SINGLE EXTERNAL TRANSFER ENTRY ACCEPTANCE PASS",
             "NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified",
             "NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified",
         )),
@@ -1378,8 +1380,25 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "external lookup close scrubs private results and preserves dashboard snapshot", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup preserves durable movement attendance revisions and audit", "Missing external person lookup runtime evidence")
     require("windows_probe", "NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS", "Missing external person lookup runtime evidence")
+    require("windows_probe", "transfer entry starts with all sites and a loaded canonical directory", "Missing external person lookup runtime evidence")
+    require("windows_probe", "transfer entry all-sites selection disables both actual transfer buttons", "Missing external person lookup runtime evidence")
+    require("windows_probe", "transfer entry direct all-sites commands cannot open a review", "Missing external person lookup runtime evidence")
+    require("windows_probe", "internal transfer RTL review shows exact identity and excludes source destination", "Missing external person lookup runtime evidence")
+    require("windows_probe", "internal transfer rejects direct same-source destination", "Missing external person lookup runtime evidence")
+    require("windows_probe", "internal transfer rejects unknown destination", "Missing external person lookup runtime evidence")
+    require("windows_probe", "internal transfer real confirmation enabled only after canonical preview", "Missing external person lookup runtime evidence")
+    require("windows_probe", "internal transfer close scrubs review and rejects obsolete row", "Missing external person lookup runtime evidence")
+    require("windows_probe", "external transfer RTL review shows exact identity and hides internal selector", "Missing external person lookup runtime evidence")
+    require("windows_probe", "external transfer rejects blank destination", "Missing external person lookup runtime evidence")
+    require("windows_probe", "external transfer rejects one-character destination", "Missing external person lookup runtime evidence")
+    require("windows_probe", "external transfer real confirmation enabled only after canonical preview", "Missing external person lookup runtime evidence")
+    require("windows_probe", "external transfer close scrubs review and rejects obsolete row", "Missing external person lookup runtime evidence")
+    require("windows_probe", "NATIVE SINGLE INTERNAL TRANSFER ENTRY ACCEPTANCE PASS", "Missing external person lookup runtime evidence")
+    require("windows_probe", "NATIVE SINGLE EXTERNAL TRANSFER ENTRY ACCEPTANCE PASS", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup bound grid exists", "Missing external person lookup runtime evidence")
     require("release", "$output.Contains('NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS')", "Release must require external lookup runtime evidence")
+    require("release", "$output.Contains('NATIVE SINGLE INTERNAL TRANSFER ENTRY ACCEPTANCE PASS')", "Release must require external lookup runtime evidence")
+    require("release", "$output.Contains('NATIVE SINGLE EXTERNAL TRANSFER ENTRY ACCEPTANCE PASS')", "Release must require external lookup runtime evidence")
     require("windows_probe", "dashboard logout starts with a populated snapshot", "Missing mandatory Dashboard logout privacy evidence")
     require("windows_probe", "dashboard logout starts with enabled read commands", "Missing mandatory Dashboard logout privacy evidence")
     require("windows_probe", "dashboard logout removes all personnel and aggregate data", "Missing mandatory Dashboard logout privacy evidence")
@@ -2076,8 +2095,25 @@ if __name__ == "__main__":
         ("windows_probe", "external lookup close scrubs private results and preserves dashboard snapshot"),
         ("windows_probe", "external lookup preserves durable movement attendance revisions and audit"),
         ("windows_probe", "NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS"),
+        ("windows_probe", "transfer entry starts with all sites and a loaded canonical directory"),
+        ("windows_probe", "transfer entry all-sites selection disables both actual transfer buttons"),
+        ("windows_probe", "transfer entry direct all-sites commands cannot open a review"),
+        ("windows_probe", "internal transfer RTL review shows exact identity and excludes source destination"),
+        ("windows_probe", "internal transfer rejects direct same-source destination"),
+        ("windows_probe", "internal transfer rejects unknown destination"),
+        ("windows_probe", "internal transfer real confirmation enabled only after canonical preview"),
+        ("windows_probe", "internal transfer close scrubs review and rejects obsolete row"),
+        ("windows_probe", "external transfer RTL review shows exact identity and hides internal selector"),
+        ("windows_probe", "external transfer rejects blank destination"),
+        ("windows_probe", "external transfer rejects one-character destination"),
+        ("windows_probe", "external transfer real confirmation enabled only after canonical preview"),
+        ("windows_probe", "external transfer close scrubs review and rejects obsolete row"),
+        ("windows_probe", "NATIVE SINGLE INTERNAL TRANSFER ENTRY ACCEPTANCE PASS"),
+        ("windows_probe", "NATIVE SINGLE EXTERNAL TRANSFER ENTRY ACCEPTANCE PASS"),
         ("windows_probe", "external lookup bound grid exists"),
         ("release", "$output.Contains('NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS')"),
+        ("release", "$output.Contains('NATIVE SINGLE INTERNAL TRANSFER ENTRY ACCEPTANCE PASS')"),
+        ("release", "$output.Contains('NATIVE SINGLE EXTERNAL TRANSFER ENTRY ACCEPTANCE PASS')"),
         ("windows_probe", "dashboard logout starts with a populated snapshot"),
         ("windows_probe", "dashboard logout starts with enabled read commands"),
         ("windows_probe", "dashboard logout removes all personnel and aggregate data"),

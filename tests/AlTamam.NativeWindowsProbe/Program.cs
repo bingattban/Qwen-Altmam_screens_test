@@ -2997,6 +2997,21 @@ internal static class Program
         string secondSite = admin.SiteOptions.Single(option => option.Name == "موقع الاختبار الثاني").SiteId;
         const string originalSite = "SITE-UNSPECIFIED";
         await RecordProbeOperatorActionAsync(vm, "select explicit movement source site");
+        // All-sites directory is the preceding cross-site fixture's current view.
+        Require(admin.SelectedSiteId == "" && admin.IsDataConnected && !admin.IsLoading,
+            "transfer entry starts with all sites and a loaded canonical directory");
+        var allSitesRow = admin.Rows.Single(person => person.ServiceNumberA == "923453");
+        var allSitesGrid = (DataGrid)FindVisual<NativePersonnelDirectoryView>(presenter)!.FindName("PersonnelGrid");
+        allSitesGrid.SelectedItem = allSitesRow;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(!admin.OpenInternalTransferCommand.CanExecute(allSitesRow) &&
+            !admin.OpenExternalTransferCommand.CanExecute(allSitesRow) &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, admin.OpenInternalTransferCommand)) is { IsEnabled: false } &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, admin.OpenExternalTransferCommand)) is { IsEnabled: false },
+            "transfer entry all-sites selection disables both actual transfer buttons");
+        admin.OpenInternalTransferCommand.Execute(allSitesRow);
+        admin.OpenExternalTransferCommand.Execute(allSitesRow);
+        Require(!admin.Movement.IsOpen, "transfer entry direct all-sites commands cannot open a review");
         // The directory command only permits a transfer from an explicit site scope.
         await admin.SelectSiteAsync(originalSite);
         await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading &&
@@ -3018,6 +3033,17 @@ internal static class Program
             System.Windows.Automation.AutomationProperties.GetName(c) == "اختيار الموقع الداخلي المستهدف")!;
         Require(target.IsEnabled && movement.SiteOptions.Any(option => option.SiteId == secondSite),
             "movement destination is a distinct canonical site");
+        Require(FindVisible<NativePersonnelTransferView>(presenter, _ => true) is { FlowDirection: FlowDirection.RightToLeft } &&
+            movement.SelectedPersonName == row.Name && movement.SelectedPersonNumber == row.ServiceNumberA &&
+            movement.SourceSiteName == row.SiteName && movement.SiteOptions.All(option => option.SiteId != originalSite) &&
+            !movement.CanPreview && !movement.CanConfirm &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, movement.ConfirmCommand)) is { IsEnabled: false },
+            "internal transfer RTL review shows exact identity and excludes source destination");
+        movement.FormDestinationSiteId = originalSite;
+        Require(!movement.CanPreview && !movement.CanConfirm, "internal transfer rejects direct same-source destination");
+        movement.FormDestinationSiteId = "SITE-NOT-IN-CATALOGUE";
+        Require(!movement.CanPreview && !movement.CanConfirm, "internal transfer rejects unknown destination");
+        movement.FormDestinationSiteId = "";
         target.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, secondSite);
         target.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
         Require(movement.FormDestinationSiteId == secondSite && !movement.ConfirmCommand.CanExecute(null),
@@ -3031,6 +3057,9 @@ internal static class Program
                 ("SELECT COUNT(*) FROM PersonnelMovements;", 0),
                 ("SELECT COUNT(*) FROM AttendanceRecords;", 3)),
             "movement canonical preview verifies exact person and sites without writing: " + movement.Error);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, movement.ConfirmCommand)) is { IsEnabled: true },
+            "internal transfer real confirmation enabled only after canonical preview");
         ExecuteBoundButton(presenter, movement.ConfirmCommand);
         await WaitForAsync(() => !movement.IsBusy);
         Require(movement.Receipt is { Count: 1, IsExternal: false } &&
@@ -3048,6 +3077,13 @@ internal static class Program
                 ("SELECT COUNT(*) FROM AttendanceRecords;", 3),
                 ("SELECT COUNT(*) FROM AttendanceRevisions;", 2)),
             "movement independent SQLCipher readback preserves attendance and confirms new assignment");
+        Require(!movement.IsOpen && movement.Preview is null && movement.Receipt is null &&
+            movement.SelectedPersonName == "" && movement.SelectedPersonNumber == "" &&
+            movement.SourceSiteName == "" && movement.FormDestinationSiteId == "" &&
+            !movement.CanConfirm && !admin.OpenInternalTransferCommand.CanExecute(row) &&
+            !admin.OpenExternalTransferCommand.CanExecute(row),
+            "internal transfer close scrubs review and rejects obsolete row");
+        Console.WriteLine("NATIVE SINGLE INTERNAL TRANSFER ENTRY ACCEPTANCE PASS");
         await RecordProbeOperatorActionAsync(vm, "group report after canonical internal transfer");
         await admin.SelectSiteAsync("");
         await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 4);
@@ -3145,6 +3181,17 @@ internal static class Program
         await WaitForAsync(() => movement.IsOpen && movement.IsExternal &&
             FindVisible<TextBox>(presenter, field => System.Windows.Automation.AutomationProperties.GetName(field) ==
                 "جهة النقل الخارجية") is not null);
+        Require(FindVisible<NativePersonnelTransferView>(presenter, _ => true) is { FlowDirection: FlowDirection.RightToLeft } &&
+            movement.SelectedPersonName == row.Name && movement.SelectedPersonNumber == row.ServiceNumberA &&
+            movement.SourceSiteName == row.SiteName &&
+            FindVisible<ComboBox>(presenter, c => System.Windows.Automation.AutomationProperties.GetName(c) ==
+                "اختيار الموقع الداخلي المستهدف") is null &&
+            !movement.CanPreview && !movement.CanConfirm,
+            "external transfer RTL review shows exact identity and hides internal selector");
+        EnterText(presenter, "جهة النقل الخارجية", " ");
+        Require(!movement.CanPreview && !movement.CanConfirm, "external transfer rejects blank destination");
+        EnterText(presenter, "جهة النقل الخارجية", "أ");
+        Require(!movement.CanPreview && !movement.CanConfirm, "external transfer rejects one-character destination");
         EnterText(presenter, "جهة النقل الخارجية", destination);
         Require(movement.FormExternalName == destination && !movement.ConfirmCommand.CanExecute(null),
             "external movement requires explicit review of destination");
@@ -3157,6 +3204,9 @@ internal static class Program
                 ("SELECT COUNT(*) FROM PersonnelMovements;", 1),
                 ("SELECT COUNT(*) FROM AttendanceRecords;", 3)),
             "external movement preview verifies exact identity and destination without writing: " + movement.Error);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, movement.ConfirmCommand)) is { IsEnabled: true },
+            "external transfer real confirmation enabled only after canonical preview");
         ExecuteBoundButton(presenter, movement.ConfirmCommand);
         await WaitForAsync(() => !movement.IsBusy);
         Require(movement.Receipt is { Count: 1, IsExternal: true } &&
@@ -3176,6 +3226,13 @@ internal static class Program
                 ("SELECT COUNT(*) FROM AttendanceRecords;", 3),
                 ("SELECT COUNT(*) FROM AttendanceRevisions;", 2)),
             "external movement durable readback proves inactive identity and preserved historical attendance");
+        Require(!movement.IsOpen && movement.Preview is null && movement.Receipt is null &&
+            movement.SelectedPersonName == "" && movement.SelectedPersonNumber == "" &&
+            movement.SourceSiteName == "" && movement.FormExternalName == "" &&
+            !movement.CanConfirm && !admin.OpenInternalTransferCommand.CanExecute(row) &&
+            !admin.OpenExternalTransferCommand.CanExecute(row),
+            "external transfer close scrubs review and rejects obsolete row");
+        Console.WriteLine("NATIVE SINGLE EXTERNAL TRANSFER ENTRY ACCEPTANCE PASS");
 
         // Reuse the canonically transferred person; a same-day historical
         // attendance row may still appear in the temporal dashboard roster.
