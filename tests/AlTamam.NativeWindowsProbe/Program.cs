@@ -1612,6 +1612,8 @@ internal static class Program
                         await ProbeEligibleRosterArchiveAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
                         await RecordProbeOperatorActionAsync(bulkVm, "mixed roster archive batch");
                         await ProbeMixedRosterArchiveAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
+                        await RecordProbeOperatorActionAsync(bulkVm, "archive role and session boundary");
+                        await ProbeArchiveRoleSessionAsync(presenter, bulkVm, db, services, backend, operations);
                     }
                 }
                 // Run only in the isolated bulk partition after all prior
@@ -2218,7 +2220,7 @@ internal static class Program
                     daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
                     await CountsMatchAsync(db,
                         ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0),
-                        ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", 1)),
+                        ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", movementsOnly && !combined ? 2 : 1)),
                     "bulk logout scrubs selection and revokes durable session");
                 Console.WriteLine("NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified");
             }
@@ -3881,6 +3883,136 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
             "mixed archive writes exactly two audits and one atomic receipt without changing attendance or movement history");
         Console.WriteLine("NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS");
+    }
+
+
+    // Isolated fixture: real canonical logins, no fabricated privileged session.
+    private static async Task ProbeArchiveRoleSessionAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, BridgeSharedServices services, FixtureBackend backend, NativeOperationDrainGate operations)
+    {
+        const string target = "PER-ARCHIVE-ROLE-PROBE", number = "9259401";
+        const string supervisorName = "archive-role-probe", supervisorId = "USR-ARCHIVE-ROLE-PROBE";
+        const string reasonText = "مراجعة صلاحية الأرشفة الاختبارية";
+        string prior = DateTime.Today.AddDays(-2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string now = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        string secret = "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+        var (hash, salt) = AlTamam.Infrastructure.Security.PasswordSecurity.HashPassword(secret);
+        NativeIdentity founder = backend.LastIssued ?? throw new InvalidDataException("Missing founder identity.");
+        using (var connection = db.CreateOpenConnection())
+        using (var transaction = connection.BeginTransaction())
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO Persons(PersonId,CurrentVisibleName,NormalizedName,CurrentServiceNumberA,
+                    NormalizedServiceNumberA,FirstRecordedLocalDate,FirstRecordedAtUtc,OrganizationalStatus,ActiveFlag,RowVersion)
+                VALUES($id,'ARCHIVE ROLE TARGET','ARCHIVE ROLE TARGET',$number,$prior,$now,1,1,1);
+                INSERT INTO PersonIdentityHistory(PersonId,NameSnapshot,ServiceNumberASnapshot,ValidFromLocalDate,
+                    ValidToLocalDate,ChangedByUserId,RecordedAtUtc,Reason)
+                VALUES($id,'ARCHIVE ROLE TARGET',$number,$prior,NULL,$actor,$now,'Synthetic archive role fixture');
+                INSERT INTO PersonAssignments(AssignmentId,PersonId,SiteId,ValidFromLocalDate,
+                    ValidToLocalDate,SourceMovementId,CreatedAtUtc)
+                VALUES('ASG-ARCHIVE-ROLE-PROBE',$id,'SITE-UNSPECIFIED',$prior,NULL,NULL,$now);
+                INSERT INTO Users(UserId,LinkedPersonId,Username,NormalizedUsername,Role,
+                    CredentialHash,PasswordSalt,RequiresFirstRunSetup,ActiveFlag,FailedLoginCount,
+                    CreatedByUserId,CreatedByDisplaySnapshot,CreatedAtUtc,RowVersion)
+                VALUES($user,'PER-ARCHIVE-BATCH-3',$username,$username,3,$hash,$salt,0,1,0,$actor,$display,$now,1);
+                """;
+            command.Parameters.AddWithValue("$id", target);
+            command.Parameters.AddWithValue("$number", number);
+            command.Parameters.AddWithValue("$prior", prior);
+            command.Parameters.AddWithValue("$now", now);
+            command.Parameters.AddWithValue("$actor", founder.UserId);
+            command.Parameters.AddWithValue("$display", founder.Username);
+            command.Parameters.AddWithValue("$user", supervisorId);
+            command.Parameters.AddWithValue("$username", supervisorName);
+            command.Parameters.AddWithValue("$hash", hash);
+            command.Parameters.AddWithValue("$salt", salt);
+            await command.ExecuteNonQueryAsync();
+            transaction.Commit();
+        }
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long archiveAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE';");
+        long suspensionAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND';");
+        long attendance = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
+        long revisions = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;");
+        long movements = await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;");
+        var admin = vm.Administration;
+        await admin.SelectStatusAsync(1);
+        await admin.SearchAsync(number);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected &&
+            !admin.IsLoading && admin.Rows.Count == 1 && admin.OpenRemovalCommand.CanExecute(null));
+        Require(admin.Rows[0].PersonId == target && admin.Rows[0].Revision == 1,
+            "archive role fixture exact eligible identity");
+        var row = admin.Rows.Single();
+        ExecuteBoundButton(presenter, admin.OpenRemovalCommand);
+        var removal = admin.Removal;
+        await WaitForAsync(() => removal.IsOpen && FindVisible<DataGrid>(presenter, g =>
+            ReferenceEquals(g.ItemsSource, removal.Options)) is { IsVisible: true });
+        removal.Options.Single().IsSelected = true;
+        removal.Reason = reasonText;
+        ExecuteBoundButton(presenter, removal.PreviewCommand);
+        await WaitForAsync(() => !removal.IsBusy);
+        Require(removal.Preview is { CanApprove: true } && removal.Preview.Candidates.Count == 1 &&
+            removal.Preview.Candidates[0].Member.PersonId == target,
+            "archive role founder obtains canonical eligible preview");
+        var preview = removal.Preview!;
+        removal.IdentityReviewed = true;
+        removal.AccountSuspensionAcknowledged = true;
+        Require(removal.CanConfirm, "archive role founder dual approval is ready before logout");
+        await vm.LogoutAsync();
+        Require(!vm.IsAuthenticated && !removal.IsOpen && removal.Options.Count == 0 &&
+            !removal.HasPreview && removal.Receipt is null && !removal.IdentityReviewed &&
+            !removal.AccountSuspensionAcknowledged && !removal.ConfirmCommand.CanExecute(null) &&
+            await services.ResolveSessionAsync(founder.SessionNonce, CancellationToken.None) is null,
+            "archive role logout revokes founder and scrubs approved review");
+        await removal.ConfirmAsync();
+        await removal.PreviewAsync();
+        var adapter = new NativeSqlCipherDashboardReader(services, db, operations);
+        async Task ExpectDeniedAsync(Func<Task> attempt, string evidence)
+        {
+            bool denied = false;
+            try { await attempt(); }
+            catch (UnauthorizedAccessException) { denied = true; }
+            Require(denied, evidence);
+        }
+        var members = preview.Candidates.Select(x => x.Member).ToArray();
+        await ExpectDeniedAsync(async () => { await adapter.CommitRosterRemovalAsync(founder, preview, reasonText, Guid.NewGuid().ToString("N")); },
+            "archive role revoked founder preview cannot commit through real adapter");
+        Require(await vm.LoginAsync(supervisorName, secret) && vm.IsAuthenticated &&
+            vm.ActiveRole == UserRole.Supervisor && backend.LastIssued is { Role: UserRole.Supervisor },
+            "archive role actual canonical supervisor login succeeds");
+        var supervisor = backend.LastIssued!;
+        Require(!vm.NavigateCommand.CanExecute(NativeScreen.Administration) &&
+            !admin.OpenRemovalCommand.CanExecute(null) && !removal.CanOpen,
+            "archive role supervisor cannot navigate or open removal");
+        vm.NavigateCommand.Execute(NativeScreen.Administration);
+        removal.Open(new[] { row });
+        await removal.PreviewAsync();
+        await removal.ConfirmAsync();
+        Require(!ReferenceEquals(presenter.Content, admin) && !removal.IsOpen &&
+            removal.Options.Count == 0 && removal.Preview is null && removal.Receipt is null,
+            "archive role direct stale UI calls expose no administration or approval");
+        await ExpectDeniedAsync(async () => { await adapter.PreviewRosterRemovalAsync(supervisor, members); },
+            "archive role supervisor direct adapter preview denied");
+        await ExpectDeniedAsync(async () => { await adapter.CommitRosterRemovalAsync(supervisor, preview, reasonText, Guid.NewGuid().ToString("N")); },
+            "archive role supervisor direct adapter commit denied");
+        await ExpectDeniedAsync(async () => { await adapter.PreviewRosterRemovalAsync(supervisor with { Role = UserRole.GeneralAdministration }, members); },
+            "archive role forged privileged role cannot override stored supervisor role");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-ROLE-PROBE' AND ActiveFlag=1 AND RowVersion=1 AND OrganizationalStatus=1;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='PER-ARCHIVE-ROLE-PROBE' AND ValidToLocalDate IS NULL;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId='PER-ARCHIVE-ROLE-PROBE';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE';") == archiveAudits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND';") == suspensionAudits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == movements,
+            "archive role rejected attempts preserve roster history and mutation evidence");
+        await vm.LogoutAsync();
+        Require(await services.ResolveSessionAsync(supervisor.SessionNonce, CancellationToken.None) is null &&
+            !vm.IsAuthenticated, "archive role supervisor logout revokes actual session");
+        Console.WriteLine("NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS");
     }
 
     // A previous business day exists only in this isolated encrypted fixture.
