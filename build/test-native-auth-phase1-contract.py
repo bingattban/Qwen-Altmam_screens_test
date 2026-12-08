@@ -992,7 +992,7 @@ def check(files: dict[str, str]) -> list[str]:
         problems.append("Independent native scenarios require fail-fast false and bounded jobs")
     for scenario, argument, bound, markers in (
         ("bulk", "--bulk", 1200000, ("NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout",)),
-        ("archive-roles", "--archive-roles", 900000, ("$output.Contains(\'NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS\')")),
+        ("archive-roles", "--archive-roles", 900000, ("$output.Contains(\'NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS\')")),
         ("crash-individual", "--export-crash-individual", 360000, ("NATIVE INDIVIDUAL HOLDER PROBE PASS",)),
         ("crash-group", "--export-crash-group", 360000, ("NATIVE GROUP HOLDER PROBE PASS",)),
         ("mixed-audited", "--export-mixed-lease", 120000, ("NATIVE MIXED LEASE PASS: parent=32 holder=64", "NATIVE MIXED LEASE PASS: parent=64 holder=32", "$output.Contains($mixedMarker)")),
@@ -1370,10 +1370,27 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "(Width: 1024d, Height: 720d)", "Missing mixed archive runtime evidence")
     require("windows_probe", "control.TransformToAncestor(presenter).TransformBounds(", "Missing mixed archive runtime evidence")
     require("windows_probe", "NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer all-sites entry denied", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer direct all-sites entry denied", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer destination canonical receipt", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer actual RTL current-page options and no implicit selection", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer excludes source from actual destination picker", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer row highlight is not approval", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer same-source destination rejected", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer exact selection and destination require preview", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer canonical exact preview without consent", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer actual bound consent enables approval", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer selection change invalidates preview and consent without writes", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer fresh exact batch requires fresh consent", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer one verified two-person receipt", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer durable exact two movements one receipt and preserved attendance and excluded assignment", "Missing mixed archive runtime evidence")
+    require("windows_probe", "bulk transfer close scrubs approved identities", "Missing mixed archive runtime evidence")
+    require("windows_probe", "NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS", "Missing mixed archive runtime evidence")
     require("release", "$output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
     require("release", "$output.Contains('NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
     require("release", "$output.Contains('NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
     require("release", "$output.Contains('NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
+    require("release", "$output.Contains('NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -2085,10 +2102,27 @@ if __name__ == "__main__":
         ("windows_probe", "(Width: 1024d, Height: 720d)"),
         ("windows_probe", "control.TransformToAncestor(presenter).TransformBounds("),
         ("windows_probe", "NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS"),
+        ("windows_probe", "bulk transfer all-sites entry denied"),
+        ("windows_probe", "bulk transfer direct all-sites entry denied"),
+        ("windows_probe", "bulk transfer destination canonical receipt"),
+        ("windows_probe", "bulk transfer actual RTL current-page options and no implicit selection"),
+        ("windows_probe", "bulk transfer excludes source from actual destination picker"),
+        ("windows_probe", "bulk transfer row highlight is not approval"),
+        ("windows_probe", "bulk transfer same-source destination rejected"),
+        ("windows_probe", "bulk transfer exact selection and destination require preview"),
+        ("windows_probe", "bulk transfer canonical exact preview without consent"),
+        ("windows_probe", "bulk transfer actual bound consent enables approval"),
+        ("windows_probe", "bulk transfer selection change invalidates preview and consent without writes"),
+        ("windows_probe", "bulk transfer fresh exact batch requires fresh consent"),
+        ("windows_probe", "bulk transfer one verified two-person receipt"),
+        ("windows_probe", "bulk transfer durable exact two movements one receipt and preserved attendance and excluded assignment"),
+        ("windows_probe", "bulk transfer close scrubs approved identities"),
+        ("windows_probe", "NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS"),
         ("release", "$output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS')"),
         ("release", "$output.Contains('NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS')"),
         ("release", "$output.Contains('NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS')"),
         ("release", "$output.Contains('NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS')"),
+        ("release", "$output.Contains('NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
