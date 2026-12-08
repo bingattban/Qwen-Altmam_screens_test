@@ -1327,7 +1327,21 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "mixed archive archived roster reconciles both approved identities", "Missing mixed archive runtime evidence")
     require("windows_probe", "mixed archive writes exactly two audits and one atomic receipt without changing attendance or movement history", "Missing mixed archive runtime evidence")
     require("windows_probe", "NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive role founder obtains canonical eligible preview", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive role founder dual approval is ready before logout", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive role logout revokes founder and scrubs approved review", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive role revoked founder preview cannot commit through real adapter", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive role actual canonical supervisor login succeeds", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive role supervisor cannot navigate or open removal", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive role direct stale UI calls expose no administration or approval", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive role supervisor direct adapter preview denied", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive role supervisor direct adapter commit denied", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive role forged privileged role cannot override stored supervisor role", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive role rejected attempts preserve roster history and mutation evidence", "Missing mixed archive runtime evidence")
+    require("windows_probe", "archive role supervisor logout revokes actual session", "Missing mixed archive runtime evidence")
+    require("windows_probe", "NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS", "Missing mixed archive runtime evidence")
     require("release", "$output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
+    require("release", "$output.Contains('NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS')", "Release must require mixed archive acceptance")
     require("windows_probe", "external lookup begins with durable inactive identity and closed assignment", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup exact number matches original transferred identity", "Missing external person lookup runtime evidence")
     require("windows_probe", "external lookup actual RTL read-only results grid", "Missing external person lookup runtime evidence")
@@ -1981,7 +1995,21 @@ if __name__ == "__main__":
         ("windows_probe", "mixed archive archived roster reconciles both approved identities"),
         ("windows_probe", "mixed archive writes exactly two audits and one atomic receipt without changing attendance or movement history"),
         ("windows_probe", "NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS"),
+        ("windows_probe", "archive role founder obtains canonical eligible preview"),
+        ("windows_probe", "archive role founder dual approval is ready before logout"),
+        ("windows_probe", "archive role logout revokes founder and scrubs approved review"),
+        ("windows_probe", "archive role revoked founder preview cannot commit through real adapter"),
+        ("windows_probe", "archive role actual canonical supervisor login succeeds"),
+        ("windows_probe", "archive role supervisor cannot navigate or open removal"),
+        ("windows_probe", "archive role direct stale UI calls expose no administration or approval"),
+        ("windows_probe", "archive role supervisor direct adapter preview denied"),
+        ("windows_probe", "archive role supervisor direct adapter commit denied"),
+        ("windows_probe", "archive role forged privileged role cannot override stored supervisor role"),
+        ("windows_probe", "archive role rejected attempts preserve roster history and mutation evidence"),
+        ("windows_probe", "archive role supervisor logout revokes actual session"),
+        ("windows_probe", "NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS"),
         ("release", "$output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS')"),
+        ("release", "$output.Contains('NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS')"),
         ("windows_probe", "external lookup begins with durable inactive identity and closed assignment"),
         ("windows_probe", "external lookup exact number matches original transferred identity"),
         ("windows_probe", "external lookup actual RTL read-only results grid"),
