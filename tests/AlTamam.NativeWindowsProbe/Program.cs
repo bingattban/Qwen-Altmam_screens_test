@@ -2216,11 +2216,13 @@ internal static class Program
 
                 }
                 if (bulkVm.IsAuthenticated) await bulkVm.LogoutAsync();
+                // The movements partition explicitly logs out both founder and supervisor.
+                int expectedLogoutCount = movementsOnly && !combined ? 2 : 1;
                 Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                     daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
                     await CountsMatchAsync(db,
                         ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0),
-                        ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", movementsOnly && !combined ? 2 : 1)),
+                        ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", expectedLogoutCount)),
                     "bulk logout scrubs selection and revokes durable session");
                 Console.WriteLine("NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified");
             }
@@ -3906,7 +3908,7 @@ internal static class Program
             command.CommandText = """
                 INSERT INTO Persons(PersonId,CurrentVisibleName,NormalizedName,CurrentServiceNumberA,
                     NormalizedServiceNumberA,FirstRecordedLocalDate,FirstRecordedAtUtc,OrganizationalStatus,ActiveFlag,RowVersion)
-                VALUES($id,'ARCHIVE ROLE TARGET','ARCHIVE ROLE TARGET',$number,$prior,$now,1,1,1);
+                VALUES($id,'ARCHIVE ROLE TARGET','ARCHIVE ROLE TARGET',$number,$number,$prior,$now,1,1,1);
                 INSERT INTO PersonIdentityHistory(PersonId,NameSnapshot,ServiceNumberASnapshot,ValidFromLocalDate,
                     ValidToLocalDate,ChangedByUserId,RecordedAtUtc,Reason)
                 VALUES($id,'ARCHIVE ROLE TARGET',$number,$prior,NULL,$actor,$now,'Synthetic archive role fixture');
