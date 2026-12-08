@@ -843,7 +843,8 @@ jobs:
                   -not $output.Contains('NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS') -or
-                  -not $output.Contains('NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS')) {
+                  -not $output.Contains('NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS')) {
                 throw "Native isolated archive roles probe failed: $errors"
               }
             }
