@@ -327,13 +327,18 @@ internal static class Program
             FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenPersonnelReportsCommand)) is not null);
         var personnel = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenPersonnelReportsCommand))!;
         var monthly = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenMonthlyReportsCommand));
+        var groupEntry = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.OpenGroupReportEntryCommand));
         Require(personnel.IsEnabled && monthly is { IsEnabled: true }, "founder report destinations enabled");
+        Require(groupEntry is { IsEnabled: true } &&
+            !vm.Administration.GroupReport.IsOpen && !vm.MonthlyAttendance.Excel.IsOpen,
+            "native reports direct group entry is bound without implicit report or export");
         Require(personnel.Command.CanExecute(personnel.CommandParameter), "personnel report command available");
         personnel.Command.Execute(personnel.CommandParameter);
         await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Administration) &&
             vm.Administration.IsDataConnected && !vm.Administration.IsLoading &&
             FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
 
+        Require(!vm.OpenGroupReportEntryCommand.CanExecute(null), "group entry denied outside reports");
         vm.NavigateCommand.Execute(NativeScreen.Reports);
         await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Reports) &&
             FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenMonthlyReportsCommand)) is not null);

@@ -18,6 +18,9 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     private readonly NativeCommand _logoutCommand;
     private readonly NativeCommand _openAdministrativeHistoricalCommand;
     private readonly NativeCommand _openRosterExportCommand;
+    private readonly NativeCommand _openGroupReportEntryCommand;
+    private Task _administrationEntryRefresh = Task.CompletedTask;
+    private long _navigationGeneration;
     private NativePageViewModel _currentPage;
     private Task _settingsEntryRefresh=Task.CompletedTask;
     private INativeAuthenticationBackend? _backend;
@@ -112,7 +115,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
                     if (screen == NativeScreen.MonthlyAttendance)
                         _ = MonthlyAttendance.RefreshAsync();
                     if (screen == NativeScreen.Administration)
-                        _ = Administration.RefreshAsync();
+                        _administrationEntryRefresh = Administration.RefreshAsync();
                     if (screen == NativeScreen.AuditLog)
                         _ = Audit.RefreshAsync();
                     if (screen == NativeScreen.Accounts)
@@ -125,11 +128,13 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
         _openAdministrativeHistoricalCommand = new NativeCommand(
             _ => _ = OpenAdministrativeHistoricalAsync(), _ => CanOpenAdministrativeHistorical());
         _openRosterExportCommand = new NativeCommand(_ => OpenRosterExport(), _ => CanOpenRosterExport());
+        _openGroupReportEntryCommand = new NativeCommand(_ => _ = OpenGroupReportEntryAsync(), _ => CanOpenGroupReportEntry());
         _navigateCommand.CanExecuteChanged += (_, _) =>
         {
             _openAdministrativeHistoricalCommand.NotifyAvailabilityChanged();
             _openRosterExportCommand.NotifyAvailabilityChanged();
             Reports.NotifyAvailability();
+            _openGroupReportEntryCommand.NotifyAvailabilityChanged();
         };
         Administration.PropertyChanged += (_, _) =>
         {
@@ -219,6 +224,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     public ICommand NavigateCommand => _navigateCommand;
     public ICommand OpenAdministrativeHistoricalCommand => _openAdministrativeHistoricalCommand;
     public ICommand OpenRosterExportCommand => _openRosterExportCommand;
+    public ICommand OpenGroupReportEntryCommand => _openGroupReportEntryCommand;
     public ICommand LogoutCommand => _logoutCommand;
     public NativePageViewModel CurrentPage
     {
@@ -227,7 +233,9 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
         {
             if (ReferenceEquals(_currentPage, value)) return;
             _currentPage = value;
+            ++_navigationGeneration;
             Changed(nameof(CurrentPage));
+            _openGroupReportEntryCommand.NotifyAvailabilityChanged();
             Reports.NotifyAvailability();
             _openAdministrativeHistoricalCommand.NotifyAvailabilityChanged();
             _openRosterExportCommand.NotifyAvailabilityChanged();
@@ -251,6 +259,28 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     {
         if(CanOpenReportDestination(destination))
             _navigateCommand.Execute(destination);
+    }
+
+    private bool CanOpenGroupReportEntry() =>
+        !IsBusy && Reports.OpenPersonnelReportsCommand.CanExecute(null);
+
+    // Open the canonical picker, never select people or execute a report.
+    // A delayed directory read cannot reopen a picker after a new navigation
+    // or session, or replace another explicitly opened administration review.
+    public async Task OpenGroupReportEntryAsync()
+    {
+        if (!CanOpenGroupReportEntry() || _active is not { } actor) return;
+        _navigateCommand.Execute(NativeScreen.Administration);
+        if (!ReferenceEquals(CurrentPage, Administration)) return;
+        var generation = _navigationGeneration;
+        var refresh = _administrationEntryRefresh;
+        await refresh;
+        if (_active == actor && !IsBusy && generation == _navigationGeneration &&
+            ReferenceEquals(CurrentPage, Administration) &&
+            ReferenceEquals(refresh, _administrationEntryRefresh) &&
+            Administration.CanLeaveForHistoricalReview &&
+            Administration.OpenGroupReportCommand.CanExecute(null))
+            Administration.OpenGroupReportCommand.Execute(null);
     }
 
     private bool CanOpenRosterExport() =>
@@ -596,6 +626,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
         Reminders.NotifyEntry();
         ReminderDelivery.NotifyAvailability();
         Reports.NotifyAvailability();
+        _openGroupReportEntryCommand.NotifyAvailabilityChanged();
         _logoutCommand.NotifyAvailabilityChanged();
         _openAdministrativeHistoricalCommand.NotifyAvailabilityChanged();
         _openRosterExportCommand.NotifyAvailabilityChanged();
