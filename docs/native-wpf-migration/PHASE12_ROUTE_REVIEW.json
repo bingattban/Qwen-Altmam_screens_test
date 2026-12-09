@@ -212,7 +212,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeMovementArchiveView.xaml",
         "src/AlTamam.NativePresentation/NativeMovementArchiveViewModel.cs"
       ],
-      "note": "Read-only transfer archive. Phase 12D.4 exercises actual Arabic RTL immutable grid on two independently committed internal/external transfers, exact historical SQLCipher snapshot comparison, bound detail and actor, type/number filters, stale row rejection, close/logout privacy and unchanged durable counts (CI pending). Populated return archive and full physical visual acceptance remain open.",
+      "note": "Read-only transfer archive. Phase 12D.4 actual Arabic RTL immutable grid on committed internal/external transfers, SQLCipher snapshot comparison, bound detail and actor, type/number filters, stale row rejection, close/logout privacy and unchanged durable counts passed x86/x64. Phase 12D.5 adds genuine returned identity detail, excludes separation, and exercises 50+1 pagination, filter/search reset and read-only preservation using 50 synthetic immutable archive rows in the disposable fixture (CI pending). Physical visual acceptance remains open.",
       "functionalParityVerified": false
     },
     {

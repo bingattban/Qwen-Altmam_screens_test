@@ -723,7 +723,24 @@ def check(files: dict[str, str]) -> list[str]:
     marker="NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified"
     require("windows_probe", marker, "Missing populated separation runtime marker")
     require("release", marker, "Release must require populated separation runtime marker")
-    for return_marker in ("NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified", "NATIVE RETURN PROBE PASS: original identity and historical records"):
+    for token in (
+        "await ProbeReturnArchivePaginationAsync(presenter, vm, db, originalId, actor.UserId);",
+        "return archive begins with genuine separation and return",
+        "return archive all filter includes genuine return but excludes separation",
+        "return archive actual details preserve canonical return identity and actor",
+        "movement archive synthetic fifty distinct read-only paging rows",
+        "movement archive independent expected 51 rows without separation",
+        "movement archive pagination exact first fifty and next enabled",
+        "movement archive pagination exact second page no duplicate or stale row",
+        "movement archive pagination previous restores exact ordered first page",
+        "movement archive return filter resets pagination to genuine return",
+        "movement archive external filter exact fifty boundary",
+        "movement archive number search resets page and returns original return",
+        "movement archive pagination close and read-only durable invariants",
+        "NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS",
+    ):
+        require("windows_probe", token, "Missing return archive pagination evidence: "+token)
+    for return_marker in ("NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified", "NATIVE RETURN PROBE PASS: original identity and historical records", "NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS"):
         require("windows_probe", return_marker, "Missing isolated return runtime marker")
         require("release", return_marker, "Release must require isolated return runtime marker")
     require("release", "-ArgumentList '--return'", "Missing independent return probe process")
@@ -1662,6 +1679,21 @@ if __name__ == "__main__":
         ("windows_probe", "NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified"),
         ("release", "NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified"),
         ("release", "NATIVE RETURN PROBE PASS: original identity and historical records"),
+        ("release", "NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS"),
+        ("windows_probe", "await ProbeReturnArchivePaginationAsync(presenter, vm, db, originalId, actor.UserId);"),
+        ("windows_probe", "return archive begins with genuine separation and return"),
+        ("windows_probe", "return archive all filter includes genuine return but excludes separation"),
+        ("windows_probe", "return archive actual details preserve canonical return identity and actor"),
+        ("windows_probe", "movement archive synthetic fifty distinct read-only paging rows"),
+        ("windows_probe", "movement archive independent expected 51 rows without separation"),
+        ("windows_probe", "movement archive pagination exact first fifty and next enabled"),
+        ("windows_probe", "movement archive pagination exact second page no duplicate or stale row"),
+        ("windows_probe", "movement archive pagination previous restores exact ordered first page"),
+        ("windows_probe", "movement archive return filter resets pagination to genuine return"),
+        ("windows_probe", "movement archive external filter exact fifty boundary"),
+        ("windows_probe", "movement archive number search resets page and returns original return"),
+        ("windows_probe", "movement archive pagination close and read-only durable invariants"),
+        ("windows_probe", "NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS"),
         ("release", "-ArgumentList '--return'"),
         ("crash_probe", "await KillAtBoundaryAsync(root,key,\"writing\",opposite);"),
         ("crash_probe", "await KillAtBoundaryAsync(root,key,\"published\",opposite);"),

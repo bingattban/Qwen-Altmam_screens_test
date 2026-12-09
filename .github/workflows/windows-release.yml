@@ -810,6 +810,7 @@ jobs:
               Write-Host $output
               if ($process.ExitCode -ne 0 -or -not $output -or
                   -not $output.Contains('NATIVE RETURN PROBE PASS: original identity and historical records') -or
+                  -not $output.Contains('NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified') -or
                   -not $output.Contains('NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE DASHBOARD LOGOUT PRIVACY ACCEPTANCE PASS') -or
