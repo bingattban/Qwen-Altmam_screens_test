@@ -794,17 +794,17 @@ jobs:
               $stdout = Join-Path $probe 'return.stdout.txt'
               $stderr = Join-Path $probe 'return.stderr.txt'
               $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--return' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-              # Run 47542351141 x86 passed Dashboard pagination and reached
-              # the final off-page removal while still progressing at 420s.
-              # Allow a bounded 600s for this expanded fixture, not a fixed wait.
-              if (-not $process.WaitForExit(600000)) {
+              # Run 48312857332 x86 passed historical separation and the
+              # movement archive pagination, reaching the final archived lookup
+              # at 584s. Allow bounded 780s without dropping any assertions.
+              if (-not $process.WaitForExit(780000)) {
                 try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
                 finally {
                   foreach ($log in @($stdout, $stderr)) {
                     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
                   }
                 }
-                throw 'Native isolated return probe timed out after 600 seconds; see last stage above'
+                throw 'Native isolated return probe timed out after 780 seconds; see last stage above'
               }
               $output = Get-Content -LiteralPath $stdout -Raw
               $errors = Get-Content -LiteralPath $stderr -Raw
