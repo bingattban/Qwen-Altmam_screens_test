@@ -760,7 +760,20 @@ def check(files: dict[str, str]) -> list[str]:
         "NATIVE HISTORICAL SEPARATION ARCHIVE ACCEPTANCE PASS",
     ):
         require("windows_probe", token, "Missing separation review/history evidence: "+token)
-    for return_marker in ("NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified", "NATIVE RETURN PROBE PASS: original identity and historical records", "NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS", "NATIVE HISTORICAL SEPARATION ARCHIVE ACCEPTANCE PASS"):
+    for token in (
+        "return actual RTL review shows historical identity and requires explicit destination",
+        "return unknown destination denied",
+        "return actual destination selection enables preview only",
+        "return withdrawing identity acknowledgement revokes approval",
+        "return actual confirm enabled only with explicit identity acknowledgement",
+        "return completed review scrubs identity and rejects stale or active rows",
+        "separation and return supervisor commands denied in actual session",
+        "separation and return denied commands leave review closed",
+        "NATIVE ARCHIVED RETURN REVIEW ACCEPTANCE PASS",
+        "NATIVE SEPARATION RETURN SUPERVISOR ROLE ACCEPTANCE PASS",
+    ):
+        require("windows_probe", token, "Missing return review and role evidence: "+token)
+    for return_marker in ("NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified", "NATIVE RETURN PROBE PASS: original identity and historical records", "NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS", "NATIVE HISTORICAL SEPARATION ARCHIVE ACCEPTANCE PASS", "NATIVE ARCHIVED RETURN REVIEW ACCEPTANCE PASS"):
         require("windows_probe", return_marker, "Missing isolated return runtime marker")
         require("release", return_marker, "Release must require isolated return runtime marker")
     require("release", "-ArgumentList '--return'", "Missing independent return probe process")
@@ -1066,7 +1079,7 @@ def check(files: dict[str, str]) -> list[str]:
         problems.append("Independent native scenarios require fail-fast false and bounded jobs")
     for scenario, argument, bound, markers in (
         ("bulk", "--bulk", 1200000, ("NATIVE BULK PROBE PASS: group selection, atomic attendance and durable logout",)),
-        ("archive-roles", "--archive-roles", 900000, ("$output.Contains(\'NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS\')", "$output.Contains('NATIVE INTERNAL MOVEMENT ARCHIVE ACCEPTANCE PASS')")),
+        ("archive-roles", "--archive-roles", 900000, ("$output.Contains(\'NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS\')", "$output.Contains('NATIVE INTERNAL MOVEMENT ARCHIVE ACCEPTANCE PASS')", "$output.Contains('NATIVE SEPARATION RETURN SUPERVISOR ROLE ACCEPTANCE PASS')")),
         ("external-batch", "--external-batch", 720000, ("$output.Contains('NATIVE EXTERNAL BATCH PROBE PASS: independent encrypted transfer and account lifecycle')", "$output.Contains('NATIVE BULK EXTERNAL TRANSFER ATOMIC ACCEPTANCE PASS')", "$output.Contains('NATIVE EXTERNAL MOVEMENT ARCHIVE LOGOUT ACCEPTANCE PASS')")),
         ("crash-individual", "--export-crash-individual", 360000, ("NATIVE INDIVIDUAL HOLDER PROBE PASS",)),
         ("crash-group", "--export-crash-group", 360000, ("NATIVE GROUP HOLDER PROBE PASS",)),
@@ -1703,6 +1716,18 @@ if __name__ == "__main__":
         ("release", "NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS"),
         ("release", "NATIVE SEPARATION REVIEW ACCEPTANCE PASS"),
         ("release", "NATIVE HISTORICAL SEPARATION ARCHIVE ACCEPTANCE PASS"),
+        ("release", "NATIVE ARCHIVED RETURN REVIEW ACCEPTANCE PASS"),
+        ("release", "$output.Contains('NATIVE SEPARATION RETURN SUPERVISOR ROLE ACCEPTANCE PASS')"),
+        ("windows_probe", "return actual RTL review shows historical identity and requires explicit destination"),
+        ("windows_probe", "return unknown destination denied"),
+        ("windows_probe", "return actual destination selection enables preview only"),
+        ("windows_probe", "return withdrawing identity acknowledgement revokes approval"),
+        ("windows_probe", "return actual confirm enabled only with explicit identity acknowledgement"),
+        ("windows_probe", "return completed review scrubs identity and rejects stale or active rows"),
+        ("windows_probe", "separation and return supervisor commands denied in actual session"),
+        ("windows_probe", "separation and return denied commands leave review closed"),
+        ("windows_probe", "NATIVE ARCHIVED RETURN REVIEW ACCEPTANCE PASS"),
+        ("windows_probe", "NATIVE SEPARATION RETURN SUPERVISOR ROLE ACCEPTANCE PASS"),
         ("windows_probe", "separation actual RTL review binds exact identity and mandatory reason"),
         ("windows_probe", "separation blank reason denied"),
         ("windows_probe", "separation short reason denied"),
