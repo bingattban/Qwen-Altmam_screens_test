@@ -285,7 +285,7 @@
         "src/AlTamam.NativePresentation/NativeIndividualExcelViewModel.cs",
         "src/AlTamam.NativePresentation/NativePersonnelGroupExcelViewModel.cs"
       ],
-      "note": "Individual/group reports and Excel through Administration, not yet a complete Reports landing section. Phase 12F.1 adds a direct native group-report picker entry from Reports, using the authorized directory refresh and existing explicit person selection; no report or Excel output on entry. Windows CI and physical acceptance pending.",
+      "note": "Individual/group reports and Excel through Administration, not yet a complete Reports landing section. Phase 12F.1 adds a direct native group-report picker entry from Reports, using the authorized directory refresh and existing explicit person selection; no report or Excel output on entry. Exact-head 12F.1 Core/Release 48353094500/48353094480 passed; physical acceptance pending. Phase 12F.2 combines independently successful historical report/Excel RTL control checks of PR #283 with the direct entry. Bulk executes the actual Reports button and verifies an unapproved picker before existing report/export sequence; movements retains Administration entry. Combined Windows CI pending.",
       "functionalParityVerified": false
     },
     {
@@ -298,7 +298,7 @@
         "src/AlTamam.NativePresentation/NativeIndividualExcelViewModel.cs",
         "src/AlTamam.NativePresentation/NativePersonnelGroupExcelViewModel.cs"
       ],
-      "note": "Individual/group reports and Excel through Administration, not yet a complete Reports landing section. Phase 12F.1 adds a direct native group-report picker entry from Reports, using the authorized directory refresh and existing explicit person selection; no report or Excel output on entry. Windows CI and physical acceptance pending.",
+      "note": "Individual/group reports and Excel through Administration, not yet a complete Reports landing section. Phase 12F.1 adds a direct native group-report picker entry from Reports, using the authorized directory refresh and existing explicit person selection; no report or Excel output on entry. Exact-head 12F.1 Core/Release 48353094500/48353094480 passed; physical acceptance pending. Phase 12F.2 combines independently successful historical report/Excel RTL control checks of PR #283 with the direct entry. Bulk executes the actual Reports button and verifies an unapproved picker before existing report/export sequence; movements retains Administration entry. Combined Windows CI pending.",
       "functionalParityVerified": false
     },
     {

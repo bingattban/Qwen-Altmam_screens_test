@@ -515,6 +515,22 @@ def check(files: dict[str, str]) -> list[str]:
         "individual report closes and scrubs history",
     ):
         require("windows_probe", token, "Individual Excel evidence removed: "+token)
+    for token in (
+        "individual report actual RTL controls and export entry",
+        "individual report displays exact historical attendance row",
+        "individual report actual confirmation enabled after preview",
+        "group report actual RTL controls and export entry",
+        "group report displays exact approved historical rows",
+        "group report actual confirmation enabled after preview",
+        "direct group entry displays picker without report or publication",
+        "ExecuteBoundButton(presenter, vm.OpenGroupReportEntryCommand)",
+        "NATIVE DIRECT GROUP REPORT ENTRY ACCEPTANCE PASS",
+        "NATIVE INDIVIDUAL REPORT CONTROL ACCEPTANCE PASS",
+        "NATIVE GROUP REPORT CONTROL ACCEPTANCE PASS",
+    ):
+        require("windows_probe", token, "Missing native report control evidence: "+token)
+    for marker in ("NATIVE INDIVIDUAL REPORT CONTROL ACCEPTANCE PASS", "NATIVE GROUP REPORT CONTROL ACCEPTANCE PASS"):
+        require("release", marker, "Release must require native report control evidence: "+marker)
     individual=probe.find("await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);")
     if not export<individual<reports_logout:
         problems.append("Individual export must follow monthly export and precede durable logout")
@@ -1216,6 +1232,9 @@ def check(files: dict[str, str]) -> list[str]:
             "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified",
             "NATIVE PROBE CHECKPOINT: monthly Excel preview, safe destination and independent workbook readback verified",
             "NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified",
+            "NATIVE INDIVIDUAL REPORT CONTROL ACCEPTANCE PASS",
+            "NATIVE GROUP REPORT CONTROL ACCEPTANCE PASS",
+            "NATIVE DIRECT GROUP REPORT ENTRY ACCEPTANCE PASS",
             "NATIVE PROBE CHECKPOINT: group historical site filter verified",
             "NATIVE PROBE CHECKPOINT: group historical status and movement filters verified",
             "NATIVE PROBE CHECKPOINT: output junction and ancestor redirection rejected",
@@ -1227,6 +1246,8 @@ def check(files: dict[str, str]) -> list[str]:
             "NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout",
             "NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified",
             "NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified",
+            "NATIVE INDIVIDUAL REPORT CONTROL ACCEPTANCE PASS",
+            "NATIVE GROUP REPORT CONTROL ACCEPTANCE PASS",
             "NATIVE PROBE CHECKPOINT: movement fixture published real prior individual and group workbooks",
             "NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified",
             "NATIVE SEPARATION REVIEW ACCEPTANCE PASS",
@@ -1602,6 +1623,20 @@ if __name__ == "__main__":
         ("windows_probe", "await RunBulkAsync(app);"),
         ("windows_probe", "await ProbeMonthlyExcelAsync(presenter, bulkVm, db, outputFolder);"),
         ("windows_probe", "await ProbeIndividualExcelAsync(presenter, bulkVm, db, outputFolder);"),
+        ("windows_probe", "individual report actual RTL controls and export entry"),
+        ("windows_probe", "individual report displays exact historical attendance row"),
+        ("windows_probe", "individual report actual confirmation enabled after preview"),
+        ("windows_probe", "group report actual RTL controls and export entry"),
+        ("windows_probe", "group report displays exact approved historical rows"),
+        ("windows_probe", "group report actual confirmation enabled after preview"),
+        ("windows_probe", "NATIVE INDIVIDUAL REPORT CONTROL ACCEPTANCE PASS"),
+        ("windows_probe", "NATIVE GROUP REPORT CONTROL ACCEPTANCE PASS"),
+        ("release", "NATIVE INDIVIDUAL REPORT CONTROL ACCEPTANCE PASS"),
+        ("release", "NATIVE GROUP REPORT CONTROL ACCEPTANCE PASS"),
+        ("release", "NATIVE DIRECT GROUP REPORT ENTRY ACCEPTANCE PASS"),
+        ("windows_probe", "NATIVE DIRECT GROUP REPORT ENTRY ACCEPTANCE PASS"),
+        ("windows_probe", "direct group entry displays picker without report or publication"),
+        ("windows_probe", "ExecuteBoundButton(presenter, vm.OpenGroupReportEntryCommand)"),
         ("windows_probe", "await ProbeGroupExcelAsync(presenter, bulkVm, db, outputFolder);"),
         ("windows_probe", "visible group selection alone is not approval"),
         ("group_view", "عند إتاحة التنقل بين الصفحات، أضف المحددين صراحة من كل صفحة؛ الحد الأقصى 100 فرد."),

@@ -614,6 +614,9 @@ jobs:
                   -not $output.Contains('NATIVE AUTO REGISTER LOST RECEIPT RECOVERY ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified') -or
+                  -not $output.Contains('NATIVE INDIVIDUAL REPORT CONTROL ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE GROUP REPORT CONTROL ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE DIRECT GROUP REPORT ENTRY ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical site filter verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: group historical status and movement filters verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: output junction and ancestor redirection rejected') -or
@@ -774,6 +777,8 @@ jobs:
                   -not $output.Contains('NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: bulk initial and revision, mixed selection rejection and excluded person verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified') -or
+                  -not $output.Contains('NATIVE INDIVIDUAL REPORT CONTROL ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE GROUP REPORT CONTROL ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: movement fixture published real prior individual and group workbooks') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified') -or
                   -not $output.Contains('NATIVE SEPARATION REVIEW ACCEPTANCE PASS') -or

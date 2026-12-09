@@ -2445,6 +2445,16 @@ internal static class Program
             history.Report.Attendance.Count == 1,
             "individual report resolves exact stable identity and attendance history: " + history.ErrorMessage);
         await WaitForAsync(() => FindVisible<NativePersonnelReportView>(presenter, _ => true) is not null);
+        var reportView = FindVisible<NativePersonnelReportView>(presenter, _ => true)!;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var attendanceGrid = FindNamedGrid(reportView, "سجل التحضير التاريخي للصفحة المختارة");
+        Require(reportView.FlowDirection == FlowDirection.RightToLeft &&
+            attendanceGrid is { IsLoaded: true, IsVisible: true } &&
+            FindVisible<Button>(reportView, b => ReferenceEquals(b.Command, history.Excel.OpenPreviewCommand)) is { IsEnabled: true },
+            "individual report actual RTL controls and export entry");
+        RequireGrid(attendanceGrid!, new[] { "التاريخ", "الحالة", "الموقع", "الاسم وقتها", "الرقم (ع) وقتها", "المصدر" }, 6, 1);
+        Require(ReferenceEquals(attendanceGrid!.Items[0], history.Report!.Attendance[0]),
+            "individual report displays exact historical attendance row");
         string absence = history.Report!.Attendance.Single().StatusName;
         string recordedDay = history.Report.Attendance.Single().Date;
         long auditBefore = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_EXCEL_EXPORT';");
@@ -2462,6 +2472,9 @@ internal static class Program
         Require(Directory.GetFiles(folder).Length == 1 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_EXCEL_EXPORT';") == auditBefore,
             "individual preview writes no workbook or export audit");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(FindVisible<Button>(reportView, b => ReferenceEquals(b.Command, excel.ConfirmCommand)) is { IsEnabled: true },
+            "individual report actual confirmation enabled after preview");
         await RecordProbeOperatorActionAsync(vm, "confirm individual Excel");
         TraceStage("confirming individual historical Excel");
         ExecuteBoundButton(presenter, excel.ConfirmCommand);
@@ -2512,6 +2525,7 @@ internal static class Program
         Require(!excel.IsOpen && excel.Preview is null && excel.Receipt is null, "individual export review clears approval and receipt");
         ExecuteBoundButton(presenter, history.CloseCommand);
         Require(!history.IsOpen && history.Report is null, "individual report closes and scrubs history");
+        Console.WriteLine("NATIVE INDIVIDUAL REPORT CONTROL ACCEPTANCE PASS");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified");
     }
 
@@ -2531,7 +2545,15 @@ internal static class Program
         var admin = vm.Administration;
         Require(ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected &&
             admin.Rows.Count == 3, "group report starts from authorized roster");
-        ExecuteBoundButton(presenter, admin.OpenGroupReportCommand);
+        if (movementFixtureOnly)
+            ExecuteBoundButton(presenter, admin.OpenGroupReportCommand);
+        else
+        {
+            vm.NavigateCommand.Execute(NativeScreen.Reports);
+            await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Reports) &&
+                FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.OpenGroupReportEntryCommand)) is { IsEnabled: true });
+            ExecuteBoundButton(presenter, vm.OpenGroupReportEntryCommand);
+        }
         var group = admin.GroupReport;
         var excel = group.Excel;
         await WaitForAsync(() => group.IsOpen && !group.IsLoading &&
@@ -2539,6 +2561,14 @@ internal static class Program
         Require(group.IsPagedPicker && group.CandidateRows.Count == 3 &&
             group.SelectedCount == 0 && !group.RunCommand.CanExecute(null) &&
             !excel.OpenPreviewCommand.CanExecute(null), "group report never automatically approves roster");
+        if (!movementFixtureOnly)
+        {
+            Require(ReferenceEquals(presenter.Content, admin) && group.Report is null &&
+                !excel.IsOpen && !vm.OpenGroupReportEntryCommand.CanExecute(null) &&
+                Directory.GetFiles(folder).Length == prior.Count,
+                "direct group entry displays picker without report or publication");
+            Console.WriteLine("NATIVE DIRECT GROUP REPORT ENTRY ACCEPTANCE PASS");
+        }
         var view = FindVisible<NativePersonnelGroupReportView>(presenter, _ => true)!;
         var picker = (ListBox)view.FindName("GroupPeopleSelector");
         var chosen = group.CandidateRows.Where(row => row.ServiceNumberA == "923451" ||
@@ -2563,6 +2593,16 @@ internal static class Program
             group.Report.DailyStatuses[0].StatusId == "STS-ABSENT" &&
             group.Report.DailyStatuses[0].Count == 1 && group.Report.DailyStatuses[0].PersonCount == 1,
             "canonical group report includes prepared and unprepared identities without outside totals: " + group.ErrorMessage);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var personsGrid = FindNamedGrid(view, "المجموعة المختارة بمعرفات الأفراد ومجاميع أصلية");
+        Require(view.FlowDirection == FlowDirection.RightToLeft &&
+            personsGrid is { IsLoaded: true, IsVisible: true } &&
+            FindVisible<Button>(view, b => ReferenceEquals(b.Command, excel.OpenPreviewCommand)) is { IsEnabled: true },
+            "group report actual RTL controls and export entry");
+        RequireGrid(personsGrid!, new[] { "الرقم (ع)", "الرتبة", "الاسم الحالي", "أول تسجيل", "أيام التحضير", "الحركات" }, 6, 2);
+        Require(ReferenceEquals(personsGrid!.Items[0], group.Report!.Persons[0]) &&
+            ReferenceEquals(personsGrid.Items[1], group.Report.Persons[1]),
+            "group report displays exact approved historical rows");
         string date = group.Report!.DailyStatuses[0].Date;
         string absence = group.Report.DailyStatuses[0].StatusName;
         await RecordProbeOperatorActionAsync(vm, "group export preview");
@@ -2571,6 +2611,10 @@ internal static class Program
         Require(excel.Preview is { PersonCount: 2, AttendanceTotal: 1 } &&
             ids.SetEquals(excel.Preview.PersonIds) && excel.CanConfirm,
             "group preview verifies approved identities and totals: " + excel.Error);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(FindVisible<Button>(view, b => ReferenceEquals(b.Command, excel.ConfirmCommand)) is { IsEnabled: true },
+            "group report actual confirmation enabled after preview");
+        Console.WriteLine("NATIVE GROUP REPORT CONTROL ACCEPTANCE PASS");
         if (movementFixtureOnly)
         {
             // The movement partition needs genuine prior report files to protect
