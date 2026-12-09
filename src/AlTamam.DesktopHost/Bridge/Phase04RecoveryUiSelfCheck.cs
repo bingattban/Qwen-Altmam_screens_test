@@ -254,7 +254,10 @@ internal static class Phase04RecoveryUiSelfCheck
                   throw Error("real founder session not active before settings navigation");
                 setStage("founder-session-verified-"+Math.round(performance.now()-sessionStarted)+"ms");
                 setStage("configure-recovery-output");
-                await api.invoke("SetOutputDirectory",{directory:__OUTPUT__});
+                // Test-only setup of the disposable output path. Slow native
+                // settings reads can share the SQLCipher queue under CI load.
+                // Keep a bounded single request; never retry a timed-out write.
+                await api.invoke("SetOutputDirectory",{directory:__OUTPUT__}, {timeoutMs: 45000});
                 setStage("settings-navigation");
                 const settingsNav=document.getElementById("navBtn-settings");
                 if(!settingsNav||settingsNav.hidden||!settingsNav.isConnected)
