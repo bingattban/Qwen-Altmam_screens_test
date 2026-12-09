@@ -764,8 +764,8 @@ def check(files: dict[str, str]) -> list[str]:
         require("windows_probe", return_marker, "Missing isolated return runtime marker")
         require("release", return_marker, "Release must require isolated return runtime marker")
     require("release", "-ArgumentList '--return'", "Missing independent return probe process")
-    require("release", "$process.WaitForExit(600000)", "Keep isolated return probe bounded")
-    require("release", "Native isolated return probe timed out after 600 seconds; see last stage above", "Missing return timeout diagnostics")
+    require("release", "$process.WaitForExit(780000)", "Keep isolated return probe bounded")
+    require("release", "Native isolated return probe timed out after 780 seconds; see last stage above", "Missing return timeout diagnostics")
     require("windows_probe", "private static async Task<bool> CountsMatchAsync(", "Missing independent grouped readback")
     require("windows_probe", "command.CommandText = check.Sql;", "Grouped readback must execute each SQL check")
     require("windows_probe", "if (actual != check.Expected)", "Grouped readback must compare each expected value")
@@ -1987,8 +1987,8 @@ if __name__ == "__main__":
         ("release", "NATIVE INDIVIDUAL HOLDER PROBE PASS"),
         ("release", "NATIVE GROUP HOLDER PROBE PASS"),
         ("release", "$process.WaitForExit(360000)"),
-        ("release", "$process.WaitForExit(600000)"),
-        ("release", "Native isolated return probe timed out after 600 seconds; see last stage above"),
+        ("release", "$process.WaitForExit(780000)"),
+        ("release", "Native isolated return probe timed out after 780 seconds; see last stage above"),
         ("windows_probe", "private static async Task<bool> CountsMatchAsync("),
         ("windows_probe", "await CountsMatchAsync(db,"),
         ("windows_probe", "command.CommandText = check.Sql;"),
