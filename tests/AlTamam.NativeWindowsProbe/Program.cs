@@ -3506,18 +3506,40 @@ internal static class Program
         await WaitForAsync(() => separation.IsOpen &&
             FindVisible<TextBox>(presenter, field => System.Windows.Automation.AutomationProperties.GetName(field) ==
                 "السبب الرسمي للفصل") is not null);
+        var reasonField = FindVisible<TextBox>(presenter, field =>
+            System.Windows.Automation.AutomationProperties.GetName(field) == "السبب الرسمي للفصل")!;
+        Require(FindVisible<NativePersonnelSeparationView>(presenter, _ => true) is { FlowDirection: FlowDirection.RightToLeft } &&
+            reasonField is { IsEnabled: true, IsReadOnly: false, MaxLength: 1000 } &&
+            separation.SelectedPersonName == row.Name && separation.SelectedPersonNumber == row.ServiceNumberA &&
+            separation.SourceSiteName == row.SiteName && !separation.CanPreview && !separation.CanConfirm,
+            "separation actual RTL review binds exact identity and mandatory reason");
+        EnterText(presenter, "السبب الرسمي للفصل", "   ");
+        Require(!separation.CanPreview && !separation.CanConfirm, "separation blank reason denied");
+        EnterText(presenter, "السبب الرسمي للفصل", "فصل");
+        Require(!separation.CanPreview && !separation.CanConfirm, "separation short reason denied");
+        separation.FormReason = new string('x', 1001);
+        Require(!separation.CanPreview && !separation.CanConfirm, "separation oversized reason denied");
         EnterText(presenter, "السبب الرسمي للفصل", reason);
-        Require(separation.FormReason == reason && !separation.ConfirmCommand.CanExecute(null),
+        Require(separation.FormReason == reason && separation.CanPreview && !separation.ConfirmCommand.CanExecute(null),
             "separation requires explicit review of official reason");
         ExecuteBoundButton(presenter, separation.PreviewCommand);
         await WaitForAsync(() => !separation.IsBusy);
+        Require(separation.WaitingForConfirmation && !separation.CanConfirm &&
+            !separation.ConfirmCommand.CanExecute(null),
+            "separation fresh preview starts mandatory safety delay");
+        await separation.ConfirmAsync();
+        Require(!separation.HasUnverifiedCommit && separation.Receipt is null,
+            "separation early direct confirmation cannot dispatch");
         Require(separation.Preview is { MinimumConfirmationSeconds: 5 } preview &&
             preview.Draft.PersonId == row.PersonId && preview.Draft.SourceSiteId == originalSite &&
             preview.Draft.Reason == reason &&
             await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2,
             "separation preview verifies exact identity reason and no movement before confirmation: " + separation.Error);
         // Wait for the actual UI safety delay, independently enforced by the service.
-        await WaitForAsync(() => separation.CanConfirm);
+        await WaitForAsync(() => separation.CanConfirm &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, separation.ConfirmCommand)) is { IsEnabled: true });
+        Require(!separation.WaitingForConfirmation && separation.Preview?.Draft.Reason == reason,
+            "separation actual confirmation enabled only after safety delay");
         ExecuteBoundButton(presenter, separation.ConfirmCommand);
         await WaitForAsync(() => !separation.IsBusy);
         Require(separation.Receipt is { Separated: true } &&
@@ -3543,6 +3565,12 @@ internal static class Program
         var archived = admin.Rows.Single(person => person.PersonId == row.PersonId);
         Require(!archived.Active && archived.StatusName == "مفصول",
             "separation all-status roster retains original immutable identity");
+        Require(!separation.IsOpen && separation.Preview is null && separation.Receipt is null &&
+            separation.FormReason == "" && separation.SelectedPersonName == "" &&
+            separation.SelectedPersonNumber == "" && !separation.CanConfirm &&
+            !admin.OpenSeparationCommand.CanExecute(archived) && !admin.OpenSeparationCommand.CanExecute(row),
+            "separation close scrubs review and rejects inactive or stale identity");
+        Console.WriteLine("NATIVE SEPARATION REVIEW ACCEPTANCE PASS");
         grid = (DataGrid)FindVisual<NativePersonnelDirectoryView>(presenter)!.FindName("PersonnelGrid");
         grid.SelectedItem = archived;
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -4964,6 +4992,7 @@ internal static class Program
                         ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT';", 1),
                         ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_RETURN';", 1)),
                     "return independent SQLCipher readback verifies same person assignments movements attendance and one audit");
+                await ProbeHistoricalSeparationArchiveAsync(presenter, vm, db, originalId, actor.UserId, priorDate);
                 // Keep any unexpected export strictly inside this disposable fixture.
                 Require(OutputDirectorySettings.IsSafeDirectory(outputFolder, db.DatabasePath, out var safe) &&
                     string.Equals(safe, outputFolder, StringComparison.OrdinalIgnoreCase), "return isolated output destination");
@@ -5162,6 +5191,67 @@ internal static class Program
     // The prior separation and current return are genuine canonical operations.
     // Additional immutable rows exist ONLY to exercise read pagination in this
     // disposable encrypted fixture, after all original report assertions.
+
+    private static async Task ProbeHistoricalSeparationArchiveAsync(ContentControl presenter,
+        NativeShellViewModel vm, AlTamamDbContext db, string originalId, string actorId, string priorDate)
+    {
+        await RecordProbeOperatorActionAsync(vm, "historical separation archive after return");
+        var admin = vm.Administration;
+        var archive = admin.SeparationArchive;
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        Require(admin.OpenSeparationArchiveCommand.CanExecute(null),
+            "separation archive authorized entry after genuine return");
+        ExecuteBoundButton(presenter, admin.OpenSeparationArchiveCommand);
+        await WaitForAsync(() => archive.IsOpen && !archive.IsLoading &&
+            FindVisible<NativeSeparationArchiveView>(presenter, _ => true) is not null);
+        var view = FindVisible<NativeSeparationArchiveView>(presenter, _ => true)!;
+        var grid = (DataGrid)view.FindName("SeparationArchiveGrid");
+        Require(grid.IsLoaded && grid.IsVisible && grid.IsReadOnly &&
+            grid.FlowDirection == FlowDirection.RightToLeft && !grid.CanUserAddRows && !grid.CanUserDeleteRows &&
+            grid.Columns.Select(c => c.Header?.ToString()).SequenceEqual(new[]
+                { "الرقم (ع)", "اسم الفرد وقت الفصل", "الموقع", "السبب", "التاريخ", "نفذ العملية" }) &&
+            archive.Total == 1 && grid.Items.Count == 1 && archive.Page == 1 &&
+            !archive.HasNext && !archive.NextPageCommand.CanExecute(null) &&
+            !archive.PreviousPageCommand.CanExecute(null),
+            "separation archive actual RTL immutable grid excludes return movement");
+        var row = archive.Rows.Single();
+        Require(row.PersonId == originalId && row.ServiceNumberA == "923461" &&
+            row.Name == "فرد العودة الاختباري" && row.Reason == "فصل تاريخي اختباري موثق" &&
+            row.EffectiveDate == priorDate && row.ActorUserId == actorId,
+            "separation archive retains historical identity reason date and actor after return");
+        grid.SelectedItem = row;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(view, archive.DetailsCommand);
+        await WaitForAsync(() => !archive.IsDetailLoading);
+        Require(archive.SelectedDetail is { } detail && detail.MovementId == row.MovementId &&
+            detail.PersonId == row.PersonId && detail.Name == row.Name &&
+            detail.ServiceNumberA == row.ServiceNumberA && detail.Reason == row.Reason &&
+            detail.SiteName == row.SiteName && detail.EffectiveDate == row.EffectiveDate &&
+            detail.CommittedAtUtc == row.CommittedAtUtc && detail.ActorUserId == row.ActorUserId,
+            "separation archive actual bound detail matches original historical row");
+        ExecuteBoundButton(view, archive.CloseDetailsCommand);
+        Require(!archive.HasDetail && archive.SelectedDetail is null,
+            "separation archive detail close clears historical evidence");
+        EnterText(view, "بحث أرشيف الفصل", "923461");
+        ExecuteBoundButton(view, archive.SearchCommand);
+        await WaitForAsync(() => !archive.IsLoading);
+        Require(archive.Total == 1 && archive.Rows.Single().MovementId == row.MovementId &&
+            !archive.DetailsCommand.CanExecute(row),
+            "separation archive exact number search rejects stale row");
+        ExecuteBoundButton(view, archive.CloseCommand);
+        Require(!archive.IsOpen && archive.Rows.Count == 0 && archive.Total == 0 &&
+            archive.SearchDraft == "" && !archive.HasDetail && !archive.RefreshCommand.CanExecute(null) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE ActiveFlag=1 AND OrganizationalStatus=1;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=3;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=4;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+            "separation archive read-only history and close preserve active returned identity");
+        Console.WriteLine("NATIVE HISTORICAL SEPARATION ARCHIVE ACCEPTANCE PASS");
+    }
+
     private static async Task ProbeReturnArchivePaginationAsync(ContentControl presenter,
         NativeShellViewModel vm, AlTamamDbContext db, string originalId, string actorId)
     {
