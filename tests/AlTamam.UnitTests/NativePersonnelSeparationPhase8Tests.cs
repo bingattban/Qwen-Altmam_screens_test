@@ -218,6 +218,37 @@ public sealed class NativePersonnelSeparationPhase8Tests
         Assert.True(vm.IsOpen);
     }
 
+
+    [Theory]
+    [InlineData(UserRole.GeneralAdministration)]
+    [InlineData(UserRole.OrdinaryAdministration)]
+    public async Task Separation_role_change_and_reason_drift_revoke_review(UserRole role)
+    {
+        var backend = new FakeBackend();
+        NativeIdentity actor = Manager with { Role = role };
+        var row = Person();
+        var vm = Create(backend, () => actor, r => ReferenceEquals(r, row));
+        vm.Open(row, "SITE-A", Sites);
+        Assert.True(vm.IsOpen);
+        vm.FormReason = "سبب الفصل الرسمي الموثق";
+        await vm.PreviewAsync();
+        Assert.True(vm.HasPreview);
+        vm.FormReason = "سبب جديد يحتاج مراجعة مستقلة";
+        Assert.Null(vm.Preview);
+        Assert.False(vm.CanConfirm);
+        await vm.ConfirmAsync();
+        Assert.Equal(0, backend.Writes);
+        await vm.PreviewAsync();
+        Assert.True(vm.HasPreview);
+        actor = actor with { Role = UserRole.Supervisor };
+        Assert.False(vm.CanConfirm);
+        await vm.ConfirmAsync();
+        Assert.Equal(0, backend.Writes);
+        vm.ForceCancel();
+        vm.Open(row, "SITE-A", Sites);
+        Assert.False(vm.IsOpen);
+    }
+
     private sealed class FakeBackend : INativePersonnelSeparationBackend
     {
         public int Previews, Writes;
