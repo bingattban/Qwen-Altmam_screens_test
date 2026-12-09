@@ -17,6 +17,9 @@ def check(source: str, driver: str, workflow: str) -> list[str]:
     bad=[]
     if source.count('api.invoke("GetCurrentSession",{}, {timeoutMs: 45000})')!=1:
         bad.append("Test-only founder session verification requires explicit bounded 45s bridge timeout")
+    setup='api.invoke("SetOutputDirectory",{directory:__OUTPUT__}, {timeoutMs: 45000})'
+    if source.count(setup)!=1 or source.count('api.invoke("SetOutputDirectory"')!=1:
+        bad.append("Test-only output setup requires exactly one bounded 45s request without retry")
     required=(
         'setStage("founder-session-check");',
         'authenticated.data?.username!=="phase04-owner"',
@@ -32,6 +35,12 @@ def check(source: str, driver: str, workflow: str) -> list[str]:
     request='api.invoke("GetCurrentSession",{}, {timeoutMs: 45000})'
     if start in source and request in source and source.index(start)>source.index(request):
         bad.append("Session verification must run after authenticated login")
+    verified='setStage("founder-session-verified-"+Math.round(performance.now()-sessionStarted)+"ms");'
+    configure='setStage("configure-recovery-output");'
+    navigate='setStage("settings-navigation");'
+    positions=[source.find(token) for token in (verified,configure,setup,navigate)]
+    if min(positions)<0 or positions!=sorted(positions):
+        bad.append("Output setup must follow real session verification and precede settings navigation")
     if 'TimeSpan.FromSeconds(180)' not in source or '$process.WaitForExit(240000)' not in driver:
         bad.append("Native recovery and enclosing process must remain bounded")
     read_budget=(
@@ -68,6 +77,8 @@ def test_mutations(src: str, driver: str, workflow: str):
         (src.replace('authenticated.data?.username!=="phase04-owner"','false',1),driver,workflow),
         (src.replace('!authenticated.data?.sessionNonce','false',1),driver,workflow),
         (src.replace('setStage("configure-recovery-output");','',1),driver,workflow),
+        (src.replace('api.invoke("SetOutputDirectory",{directory:__OUTPUT__}, {timeoutMs: 45000})','api.invoke("SetOutputDirectory",{directory:__OUTPUT__})',1),driver,workflow),
+        (src.replace('await api.invoke("SetOutputDirectory",{directory:__OUTPUT__}, {timeoutMs: 45000});','await api.invoke("SetOutputDirectory",{directory:__OUTPUT__}, {timeoutMs: 45000}); await api.invoke("SetOutputDirectory",{directory:__OUTPUT__}, {timeoutMs: 45000});',1),driver,workflow),
         (src.replace('if(!reads.has(action))return original.call(this,action,payload,options);','',1),driver,workflow),
         (src.replace('{...options,timeoutMs:45000}:options;','{...options,timeoutMs:180000}:options;',1),driver,workflow),
         (src.replace('error=>{record(error?.errorCode||"failed");throw error;}','error=>null',1),driver,workflow),
@@ -138,4 +149,4 @@ if __name__=="__main__":
     if problems: raise SystemExit("RECOVERY SESSION READINESS FAIL:\n"+"\n".join(problems))
     test_mutations(a,b,c)
     test_read_budget_behavior(a)
-    print("RECOVERY SESSION READINESS PASS: verified founder nonce + identity, bounded UI-only 45s, mandatory failure evidence")
+    print("RECOVERY SESSION READINESS PASS: verified founder nonce + identity, bounded UI-only 45s session/read and single output setup, mandatory failure evidence")
