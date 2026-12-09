@@ -813,6 +813,7 @@ jobs:
                   -not $output.Contains('NATIVE RETURN PROBE PASS: original identity and historical records') -or
                   -not $output.Contains('NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE HISTORICAL SEPARATION ARCHIVE ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE ARCHIVED RETURN REVIEW ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified') -or
                   -not $output.Contains('NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE DASHBOARD LOGOUT PRIVACY ACCEPTANCE PASS') -or
@@ -848,7 +849,8 @@ jobs:
                   -not $output.Contains('NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS') -or
-                  -not $output.Contains('NATIVE INTERNAL MOVEMENT ARCHIVE ACCEPTANCE PASS')) {
+                  -not $output.Contains('NATIVE INTERNAL MOVEMENT ARCHIVE ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE SEPARATION RETURN SUPERVISOR ROLE ACCEPTANCE PASS')) {
                 throw "Native isolated archive roles probe failed: $errors"
               }
             }

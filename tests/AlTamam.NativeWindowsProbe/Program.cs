@@ -4122,6 +4122,20 @@ internal static class Program
         Require(!vm.NavigateCommand.CanExecute(NativeScreen.Administration) &&
             !admin.OpenRemovalCommand.CanExecute(null) && !removal.CanOpen,
             "archive role supervisor cannot navigate or open removal");
+        Require(!admin.OpenSeparationCommand.CanExecute(row) &&
+            !admin.OpenArchivedReturnCommand.CanExecute(row) &&
+            !admin.OpenSeparationArchiveCommand.CanExecute(null) &&
+            !admin.Separation.PreviewCommand.CanExecute(null) &&
+            !admin.Separation.ConfirmCommand.CanExecute(null) &&
+            !admin.Return.PreviewCommand.CanExecute(null) &&
+            !admin.Return.ConfirmCommand.CanExecute(null),
+            "separation and return supervisor commands denied in actual session");
+        admin.OpenSeparationCommand.Execute(row);
+        admin.OpenArchivedReturnCommand.Execute(row);
+        Require(!admin.Separation.IsOpen && !admin.Return.IsOpen &&
+            !admin.SeparationArchive.IsOpen && !admin.Separation.HasPreview && !admin.Return.HasPreview,
+            "separation and return denied commands leave review closed");
+        Console.WriteLine("NATIVE SEPARATION RETURN SUPERVISOR ROLE ACCEPTANCE PASS");
         vm.NavigateCommand.Execute(NativeScreen.Administration);
         removal.Open(new[] { row });
         await removal.PreviewAsync();
@@ -4953,8 +4967,19 @@ internal static class Program
                         "الموقع الذي سيعاد إليه الفرد") is not null);
                 var target = FindVisible<ComboBox>(presenter, field =>
                     System.Windows.Automation.AutomationProperties.GetName(field) == "الموقع الذي سيعاد إليه الفرد")!;
+                Require(FindVisible<NativeArchivedReturnView>(presenter, _ => true) is { FlowDirection: FlowDirection.RightToLeft } &&
+                    returned.OriginalPersonId == originalId && returned.PersonName == name &&
+                    returned.ServiceNumberA == number && returned.PersonStatus == "مفصول" &&
+                    returned.SelectedSiteId == "" && !returned.CanPreview && !returned.CanConfirm &&
+                    target.IsEnabled && returned.SiteOptions.All(x => !string.IsNullOrWhiteSpace(x.SiteId)),
+                    "return actual RTL review shows historical identity and requires explicit destination");
+                returned.SelectedSiteId = "MISSING-RETURN-SITE";
+                Require(!returned.CanPreview && !returned.CanConfirm, "return unknown destination denied");
+                returned.SelectedSiteId = "";
                 target.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, site);
                 target.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+                Require(returned.SelectedSiteId == site && returned.CanPreview && !returned.CanConfirm,
+                    "return actual destination selection enables preview only");
                 ExecuteBoundButton(presenter, returned.PreviewCommand);
                 await WaitForAsync(() => !returned.IsBusy);
                 Require(returned.Preview is { } preview && !returned.HasNumberConflict &&
@@ -4969,6 +4994,16 @@ internal static class Program
                 identity.SetCurrentValue(CheckBox.IsCheckedProperty, true);
                 identity.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
                 Require(returned.IdentityConfirmed && returned.CanConfirm, "return explicit same-human acknowledgement required");
+                identity.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+                identity.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+                Require(!returned.IdentityConfirmed && !returned.CanConfirm && returned.HasPreview,
+                    "return withdrawing identity acknowledgement revokes approval");
+                identity.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+                identity.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Require(returned.CanConfirm &&
+                    FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, returned.ConfirmCommand)) is { IsEnabled: true },
+                    "return actual confirm enabled only with explicit identity acknowledgement");
                 ExecuteBoundButton(presenter, returned.ConfirmCommand);
                 await WaitForAsync(() => !returned.IsBusy);
                 Require(returned.Receipt is { Returned: true } && returned.Receipt.PersonId == originalId &&
@@ -4992,6 +5027,14 @@ internal static class Program
                         ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT';", 1),
                         ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_RETURN';", 1)),
                     "return independent SQLCipher readback verifies same person assignments movements attendance and one audit");
+                Require(!returned.IsOpen && returned.OriginalPersonId == "" && returned.PersonName == "" &&
+                    returned.ServiceNumberA == "" && returned.PersonStatus == "" && returned.SiteOptions.Count == 0 &&
+                    returned.SelectedSiteId == "" && returned.Preview is null && returned.Receipt is null &&
+                    !returned.IdentityConfirmed && !returned.CanConfirm &&
+                    !admin.OpenArchivedReturnCommand.CanExecute(archived) &&
+                    !admin.OpenArchivedReturnCommand.CanExecute(admin.Rows.Single()),
+                    "return completed review scrubs identity and rejects stale or active rows");
+                Console.WriteLine("NATIVE ARCHIVED RETURN REVIEW ACCEPTANCE PASS");
                 await ProbeHistoricalSeparationArchiveAsync(presenter, vm, db, originalId, actor.UserId, priorDate);
                 // Keep any unexpected export strictly inside this disposable fixture.
                 Require(OutputDirectorySettings.IsSafeDirectory(outputFolder, db.DatabasePath, out var safe) &&
