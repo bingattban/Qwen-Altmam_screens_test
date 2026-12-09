@@ -285,7 +285,7 @@
         "src/AlTamam.NativePresentation/NativeIndividualExcelViewModel.cs",
         "src/AlTamam.NativePresentation/NativePersonnelGroupExcelViewModel.cs"
       ],
-      "note": "Individual/group reports and Excel through Administration, not yet a complete Reports landing section. Phase 12F.1 adds a direct native group-report picker entry from Reports, using the authorized directory refresh and existing explicit person selection; no report or Excel output on entry. Exact-head 12F.1 Core/Release 48353094500/48353094480 passed; physical acceptance pending. Phase 12F.2 combines independently successful historical report/Excel RTL control checks of PR #283 with the direct entry. Bulk executes the actual Reports button and verifies an unapproved picker before existing report/export sequence; movements retains Administration entry. Combined Windows CI pending.",
+      "note": "Individual/group reports and Excel through Administration, not yet a complete Reports landing section. Phase 12F.1 adds a direct native group-report picker entry from Reports, using the authorized directory refresh and existing explicit person selection; no report or Excel output on entry. Exact-head 12F.1 Core/Release 48353094500/48353094480 passed; physical acceptance pending. Phase 12F.2 combines independently successful historical report/Excel RTL control checks of PR #283 with the direct entry. Bulk executes the actual Reports button and verifies an unapproved picker before existing report/export sequence; movements retains Administration entry. Combined exact-head Core 48368887572 / Release 48368887543 passed.",
       "functionalParityVerified": false
     },
     {
@@ -298,7 +298,7 @@
         "src/AlTamam.NativePresentation/NativeIndividualExcelViewModel.cs",
         "src/AlTamam.NativePresentation/NativePersonnelGroupExcelViewModel.cs"
       ],
-      "note": "Individual/group reports and Excel through Administration, not yet a complete Reports landing section. Phase 12F.1 adds a direct native group-report picker entry from Reports, using the authorized directory refresh and existing explicit person selection; no report or Excel output on entry. Exact-head 12F.1 Core/Release 48353094500/48353094480 passed; physical acceptance pending. Phase 12F.2 combines independently successful historical report/Excel RTL control checks of PR #283 with the direct entry. Bulk executes the actual Reports button and verifies an unapproved picker before existing report/export sequence; movements retains Administration entry. Combined Windows CI pending.",
+      "note": "Individual/group reports and Excel through Administration, not yet a complete Reports landing section. Phase 12F.1 adds a direct native group-report picker entry from Reports, using the authorized directory refresh and existing explicit person selection; no report or Excel output on entry. Exact-head 12F.1 Core/Release 48353094500/48353094480 passed; physical acceptance pending. Phase 12F.2 combines independently successful historical report/Excel RTL control checks of PR #283 with the direct entry. Bulk executes the actual Reports button and verifies an unapproved picker before existing report/export sequence; movements retains Administration entry. Combined exact-head Core 48368887572 / Release 48368887543 passed.",
       "functionalParityVerified": false
     },
     {
@@ -309,7 +309,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeStatusCatalogView.xaml",
         "src/AlTamam.NativePresentation/NativeStatusCatalogViewModel.cs"
       ],
-      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics.",
+      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. CI pending; no actual status mutation or physical UAT claimed.",
       "functionalParityVerified": false
     },
     {
@@ -320,7 +320,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeStatusCatalogView.xaml",
         "src/AlTamam.NativePresentation/NativeStatusCatalogViewModel.cs"
       ],
-      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics.",
+      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. CI pending; no actual status mutation or physical UAT claimed.",
       "functionalParityVerified": false
     },
     {
@@ -331,7 +331,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeStatusCatalogView.xaml",
         "src/AlTamam.NativePresentation/NativeStatusCatalogViewModel.cs"
       ],
-      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics.",
+      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. CI pending; no actual status mutation or physical UAT claimed.",
       "functionalParityVerified": false
     },
     {
@@ -342,7 +342,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeStatusCatalogView.xaml",
         "src/AlTamam.NativePresentation/NativeStatusCatalogViewModel.cs"
       ],
-      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics.",
+      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. CI pending; no actual status mutation or physical UAT claimed.",
       "functionalParityVerified": false
     },
     {
@@ -353,7 +353,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeStatusCatalogView.xaml",
         "src/AlTamam.NativePresentation/NativeStatusCatalogViewModel.cs"
       ],
-      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics.",
+      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. CI pending; no actual status mutation or physical UAT claimed.",
       "functionalParityVerified": false
     },
     {

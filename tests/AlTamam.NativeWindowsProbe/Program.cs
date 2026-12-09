@@ -428,6 +428,88 @@ internal static class Program
         field.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
     }
 
+    private static async Task ProbeStatusCatalogueAsync(ContentControl presenter, NativeShellViewModel vm, AlTamamDbContext db)
+    {
+        var admin = vm.Administration;
+        var status = admin.StatusCatalog;
+        long definitions = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusDefinitions;");
+        long active = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusDefinitions WHERE ActiveFlag=1;");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long history = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusNameHistory;");
+        Require(active > 0 && active <= 10000, "status fixture has canonical active definitions");
+        ExecuteBoundButton(presenter, admin.OpenStatusCatalogCommand);
+        await WaitForAsync(() => status.IsOpen && !status.IsBusy &&
+            FindVisible<NativeStatusCatalogView>(presenter, _ => true) is not null);
+        var view = FindVisible<NativeStatusCatalogView>(presenter, _ => true)!;
+        var grid = FindNamedGrid(view, "سجل حالات التحضير المعتمدة");
+        Require(view.FlowDirection == FlowDirection.RightToLeft && grid is not null &&
+            status.Statuses.Count == active && status.Statuses.Any(x => x.StatusId == "STS-PRESENT") &&
+            status.Statuses.All(x => x.TodayCount == 0 && x.Revision >= 1),
+            "status actual RTL catalogue contains canonical active definitions");
+        RequireGrid(grid!, new[] { "اسم الحالة", "الرمز", "اللون", "مرات اليوم", "الإصدار", "المعرف الثابت" }, 6, (int)active);
+        Require(grid!.Items.Cast<object>().SequenceEqual(status.Statuses.Cast<object>()),
+            "status grid displays the canonical rows");
+        Require(!status.HasDraft && !status.CanConfirm &&
+            !status.EditCommand.CanExecute(null) && !status.DeactivateCommand.CanExecute(null),
+            "status catalogue never implicitly selects or approves a change");
+        ExecuteBoundButton(view, status.CreateCommand);
+        await WaitForAsync(() => FindVisible<TextBox>(view, t =>
+            System.Windows.Automation.AutomationProperties.GetName(t) == "اسم حالة التحضير") is not null);
+        EnterText(view, "اسم حالة التحضير", "ح");
+        EnterText(view, "رمز حالة التحضير", "ط");
+        EnterText(view, "لون حالة التحضير بصيغة HEX", "red");
+        Require(!status.CanReview && !status.CanConfirm, "status invalid name and color denied");
+        EnterText(view, "اسم حالة التحضير", "حالة اختبار غير محفوظة");
+        EnterText(view, "لون حالة التحضير بصيغة HEX", "#12AB34");
+        Require(status.CanReview && !status.CanConfirm, "status valid draft requires preview");
+        ExecuteBoundButton(view, status.ReviewCommand);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(status.IsReviewing && status.CanConfirm &&
+            FindVisible<Button>(view, b => ReferenceEquals(b.Command, status.ConfirmCommand)) is { IsEnabled: true },
+            "status actual confirmation enabled only after preview");
+        EnterText(view, "لون حالة التحضير بصيغة HEX", "#23BC45");
+        Require(!status.IsReviewing && !status.CanConfirm, "status field drift revokes approval");
+        ExecuteBoundButton(view, status.CancelDraftCommand);
+        Require(!status.HasDraft && status.DraftName == "" && status.DraftSymbol == "" && status.DraftColor == "",
+            "status cancelled create scrubs fields");
+        var row = status.Statuses.Single(x => x.StatusId == "STS-PRESENT");
+        grid.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, row);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(view, status.EditCommand);
+        Require(status.DraftName == row.Name && status.DraftSymbol == row.Symbol &&
+            status.DraftColor == row.Color && !status.CanReview && !status.CanConfirm,
+            "status actual edit binds exact selected identity without automatic approval");
+        ExecuteBoundButton(view, status.CancelDraftCommand);
+        grid.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, row);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(view, status.DeactivateCommand);
+        Require(status.IsDeactivating && !status.CanEditFields && !status.CanConfirm,
+            "status deactivation starts read-only and unapproved");
+        ExecuteBoundButton(view, status.ReviewCommand);
+        await WaitForAsync(() => FindVisible<CheckBox>(view, x =>
+            System.Windows.Automation.AutomationProperties.GetName(x) == "إقرار صريح بتعطيل الحالة مع الحفاظ على التاريخ") is { IsEnabled: true });
+        var consent = FindVisible<CheckBox>(view, x =>
+            System.Windows.Automation.AutomationProperties.GetName(x) == "إقرار صريح بتعطيل الحالة مع الحفاظ على التاريخ")!;
+        Require(!status.CanConfirm && consent.IsChecked != true, "status deactivation requires explicit acknowledgement");
+        consent.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        consent.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        Require(status.CanConfirm, "status deactivation acknowledgement enables confirmation");
+        consent.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+        consent.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        Require(!status.CanConfirm, "status withdrawing acknowledgement revokes confirmation");
+        ExecuteBoundButton(view, status.CancelDraftCommand);
+        ExecuteBoundButton(view, status.CloseCommand);
+        Require(!status.IsOpen && status.Statuses.Count == 0 && !status.HasDraft &&
+            !status.CanConfirm && !status.EditCommand.CanExecute(row) && status.Receipt is null,
+            "status close scrubs catalogue and denies stale row");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusDefinitions;") == definitions &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusDefinitions WHERE ActiveFlag=1;") == active &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusNameHistory;") == history &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "status preview and cancel preserve definitions history and audit");
+        Console.WriteLine("NATIVE STATUS CATALOGUE REVIEW ACCEPTANCE PASS");
+    }
+
     private static async Task ProbePersonnelWritesAsync(Window window, NativeShellViewModel vm, AlTamamDbContext db)
     {
         var presenter = (ContentControl)window.Content;
@@ -436,6 +518,8 @@ internal static class Program
             vm.Administration.IsDataConnected && !vm.Administration.IsLoading &&
             FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
         TraceStage("personnel directory ready");
+        await ProbeStatusCatalogueAsync(presenter, vm, db);
+        await RecordProbeOperatorActionAsync(vm, "personnel create after status catalogue review");
         var mutation = vm.Administration.Mutation;
         Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 0, "fixture initially has no personnel");
 

@@ -58,7 +58,8 @@
                         <TextBlock Text="{Binding Error}" Foreground="{DynamicResource NativeDangerText}"
                                    TextWrapping="Wrap"
                                    AutomationProperties.LiveSetting="Polite"/>
-                        <DataGrid x:Name="StatusGrid" Margin="0,8,0,8" MinHeight="170"
+                        <DataGrid x:Name="StatusGrid" AutomationProperties.Name="سجل حالات التحضير المعتمدة"
+                                  Margin="0,8,0,8" MinHeight="170"
                                   MaxHeight="260"
                                   ItemsSource="{Binding Statuses}"
                                   AutoGenerateColumns="False" IsReadOnly="True"
