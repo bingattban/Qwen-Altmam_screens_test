@@ -5030,6 +5030,7 @@ internal static class Program
                     "return group reads and previews preserve durable records and audit");
                 await ProbeEmptyGroupWorkbookAsync(presenter, vm, db, outputFolder, originalId, priorDate);
                 await ProbeMultiPageGroupAsync(presenter, vm, db, outputFolder, actor.UserId);
+                await ProbeReturnArchivePaginationAsync(presenter, vm, db, originalId, actor.UserId);
                 // Only after the existing 102-person report/paging assertions
                 // have completed, seed a separate archived read fixture. This
                 // is not a production archive operation or a new archive API.
@@ -5101,7 +5102,9 @@ internal static class Program
                 Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 103 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-LOOKUP-PROBE' AND CurrentServiceNumberA='925901' AND NormalizedServiceNumberA='925901' AND ActiveFlag=0 AND OrganizationalStatus=4;") == 1 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 52 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=3 OR MovementType=4;") == 2 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementId LIKE 'MOV-ARCHIVE-PAGING-%';") == 50 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == archiveLookupAudits,
                     "archived lookup preserves durable personnel attendance movement and audit");
                 // Leave the populated lookup open deliberately for logout.
@@ -5153,6 +5156,135 @@ internal static class Program
             }
         }
         finally { Directory.Delete(folder, recursive: true); }
+    }
+
+
+    // The prior separation and current return are genuine canonical operations.
+    // Additional immutable rows exist ONLY to exercise read pagination in this
+    // disposable encrypted fixture, after all original report assertions.
+    private static async Task ProbeReturnArchivePaginationAsync(ContentControl presenter,
+        NativeShellViewModel vm, AlTamamDbContext db, string originalId, string actorId)
+    {
+        await RecordProbeOperatorActionAsync(vm, "return movement archive pagination");
+        var admin = vm.Administration;
+        var archive = admin.Archive;
+        Require(ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected && !admin.IsLoading &&
+            admin.OpenMovementArchiveCommand.CanExecute(null) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2,
+            "return archive begins with genuine separation and return");
+        ExecuteBoundButton(presenter, admin.OpenMovementArchiveCommand);
+        await WaitForAsync(() => archive.IsOpen && !archive.IsLoading &&
+            FindVisible<NativeMovementArchiveView>(presenter, _ => true) is not null);
+        var view = FindVisible<NativeMovementArchiveView>(presenter, _ => true)!;
+        var grid = (DataGrid)view.FindName("MovementArchiveGrid");
+        Require(archive.Total == 1 && archive.Rows.Count == 1 && grid.IsReadOnly &&
+            grid.FlowDirection == FlowDirection.RightToLeft && grid.Items.Count == 1 &&
+            archive.Rows[0].Type == "عودة" && archive.Rows[0].PersonId == originalId &&
+            archive.Rows[0].ServiceNumberA == "923461",
+            "return archive all filter includes genuine return but excludes separation");
+        var returned = archive.Rows.Single();
+        grid.SelectedItem = returned;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(view, archive.DetailsCommand);
+        await WaitForAsync(() => !archive.IsDetailLoading);
+        Require(archive.SelectedDetail is { } detail && detail.MovementId == returned.MovementId &&
+            detail.PersonId == originalId && detail.Type == "عودة" && detail.ActorUsername == vm.Username &&
+            detail.Name == returned.Name && detail.Destination == returned.Destination &&
+            detail.EffectiveDate == returned.EffectiveDate && detail.CommittedAtUtc == returned.CommittedAtUtc,
+            "return archive actual details preserve canonical return identity and actor");
+        ExecuteBoundButton(view, archive.CloseDetailsCommand);
+        ExecuteBoundButton(view, archive.CloseCommand);
+        Require(!archive.IsOpen && archive.Rows.Count == 0 && !archive.HasDetail,
+            "return archive closes before synthetic paging fixture");
+        using (var connection = db.CreateOpenConnection())
+        using (var transaction = connection.BeginTransaction())
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO PersonnelMovements(MovementId,PersonId,PersonNameSnapshot,
+                    ServiceNumberASnapshot,MovementType,SourceSiteId,SourceSiteNameSnapshot,
+                    DestinationSiteId,DestinationSiteNameSnapshot,DestinationExternalName,
+                    SeparationReason,EffectiveLocalDate,CommittedAtUtc,ActorUserId,IdempotencyKey)
+                SELECT 'MOV-ARCHIVE-PAGING-'||PersonId,PersonId,CurrentVisibleName,
+                    CurrentServiceNumberA,2,'SITE-UNSPECIFIED',
+                    (SELECT VisibleName FROM Sites WHERE SiteId='SITE-UNSPECIFIED'),
+                    NULL,NULL,'جهة اختبار ترقيم الأرشيف',NULL,$date,$now,$actor,
+                    'ARCHIVE-PAGING-'||PersonId
+                FROM Persons WHERE PersonId LIKE 'PER-PAGING-%'
+                ORDER BY PersonId LIMIT 50;
+                """;
+            command.Parameters.AddWithValue("$date", DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue("$actor", actorId);
+            Require(await command.ExecuteNonQueryAsync() == 50, "movement archive synthetic fifty distinct read-only paging rows");
+            transaction.Commit();
+        }
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long assignments = await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;");
+        var expected = new List<string>();
+        using (var connection = db.CreateOpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                SELECT MovementId FROM PersonnelMovements WHERE MovementType IN (1,2,4)
+                ORDER BY EffectiveLocalDate DESC,CommittedAtUtc DESC,MovementId;
+                """;
+            using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) expected.Add(reader.GetString(0));
+        }
+        Require(expected.Count == 51 && expected.Contains(returned.MovementId),
+            "movement archive independent expected 51 rows without separation");
+        ExecuteBoundButton(presenter, admin.OpenMovementArchiveCommand);
+        await WaitForAsync(() => archive.IsOpen && !archive.IsLoading && archive.Total == 51);
+        view = FindVisible<NativeMovementArchiveView>(presenter, _ => true)!;
+        grid = (DataGrid)view.FindName("MovementArchiveGrid");
+        await WaitForAsync(() => grid.Items.Count == 50);
+        Require(archive.Page == 1 && archive.HasNext && archive.NextPageCommand.CanExecute(null) &&
+            !archive.PreviousPageCommand.CanExecute(null) &&
+            archive.Rows.Select(x => x.MovementId).SequenceEqual(expected.Take(50)),
+            "movement archive pagination exact first fifty and next enabled");
+        var first = archive.Rows[0];
+        ExecuteBoundButton(view, archive.NextPageCommand);
+        await WaitForAsync(() => !archive.IsLoading && archive.Page == 2 && grid.Items.Count == 1);
+        Require(archive.Total == 51 && !archive.HasNext && !archive.NextPageCommand.CanExecute(null) &&
+            archive.PreviousPageCommand.CanExecute(null) &&
+            archive.Rows.Single().MovementId == expected[50] &&
+            !archive.DetailsCommand.CanExecute(first),
+            "movement archive pagination exact second page no duplicate or stale row");
+        ExecuteBoundButton(view, archive.PreviousPageCommand);
+        await WaitForAsync(() => !archive.IsLoading && archive.Page == 1 && grid.Items.Count == 50);
+        Require(archive.Rows.Select(x => x.MovementId).SequenceEqual(expected.Take(50)),
+            "movement archive pagination previous restores exact ordered first page");
+        ExecuteBoundButton(view, archive.NextPageCommand);
+        await WaitForAsync(() => !archive.IsLoading && archive.Page == 2);
+        await archive.SelectTypeAsync("return");
+        Require(archive.Page == 1 && archive.Total == 1 && archive.Rows.Single().MovementId == returned.MovementId &&
+            !archive.NextPageCommand.CanExecute(null) && !archive.PreviousPageCommand.CanExecute(null),
+            "movement archive return filter resets pagination to genuine return");
+        await archive.SelectTypeAsync("external");
+        Require(archive.Total == 50 && archive.Rows.Count == 50 && !archive.HasNext &&
+            archive.Rows.All(x => x.Type == "خارجي"),
+            "movement archive external filter exact fifty boundary");
+        await archive.SelectTypeAsync("all");
+        ExecuteBoundButton(view, archive.NextPageCommand);
+        await WaitForAsync(() => !archive.IsLoading && archive.Page == 2);
+        EnterText(view, "بحث أرشيف التنقلات", "923461");
+        ExecuteBoundButton(view, archive.SearchCommand);
+        await WaitForAsync(() => !archive.IsLoading);
+        Require(archive.Page == 1 && archive.Total == 1 && archive.Rows.Single().MovementId == returned.MovementId &&
+            !archive.HasDetail && !archive.HasNext, "movement archive number search resets page and returns original return");
+        ExecuteBoundButton(view, archive.CloseCommand);
+        Require(!archive.IsOpen && archive.Total == 0 && archive.Rows.Count == 0 && archive.SearchDraft == "" &&
+            !archive.HasDetail && !archive.NextPageCommand.CanExecute(null) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 52 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;") == assignments &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 1,
+            "movement archive pagination close and read-only durable invariants");
+        Console.WriteLine("NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS");
     }
 
     private static async Task ProbeEmptyGroupWorkbookAsync(ContentControl presenter, NativeShellViewModel vm,
