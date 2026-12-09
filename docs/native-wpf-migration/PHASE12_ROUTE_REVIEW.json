@@ -285,7 +285,7 @@
         "src/AlTamam.NativePresentation/NativeIndividualExcelViewModel.cs",
         "src/AlTamam.NativePresentation/NativePersonnelGroupExcelViewModel.cs"
       ],
-      "note": "Individual/group reports and Excel through Administration, not yet a complete Reports landing section.",
+      "note": "Individual/group reports and Excel through Administration, not yet a complete Reports landing section. Phase 12F.1 adds actual RTL report grids, exact Arabic headers and canonical displayed rows, export and confirmation controls in existing bulk/movements fixtures (CI pending).",
       "functionalParityVerified": false
     },
     {
@@ -298,7 +298,7 @@
         "src/AlTamam.NativePresentation/NativeIndividualExcelViewModel.cs",
         "src/AlTamam.NativePresentation/NativePersonnelGroupExcelViewModel.cs"
       ],
-      "note": "Individual/group reports and Excel through Administration, not yet a complete Reports landing section.",
+      "note": "Individual/group reports and Excel through Administration, not yet a complete Reports landing section. Phase 12F.1 adds actual RTL report grids, exact Arabic headers and canonical displayed rows, export and confirmation controls in existing bulk/movements fixtures (CI pending).",
       "functionalParityVerified": false
     },
     {
