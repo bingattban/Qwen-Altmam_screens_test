@@ -776,6 +776,7 @@ jobs:
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: movement fixture published real prior individual and group workbooks') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified') -or
+                  -not $output.Contains('NATIVE SEPARATION REVIEW ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified') -or
@@ -811,6 +812,7 @@ jobs:
               if ($process.ExitCode -ne 0 -or -not $output -or
                   -not $output.Contains('NATIVE RETURN PROBE PASS: original identity and historical records') -or
                   -not $output.Contains('NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE HISTORICAL SEPARATION ARCHIVE ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: empty historical period Excel publication and independent readback verified') -or
                   -not $output.Contains('NATIVE DASHBOARD PAGINATION ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE DASHBOARD LOGOUT PRIVACY ACCEPTANCE PASS') -or
