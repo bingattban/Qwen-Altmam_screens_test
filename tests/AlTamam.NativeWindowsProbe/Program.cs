@@ -1606,7 +1606,9 @@ internal static class Program
                         FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
                     await bulkVm.Administration.SelectSiteAsync("");
                     await ProbeBulkExternalTransferAcceptanceAsync(presenter, bulkVm, db, services, backend.LastIssued!);
+                    var staleMovement = await ProbeMovementArchiveReadbackAsync(presenter, bulkVm, db, external: true);
                     await bulkVm.LogoutAsync();
+                    await VerifyMovementArchiveLogoutAsync(bulkVm.Administration.Archive, staleMovement);
                     Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                         daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
                         await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
@@ -1627,6 +1629,7 @@ internal static class Program
                         FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
                     await bulkVm.Administration.SelectSiteAsync("");
                     await ProbeBulkInternalTransferAcceptanceAsync(presenter, bulkVm, db);
+                    await ProbeMovementArchiveReadbackAsync(presenter, bulkVm, db, external: false);
                     await RecordProbeOperatorActionAsync(bulkVm, "mixed roster archive batch");
                     await ProbeMixedRosterArchiveAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
                     await RecordProbeOperatorActionAsync(bulkVm, "archive role and session boundary");
@@ -4598,6 +4601,149 @@ internal static class Program
             bulk.SelectedCount == 0 && !bulk.IdentityReviewed && !bulk.AccountSuspensionAcknowledged && !bulk.CanConfirm,
             "external batch close scrubs approval and active roster reconciles exclusion");
         Console.WriteLine("NATIVE BULK EXTERNAL TRANSFER ATOMIC ACCEPTANCE PASS");
+    }
+
+
+    // Reuse real committed bulk movements, in their existing isolated fixtures.
+    private static async Task<NativeMovementArchiveRow> ProbeMovementArchiveReadbackAsync(
+        ContentControl presenter, NativeShellViewModel vm, AlTamamDbContext db, bool external)
+    {
+        var admin = vm.Administration;
+        var archive = admin.Archive;
+        string expectedType = external ? "خارجي" : "داخلي";
+        string expectedFilter = external ? "external" : "internal";
+        string destination = external ? "جهة النقل الجماعي الخارجي الاختبارية" : "موقع النقل الجماعي الاختباري";
+        await RecordProbeOperatorActionAsync(vm, "movement archive read-only acceptance");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long attendance = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
+        long revisions = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;");
+        long assignments = await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;");
+        long moves = await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;");
+        Require(moves == 2 && admin.OpenMovementArchiveCommand.CanExecute(null),
+            "movement archive starts with exactly two durable movements");
+        ExecuteBoundButton(presenter, admin.OpenMovementArchiveCommand);
+        await WaitForAsync(() => archive.IsOpen && !archive.IsLoading &&
+            FindVisible<NativeMovementArchiveView>(presenter, _ => true) is not null);
+        var view = FindVisible<NativeMovementArchiveView>(presenter, _ => true)!;
+        var grid = (DataGrid)view.FindName("MovementArchiveGrid");
+        Require(grid.IsLoaded && grid.IsVisible && grid.IsReadOnly && !grid.CanUserAddRows &&
+            !grid.CanUserDeleteRows && grid.FlowDirection == FlowDirection.RightToLeft &&
+            grid.Columns.Select(c => c.Header?.ToString()).SequenceEqual(new[]
+                { "الرقم (ع)", "الاسم التاريخي", "النوع", "الموقع المصدر", "الجهة المستقبلة", "التاريخ" }) &&
+            archive.SelectedType == "all" && archive.Page == 1 && archive.Total == 2 &&
+            grid.Items.Count == 2 && !archive.HasNext && !archive.NextPageCommand.CanExecute(null) &&
+            !archive.PreviousPageCommand.CanExecute(null),
+            "movement archive actual RTL immutable grid and bounded pagination");
+        Require(archive.Rows.Select(x => x.ServiceNumberA).ToHashSet(StringComparer.Ordinal)
+            .SetEquals(new[] { "923451", "923452" }) &&
+            archive.Rows.All(x => x.Type == expectedType && x.Destination == destination &&
+                x.EffectiveDate == DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+            "movement archive exact two historical identities type and destination");
+        // Compare the immutable snapshot fields directly, without using the UI reader.
+        using (var connection = db.CreateOpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                SELECT MovementId,PersonId,PersonNameSnapshot,ServiceNumberASnapshot,
+                    SourceSiteNameSnapshot,COALESCE(DestinationSiteNameSnapshot,DestinationExternalName,''),
+                    EffectiveLocalDate,CommittedAtUtc
+                FROM PersonnelMovements ORDER BY MovementId;
+                """;
+            using var reader = await command.ExecuteReaderAsync();
+            int seen = 0;
+            while (await reader.ReadAsync())
+            {
+                var row = archive.Rows.Single(x => x.MovementId == reader.GetString(0));
+                Require(row.PersonId == reader.GetString(1) && row.Name == reader.GetString(2) &&
+                    row.ServiceNumberA == reader.GetString(3) && row.SourceSite == reader.GetString(4) &&
+                    row.Destination == reader.GetString(5) && row.EffectiveDate == reader.GetString(6) &&
+                    row.CommittedAtUtc == reader.GetString(7), "movement archive exact durable snapshot fields");
+                seen++;
+            }
+            Require(seen == 2, "movement archive independent readback covers both movements");
+        }
+        var stale = archive.Rows.Single(x => x.ServiceNumberA == "923451");
+        grid.SelectedItem = stale;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(view, archive.DetailsCommand);
+        await WaitForAsync(() => !archive.IsDetailLoading);
+        Require(archive.SelectedDetail is { } detail && detail.MovementId == stale.MovementId &&
+            detail.PersonId == stale.PersonId && detail.ActorUsername == vm.Username &&
+            detail.Name == stale.Name && detail.ServiceNumberA == stale.ServiceNumberA &&
+            detail.Type == stale.Type && detail.SourceSite == stale.SourceSite &&
+            detail.Destination == stale.Destination && detail.EffectiveDate == stale.EffectiveDate &&
+            detail.CommittedAtUtc == stale.CommittedAtUtc, "movement archive actual bound historical detail and actor");
+        ExecuteBoundButton(view, archive.CloseDetailsCommand);
+        Require(!archive.HasDetail && archive.SelectedDetail is null, "movement archive detail close scrubs evidence");
+        // The type picker uses a guarded code-behind handler; drive the same
+        // viewmodel transition directly and verify the realized picker follows.
+        await archive.SelectTypeAsync(expectedFilter);
+        await WaitForAsync(() => !archive.IsLoading && archive.Total == 2 &&
+            FindVisible<ComboBox>(view, c => System.Windows.Automation.AutomationProperties.GetName(c) ==
+                "تصفية أرشيف التنقلات حسب النوع" && Equals(c.SelectedValue, expectedFilter)) is not null);
+        Require(!archive.DetailsCommand.CanExecute(stale), "movement archive refreshed rows reject stale detail reference");
+        await archive.OpenDetailsAsync(stale);
+        Require(!archive.HasDetail, "movement archive direct stale detail rejected");
+        if (external)
+        {
+            await archive.SelectTypeAsync("internal");
+            Require(archive.Total == 0 && archive.Rows.Count == 0 && !archive.HasDetail,
+                "movement archive opposite type filter empty");
+            await archive.SelectTypeAsync("return");
+            Require(archive.Total == 0 && archive.Rows.Count == 0, "movement archive return filter excludes external transfers");
+            await archive.SelectTypeAsync(expectedFilter);
+            EnterText(view, "بحث أرشيف التنقلات", "923453");
+            ExecuteBoundButton(view, archive.SearchCommand);
+            await WaitForAsync(() => !archive.IsLoading);
+            Require(archive.Total == 0 && archive.Rows.Count == 0 && !archive.HasDetail,
+                "movement archive excluded person search empty");
+            EnterText(view, "بحث أرشيف التنقلات", "923451");
+            ExecuteBoundButton(view, archive.SearchCommand);
+            await WaitForAsync(() => !archive.IsLoading);
+            Require(archive.Total == 1 && archive.Rows.Count == 1 &&
+                archive.Rows[0].MovementId == stale.MovementId && archive.Page == 1,
+                "movement archive exact number search returns original movement");
+            stale = archive.Rows.Single();
+            grid.SelectedItem = stale;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            ExecuteBoundButton(view, archive.DetailsCommand);
+            await WaitForAsync(() => !archive.IsDetailLoading);
+            Require(archive.SelectedDetail?.MovementId == stale.MovementId,
+                "movement archive populated detail ready for logout privacy");
+        }
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;") == assignments &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == moves,
+            "movement archive filters and detail leave all durable counts unchanged");
+        if (!external)
+        {
+            ExecuteBoundButton(view, archive.CloseCommand);
+            Require(!archive.IsOpen && archive.Rows.Count == 0 && archive.Total == 0 &&
+                !archive.HasDetail && !archive.RefreshCommand.CanExecute(null),
+                "movement archive close clears internal history");
+            Console.WriteLine("NATIVE INTERNAL MOVEMENT ARCHIVE ACCEPTANCE PASS");
+        }
+        return stale;
+    }
+
+    private static async Task VerifyMovementArchiveLogoutAsync(NativeMovementArchiveViewModel archive,
+        NativeMovementArchiveRow stale)
+    {
+        Require(!archive.IsOpen && archive.Rows.Count == 0 && archive.Total == 0 && archive.Page == 1 &&
+            archive.SelectedType == "all" && archive.SearchDraft == "" && !archive.HasDetail &&
+            archive.SelectedDetail is null && !archive.RefreshCommand.CanExecute(null) &&
+            !archive.SearchCommand.CanExecute(null) && !archive.DetailsCommand.CanExecute(stale),
+            "movement archive logout scrubs rows filters detail and disables commands");
+        await archive.OpenAsync();
+        await archive.RefreshAsync();
+        await archive.OpenDetailsAsync(stale);
+        Require(!archive.IsOpen && archive.Rows.Count == 0 && !archive.HasDetail,
+            "movement archive stale direct calls cannot restore logged-out history");
+        Console.WriteLine("NATIVE EXTERNAL MOVEMENT ARCHIVE LOGOUT ACCEPTANCE PASS");
     }
 
     // A previous business day exists only in this isolated encrypted fixture.
