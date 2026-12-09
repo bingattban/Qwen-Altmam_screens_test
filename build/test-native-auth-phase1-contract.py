@@ -740,7 +740,27 @@ def check(files: dict[str, str]) -> list[str]:
         "NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS",
     ):
         require("windows_probe", token, "Missing return archive pagination evidence: "+token)
-    for return_marker in ("NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified", "NATIVE RETURN PROBE PASS: original identity and historical records", "NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS"):
+    for token in (
+        "separation actual RTL review binds exact identity and mandatory reason",
+        "separation blank reason denied",
+        "separation short reason denied",
+        "separation oversized reason denied",
+        "separation fresh preview starts mandatory safety delay",
+        "separation early direct confirmation cannot dispatch",
+        "separation actual confirmation enabled only after safety delay",
+        "separation close scrubs review and rejects inactive or stale identity",
+        "await ProbeHistoricalSeparationArchiveAsync(presenter, vm, db, originalId, actor.UserId, priorDate);",
+        "separation archive actual RTL immutable grid excludes return movement",
+        "separation archive retains historical identity reason date and actor after return",
+        "separation archive actual bound detail matches original historical row",
+        "separation archive detail close clears historical evidence",
+        "separation archive exact number search rejects stale row",
+        "separation archive read-only history and close preserve active returned identity",
+        "NATIVE SEPARATION REVIEW ACCEPTANCE PASS",
+        "NATIVE HISTORICAL SEPARATION ARCHIVE ACCEPTANCE PASS",
+    ):
+        require("windows_probe", token, "Missing separation review/history evidence: "+token)
+    for return_marker in ("NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified", "NATIVE RETURN PROBE PASS: original identity and historical records", "NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS", "NATIVE HISTORICAL SEPARATION ARCHIVE ACCEPTANCE PASS"):
         require("windows_probe", return_marker, "Missing isolated return runtime marker")
         require("release", return_marker, "Release must require isolated return runtime marker")
     require("release", "-ArgumentList '--return'", "Missing independent return probe process")
@@ -1196,6 +1216,7 @@ def check(files: dict[str, str]) -> list[str]:
             "NATIVE PROBE CHECKPOINT: individual historical Excel identity, nine sheets and durable audit verified",
             "NATIVE PROBE CHECKPOINT: movement fixture published real prior individual and group workbooks",
             "NATIVE PROBE CHECKPOINT: populated separation and same-day return rejection verified",
+            "NATIVE SEPARATION REVIEW ACCEPTANCE PASS",
             "NATIVE PROBE CHECKPOINT: historical group date boundaries and invalid period rejection verified",
             "NATIVE PROBE CHECKPOINT: populated external and internal group movement filters verified",
             "NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS",
@@ -1680,6 +1701,25 @@ if __name__ == "__main__":
         ("release", "NATIVE PROBE CHECKPOINT: successful historical archived return and group movement filters verified"),
         ("release", "NATIVE RETURN PROBE PASS: original identity and historical records"),
         ("release", "NATIVE RETURN MOVEMENT ARCHIVE PAGINATION ACCEPTANCE PASS"),
+        ("release", "NATIVE SEPARATION REVIEW ACCEPTANCE PASS"),
+        ("release", "NATIVE HISTORICAL SEPARATION ARCHIVE ACCEPTANCE PASS"),
+        ("windows_probe", "separation actual RTL review binds exact identity and mandatory reason"),
+        ("windows_probe", "separation blank reason denied"),
+        ("windows_probe", "separation short reason denied"),
+        ("windows_probe", "separation oversized reason denied"),
+        ("windows_probe", "separation fresh preview starts mandatory safety delay"),
+        ("windows_probe", "separation early direct confirmation cannot dispatch"),
+        ("windows_probe", "separation actual confirmation enabled only after safety delay"),
+        ("windows_probe", "separation close scrubs review and rejects inactive or stale identity"),
+        ("windows_probe", "await ProbeHistoricalSeparationArchiveAsync(presenter, vm, db, originalId, actor.UserId, priorDate);"),
+        ("windows_probe", "separation archive actual RTL immutable grid excludes return movement"),
+        ("windows_probe", "separation archive retains historical identity reason date and actor after return"),
+        ("windows_probe", "separation archive actual bound detail matches original historical row"),
+        ("windows_probe", "separation archive detail close clears historical evidence"),
+        ("windows_probe", "separation archive exact number search rejects stale row"),
+        ("windows_probe", "separation archive read-only history and close preserve active returned identity"),
+        ("windows_probe", "NATIVE SEPARATION REVIEW ACCEPTANCE PASS"),
+        ("windows_probe", "NATIVE HISTORICAL SEPARATION ARCHIVE ACCEPTANCE PASS"),
         ("windows_probe", "await ProbeReturnArchivePaginationAsync(presenter, vm, db, originalId, actor.UserId);"),
         ("windows_probe", "return archive begins with genuine separation and return"),
         ("windows_probe", "return archive all filter includes genuine return but excludes separation"),
