@@ -327,13 +327,18 @@ internal static class Program
             FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenPersonnelReportsCommand)) is not null);
         var personnel = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenPersonnelReportsCommand))!;
         var monthly = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenMonthlyReportsCommand));
+        var groupEntry = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.OpenGroupReportEntryCommand));
         Require(personnel.IsEnabled && monthly is { IsEnabled: true }, "founder report destinations enabled");
+        Require(groupEntry is { IsEnabled: true } &&
+            !vm.Administration.GroupReport.IsOpen && !vm.MonthlyAttendance.Excel.IsOpen,
+            "native reports direct group entry is bound without implicit report or export");
         Require(personnel.Command.CanExecute(personnel.CommandParameter), "personnel report command available");
         personnel.Command.Execute(personnel.CommandParameter);
         await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Administration) &&
             vm.Administration.IsDataConnected && !vm.Administration.IsLoading &&
             FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
 
+        Require(!vm.OpenGroupReportEntryCommand.CanExecute(null), "group entry denied outside reports");
         vm.NavigateCommand.Execute(NativeScreen.Reports);
         await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Reports) &&
             FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.Reports.OpenMonthlyReportsCommand)) is not null);
@@ -2540,7 +2545,15 @@ internal static class Program
         var admin = vm.Administration;
         Require(ReferenceEquals(presenter.Content, admin) && admin.IsDataConnected &&
             admin.Rows.Count == 3, "group report starts from authorized roster");
-        ExecuteBoundButton(presenter, admin.OpenGroupReportCommand);
+        if (movementFixtureOnly)
+            ExecuteBoundButton(presenter, admin.OpenGroupReportCommand);
+        else
+        {
+            vm.NavigateCommand.Execute(NativeScreen.Reports);
+            await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Reports) &&
+                FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.OpenGroupReportEntryCommand)) is { IsEnabled: true });
+            ExecuteBoundButton(presenter, vm.OpenGroupReportEntryCommand);
+        }
         var group = admin.GroupReport;
         var excel = group.Excel;
         await WaitForAsync(() => group.IsOpen && !group.IsLoading &&
@@ -2548,6 +2561,14 @@ internal static class Program
         Require(group.IsPagedPicker && group.CandidateRows.Count == 3 &&
             group.SelectedCount == 0 && !group.RunCommand.CanExecute(null) &&
             !excel.OpenPreviewCommand.CanExecute(null), "group report never automatically approves roster");
+        if (!movementFixtureOnly)
+        {
+            Require(ReferenceEquals(presenter.Content, admin) && group.Report is null &&
+                !excel.IsOpen && !vm.OpenGroupReportEntryCommand.CanExecute(null) &&
+                Directory.GetFiles(folder).Length == prior.Count,
+                "direct group entry displays picker without report or publication");
+            Console.WriteLine("NATIVE DIRECT GROUP REPORT ENTRY ACCEPTANCE PASS");
+        }
         var view = FindVisible<NativePersonnelGroupReportView>(presenter, _ => true)!;
         var picker = (ListBox)view.FindName("GroupPeopleSelector");
         var chosen = group.CandidateRows.Where(row => row.ServiceNumberA == "923451" ||

@@ -341,11 +341,15 @@
                 <StackPanel>
                     <TextBlock Text="تقارير الأفراد والمجموعات" FontSize="18" FontWeight="Bold"
                                Foreground="{DynamicResource NativeHeading}"/>
-                    <TextBlock Text="للإدارة العامة والإدارة: افتح سجل الأفراد، ثم اختر الفرد للتقرير التاريخي أو اختر التقرير الجماعي. تتاح معاينة Excel داخل التقرير وفق الصلاحيات المعتمدة."
+                    <TextBlock Text="للإدارة العامة والإدارة: افتح سجل الأفراد لاختيار فرد، أو انتقل مباشرة إلى اختيار مجموعة. لا يتم اعتماد أي فرد أو إنشاء تقرير أو ملف تلقائيا. تتاح معاينة Excel داخل التقرير وفق الصلاحيات المعتمدة."
                                TextWrapping="Wrap" Margin="0,8"/>
                     <Button Content="فتح تقارير الأفراد والمجموعات"
                             Command="{Binding OpenPersonnelReportsCommand}" Padding="12,8"
                             HorizontalAlignment="Right"/>
+                    <Button Content="اختيار أفراد للتقرير الجماعي"
+                            Command="{Binding DataContext.OpenGroupReportEntryCommand, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                            Padding="12,8" Margin="0,6,0,0" HorizontalAlignment="Right"
+                            AutomationProperties.Name="فتح اختيار أفراد التقرير الجماعي دون إنشاء تقرير"/>
                 </StackPanel>
             </Border>
             <Border Background="{DynamicResource NativeSurface}" BorderBrush="{DynamicResource NativeBorder}"
