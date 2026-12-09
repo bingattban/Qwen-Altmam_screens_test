@@ -211,6 +211,52 @@ public sealed class NativeWpfNavigationTests
     }
 
     [Theory]
+    [InlineData(UserRole.GeneralAdministration,true)]
+    [InlineData(UserRole.OrdinaryAdministration,true)]
+    [InlineData(UserRole.Supervisor,false)]
+    public async Task Direct_group_report_entry_requires_manager_and_explicit_selection(UserRole role,bool manager)
+    {
+        var vm = new NativeShellViewModel();
+        var reader = new AuditReader();
+        vm.AttachDashboardReader(reader);
+        Assert.False(vm.OpenGroupReportEntryCommand.CanExecute(null));
+        await vm.InitializeAuthenticationAsync(new FixedNativeBackend(role));
+        Assert.True(await vm.LoginAsync("owner","Abc123"));
+        Assert.False(vm.OpenGroupReportEntryCommand.CanExecute(null));
+        vm.NavigateCommand.Execute(NativeScreen.Reports);
+        Assert.Equal(manager, vm.OpenGroupReportEntryCommand.CanExecute(null));
+        await vm.OpenGroupReportEntryAsync();
+        if (manager)
+        {
+            Assert.Same(vm.Administration, vm.CurrentPage);
+            Assert.True(vm.Administration.GroupReport.IsOpen);
+            Assert.Same(Assert.Single(vm.Administration.Rows),
+                Assert.Single(vm.Administration.GroupReport.CandidateRows));
+            Assert.Empty(vm.Administration.GroupReport.SelectedPeople);
+            Assert.Null(vm.Administration.GroupReport.Report);
+            Assert.False(vm.Administration.GroupReport.RunCommand.CanExecute(null));
+            Assert.False(vm.Administration.GroupReport.Excel.IsOpen);
+            Assert.False(vm.OpenGroupReportEntryCommand.CanExecute(null));
+            Assert.Equal(1, reader.PersonnelReads);
+            vm.Administration.GroupReport.Close();
+            vm.NavigateCommand.Execute(NativeScreen.Reports);
+            Assert.True(vm.OpenGroupReportEntryCommand.CanExecute(null));
+        }
+        else
+        {
+            Assert.Same(vm.Reports, vm.CurrentPage);
+            Assert.False(vm.Administration.GroupReport.IsOpen);
+            Assert.Equal(0, reader.PersonnelReads);
+        }
+        Assert.Equal(0, reader.ReportReads);
+        Assert.Equal(0, reader.Exports);
+        await vm.LogoutAsync();
+        Assert.False(vm.OpenGroupReportEntryCommand.CanExecute(null));
+        await vm.OpenGroupReportEntryAsync();
+        Assert.False(vm.Administration.GroupReport.IsOpen);
+    }
+
+    [Theory]
     [InlineData(UserRole.GeneralAdministration)]
     [InlineData(UserRole.OrdinaryAdministration)]
     [InlineData(UserRole.Supervisor)]
@@ -273,6 +319,9 @@ public sealed class NativeWpfNavigationTests
         vm.NavigateCommand.Execute(NativeScreen.Reports);
         Assert.False(vm.Reports.OpenPersonnelReportsCommand.CanExecute(null));
         Assert.False(vm.Reports.OpenMonthlyReportsCommand.CanExecute(null));
+        Assert.False(vm.OpenGroupReportEntryCommand.CanExecute(null));
+        await vm.OpenGroupReportEntryAsync();
+        Assert.False(vm.Administration.GroupReport.IsOpen);
         Assert.False(vm.OpenRosterExportCommand.CanExecute(null));
         vm.OpenRosterExportCommand.Execute(null);
         vm.Reports.OpenMonthlyReportsCommand.Execute(null);
