@@ -251,6 +251,39 @@ public sealed class NativeArchivedReturnPhase8Tests
         Assert.True(vm.IsOpen);
     }
 
+
+    [Theory]
+    [InlineData(UserRole.GeneralAdministration)]
+    [InlineData(UserRole.OrdinaryAdministration)]
+    public async Task Return_role_change_and_destination_drift_revoke_review(UserRole role)
+    {
+        var backend = new FakeBackend();
+        NativeIdentity actor = Manager with { Role = role };
+        var row = Archived();
+        var vm = Create(backend, () => actor, r => ReferenceEquals(r, row));
+        vm.Open(row, Sites);
+        Assert.True(vm.IsOpen);
+        vm.SelectedSiteId = "SITE-RETURN";
+        await vm.PreviewAsync();
+        vm.IdentityConfirmed = true;
+        Assert.True(vm.CanConfirm);
+        vm.SelectedSiteId = "SITE-OTHER";
+        Assert.Null(vm.Preview);
+        Assert.False(vm.IdentityConfirmed);
+        await vm.ConfirmAsync();
+        Assert.Equal(0, backend.Writes);
+        await vm.PreviewAsync();
+        vm.IdentityConfirmed = true;
+        Assert.True(vm.CanConfirm);
+        actor = actor with { Role = UserRole.Supervisor };
+        Assert.False(vm.CanConfirm);
+        await vm.ConfirmAsync();
+        Assert.Equal(0, backend.Writes);
+        vm.ForceCancel();
+        vm.Open(row, Sites);
+        Assert.False(vm.IsOpen);
+    }
+
     private sealed class FakeBackend : INativeArchivedReturnBackend
     {
         public int Previews, Writes;
