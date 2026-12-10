@@ -309,7 +309,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeStatusCatalogView.xaml",
         "src/AlTamam.NativePresentation/NativeStatusCatalogViewModel.cs"
       ],
-      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. CI pending; no actual status mutation or physical UAT claimed.",
+      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. Exact-head 12G.1 Core 48378709267 / Release 48378709118 passed; physical UAT pending. Phase 12G.2 exercises actual bound create/update/deactivate and default protection in the isolated primary fixture; independently verifies durable history, audit, attendance and revision snapshots. CI pending.",
       "functionalParityVerified": false
     },
     {
@@ -320,7 +320,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeStatusCatalogView.xaml",
         "src/AlTamam.NativePresentation/NativeStatusCatalogViewModel.cs"
       ],
-      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. CI pending; no actual status mutation or physical UAT claimed.",
+      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. Exact-head 12G.1 Core 48378709267 / Release 48378709118 passed; physical UAT pending. Phase 12G.2 exercises actual bound create/update/deactivate and default protection in the isolated primary fixture; independently verifies durable history, audit, attendance and revision snapshots. CI pending.",
       "functionalParityVerified": false
     },
     {
@@ -331,7 +331,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeStatusCatalogView.xaml",
         "src/AlTamam.NativePresentation/NativeStatusCatalogViewModel.cs"
       ],
-      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. CI pending; no actual status mutation or physical UAT claimed.",
+      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. Exact-head 12G.1 Core 48378709267 / Release 48378709118 passed; physical UAT pending. Phase 12G.2 exercises actual bound create/update/deactivate and default protection in the isolated primary fixture; independently verifies durable history, audit, attendance and revision snapshots. CI pending.",
       "functionalParityVerified": false
     },
     {
@@ -342,7 +342,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeStatusCatalogView.xaml",
         "src/AlTamam.NativePresentation/NativeStatusCatalogViewModel.cs"
       ],
-      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. CI pending; no actual status mutation or physical UAT claimed.",
+      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. Exact-head 12G.1 Core 48378709267 / Release 48378709118 passed; physical UAT pending. Phase 12G.2 exercises actual bound create/update/deactivate and default protection in the isolated primary fixture; independently verifies durable history, audit, attendance and revision snapshots. CI pending.",
       "functionalParityVerified": false
     },
     {
@@ -353,7 +353,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeStatusCatalogView.xaml",
         "src/AlTamam.NativePresentation/NativeStatusCatalogViewModel.cs"
       ],
-      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. CI pending; no actual status mutation or physical UAT claimed.",
+      "note": "Canonical status catalogue reviewed mutations; verify protected/default status semantics. Phase 12G.1 adds named RTL grid and actual native review, invalid fields, exact edit identity, approval revocation, cancellation and unchanged canonical definitions/history/audit; manager role tests. Exact-head 12G.1 Core 48378709267 / Release 48378709118 passed; physical UAT pending. Phase 12G.2 exercises actual bound create/update/deactivate and default protection in the isolated primary fixture; independently verifies durable history, audit, attendance and revision snapshots. CI pending.",
       "functionalParityVerified": false
     },
     {

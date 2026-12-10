@@ -510,6 +510,215 @@ internal static class Program
         Console.WriteLine("NATIVE STATUS CATALOGUE REVIEW ACCEPTANCE PASS");
     }
 
+    private static async Task ProbeStatusCatalogueCommitsAsync(ContentControl presenter, NativeShellViewModel vm, AlTamamDbContext db)
+    {
+        // This primary probe owns a fresh, disposable SQLCipher database.
+        // Run after attendance assertions so an actual historical status edit
+        // cannot change the expected labels in earlier attendance scenarios.
+        var admin = vm.Administration;
+        var status = admin.StatusCatalog;
+        async Task<long> CountForStatusAsync(string sql, string id)
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.Parameters.AddWithValue("$id", id);
+            return Convert.ToInt64(await command.ExecuteScalarAsync());
+        }
+        async Task<string> SnapshotAsync(string sql)
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            using var reader = await command.ExecuteReaderAsync();
+            var rows = new List<object[]>();
+            while (await reader.ReadAsync())
+            {
+                var values = new object[reader.FieldCount];
+                reader.GetValues(values);
+                rows.Add(values);
+            }
+            return System.Text.Json.JsonSerializer.Serialize(rows);
+        }
+        async Task<NativeStatusCatalogView> OpenAsync()
+        {
+            await RecordProbeOperatorActionAsync(vm, "open status mutation fixture");
+            await WaitForAsync(() => ReferenceEquals(presenter.Content, admin) &&
+                admin.IsDataConnected && !admin.IsLoading && admin.OpenStatusCatalogCommand.CanExecute(null));
+            ExecuteBoundButton(presenter, admin.OpenStatusCatalogCommand);
+            await WaitForAsync(() => status.IsOpen && !status.IsBusy &&
+                FindVisible<NativeStatusCatalogView>(presenter, _ => true) is not null);
+            return FindVisible<NativeStatusCatalogView>(presenter, _ => true)!;
+        }
+        async Task SelectAsync(NativeStatusCatalogView view, NativeStatusRow row, System.Windows.Input.ICommand command)
+        {
+            var grid = FindNamedGrid(view, "سجل حالات التحضير المعتمدة")!;
+            grid.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, row);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            ExecuteBoundButton(view, command);
+        }
+        async Task ConfirmAsync(NativeStatusCatalogView view)
+        {
+            await RecordProbeOperatorActionAsync(vm, "confirm reviewed status change");
+            ExecuteBoundButton(view, status.ConfirmCommand);
+            await WaitForAsync(() => !status.IsBusy);
+        }
+        async Task CloseAsync(NativeStatusCatalogView view)
+        {
+            ExecuteBoundButton(view, status.CloseCommand);
+            await WaitForAsync(() => !status.IsOpen && !admin.IsLoading && admin.IsDataConnected);
+            Require(status.Receipt is null && status.Statuses.Count == 0 && !status.CanConfirm,
+                "status verified commit close clears receipt and approval");
+        }
+        async Task ApproveDeactivationAsync(NativeStatusCatalogView view)
+        {
+            ExecuteBoundButton(view, status.ReviewCommand);
+            await WaitForAsync(() => FindVisible<CheckBox>(view, x =>
+                System.Windows.Automation.AutomationProperties.GetName(x) == "إقرار صريح بتعطيل الحالة مع الحفاظ على التاريخ") is { IsEnabled: true });
+            var consent = FindVisible<CheckBox>(view, x =>
+                System.Windows.Automation.AutomationProperties.GetName(x) == "إقرار صريح بتعطيل الحالة مع الحفاظ على التاريخ")!;
+            Require(!status.CanConfirm, "status commit deactivation requires explicit consent");
+            consent.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+            consent.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+            Require(status.CanConfirm, "status commit deactivation consent is bound");
+        }
+
+        string attendance = await SnapshotAsync("SELECT * FROM AttendanceRecords ORDER BY rowid;");
+        string revisions = await SnapshotAsync("SELECT * FROM AttendanceRevisions ORDER BY rowid;");
+        long definitionCount = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusDefinitions;");
+        long historyCount = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusNameHistory;");
+        long auditCount = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+
+        var view = await OpenAsync();
+        ExecuteBoundButton(view, status.CreateCommand);
+        await WaitForAsync(() => FindVisible<TextBox>(view, t =>
+            System.Windows.Automation.AutomationProperties.GetName(t) == "اسم حالة التحضير") is not null);
+        EnterText(view, "اسم حالة التحضير", "حالة اعتماد اختبارية");
+        EnterText(view, "رمز حالة التحضير", "تج");
+        EnterText(view, "لون حالة التحضير بصيغة HEX", "#123ABC");
+        ExecuteBoundButton(view, status.ReviewCommand);
+        Require(status.CanConfirm && await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusDefinitions;") == definitionCount,
+            "status create review has no durable write");
+        await ConfirmAsync(view);
+        Require(status.Receipt is { Active: true, Revision: 1, Name: "حالة اعتماد اختبارية", Symbol: "تج", Color: "#123ABC" } &&
+            !status.HasUnverifiedCommit && !status.ConfirmCommand.CanExecute(null),
+            "status actual create has verified receipt and prevents repeated confirmation: " + status.Error);
+        string createdId = status.Receipt!.StatusId;
+        Require(await CountForStatusAsync("SELECT COUNT(*) FROM AttendanceStatusDefinitions WHERE StatusId=$id AND ActiveFlag=1 AND RowVersion=1 AND VisibleName='حالة اعتماد اختبارية' AND ShortSymbol='تج' AND ChosenColorHex='#123ABC';", createdId) == 1 &&
+            await CountForStatusAsync("SELECT COUNT(*) FROM AttendanceStatusNameHistory WHERE StatusId=$id AND ValidToLocalDate IS NULL;", createdId) == 1 &&
+            await CountForStatusAsync("SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId=$id AND OperationCode='STATUS_CREATE';", createdId) == 1,
+            "status create durable definition history and exact audit");
+        await CloseAsync(view);
+
+        // A newly created status cannot be edited on the same local date.
+        // Use the old seeded absence status; do not modify history or clocks
+        // by fixture SQL to bypass the canonical effective-date constraint.
+        view = await OpenAsync();
+        var original = status.Statuses.Single(x => x.StatusId == "STS-ABSENT");
+        var created = status.Statuses.Single(x => x.StatusId == createdId);
+        Require(created.Revision == 1 && created.Name == "حالة اعتماد اختبارية",
+            "status create reopens from canonical catalogue");
+        Require(await CountForStatusAsync("SELECT COUNT(*) FROM AttendanceStatusNameHistory WHERE StatusId=$id AND ValidFromLocalDate='2020-01-01' AND ValidToLocalDate IS NULL;", original.StatusId) == 1,
+            "status edit fixture has original historical interval");
+        await SelectAsync(view, original, status.EditCommand);
+        await WaitForAsync(() => FindVisible<TextBox>(view, t =>
+            System.Windows.Automation.AutomationProperties.GetName(t) == "اسم حالة التحضير") is not null);
+        EnterText(view, "اسم حالة التحضير", "غياب اختباري معدل");
+        EnterText(view, "رمز حالة التحضير", "غت");
+        EnterText(view, "لون حالة التحضير بصيغة HEX", "#AB1234");
+        ExecuteBoundButton(view, status.ReviewCommand);
+        await ConfirmAsync(view);
+        Require(status.Receipt is { Active: true, Name: "غياب اختباري معدل", Symbol: "غت", Color: "#AB1234" } edited &&
+            edited.StatusId == original.StatusId && edited.Revision == original.Revision + 1 &&
+            !status.ConfirmCommand.CanExecute(null),
+            "status actual update preserves stable identity and advances revision: " + status.Error);
+        Require(await CountForStatusAsync("SELECT COUNT(*) FROM AttendanceStatusDefinitions WHERE StatusId=$id AND ActiveFlag=1 AND RowVersion=2 AND VisibleName='غياب اختباري معدل' AND ShortSymbol='غت' AND ChosenColorHex='#AB1234';", original.StatusId) == 1 &&
+            await CountForStatusAsync("SELECT COUNT(*) FROM AttendanceStatusNameHistory WHERE StatusId=$id AND VisibleNameSnapshot='غياب' AND ShortSymbolSnapshot='غ' AND ColorSnapshot='#EF4444' AND ValidFromLocalDate='2020-01-01' AND ValidToLocalDate IS NOT NULL;", original.StatusId) == 1 &&
+            await CountForStatusAsync("SELECT COUNT(*) FROM AttendanceStatusNameHistory WHERE StatusId=$id AND VisibleNameSnapshot='غياب اختباري معدل' AND ValidToLocalDate IS NULL;", original.StatusId) == 1 &&
+            await CountForStatusAsync("SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId=$id AND OperationCode='STATUS_UPDATE';", original.StatusId) == 1,
+            "status update closes old interval without rewriting history and adds one audit");
+        await CloseAsync(view);
+
+        view = await OpenAsync();
+        Require(status.Statuses.Single(x => x.StatusId == original.StatusId).Name == "غياب اختباري معدل" &&
+            !status.EditCommand.CanExecute(original), "status refresh rejects stale selected row");
+        await SelectAsync(view, status.Statuses.Single(x => x.StatusId == createdId), status.DeactivateCommand);
+        await ApproveDeactivationAsync(view);
+        await ConfirmAsync(view);
+        Require(status.Receipt is { Active: false, Revision: 2 } disabled &&
+            disabled.StatusId == createdId && !status.ConfirmCommand.CanExecute(null),
+            "status actual logical deactivation receipt: " + status.Error);
+        Require(await CountForStatusAsync("SELECT COUNT(*) FROM AttendanceStatusDefinitions WHERE StatusId=$id AND ActiveFlag=0 AND RowVersion=2;", createdId) == 1 &&
+            await CountForStatusAsync("SELECT COUNT(*) FROM AttendanceStatusNameHistory WHERE StatusId=$id AND VisibleNameSnapshot='حالة اعتماد اختبارية';", createdId) == 1 &&
+            await CountForStatusAsync("SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId=$id AND OperationCode='STATUS_DEACTIVATE';", createdId) == 1,
+            "status logical deactivation retains identity and history with exactly one audit");
+        await CloseAsync(view);
+
+        // Temporarily configure the default only in this disposable fixture,
+        // retaining the exact prior settings row for the scheduler probe.
+        string key = AutoAttendancePolicyService.DefaultStatusKey;
+        string? previousValue = null, previousUpdated = null;
+        using (var connection = db.CreateOpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT SettingValue,UpdatedAtUtc FROM AppSettings WHERE SettingKey=$key;";
+            command.Parameters.AddWithValue("$key", key);
+            using var reader = await command.ExecuteReaderAsync();
+            if (await reader.ReadAsync())
+            {
+                previousValue = reader.GetString(0);
+                previousUpdated = reader.GetString(1);
+            }
+        }
+        try
+        {
+            using (var connection = db.CreateOpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc) VALUES($key,'STS-PRESENT',$now) ON CONFLICT(SettingKey) DO UPDATE SET SettingValue=excluded.SettingValue,UpdatedAtUtc=excluded.UpdatedAtUtc;";
+                command.Parameters.AddWithValue("$key", key);
+                command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+                await command.ExecuteNonQueryAsync();
+            }
+            view = await OpenAsync();
+            Require(status.Statuses.All(x => x.StatusId != createdId), "status inactive row is absent after canonical reopen");
+            var protectedRow = status.Statuses.Single(x => x.StatusId == "STS-PRESENT");
+            await SelectAsync(view, protectedRow, status.DeactivateCommand);
+            await ApproveDeactivationAsync(view);
+            await ConfirmAsync(view);
+            Require(status.Receipt is null && status.HasUnverifiedCommit && !status.CanConfirm &&
+                !string.IsNullOrWhiteSpace(status.Error) &&
+                await CountForStatusAsync("SELECT COUNT(*) FROM AttendanceStatusDefinitions WHERE StatusId=$id AND ActiveFlag=1 AND RowVersion=1;", protectedRow.StatusId) == 1 &&
+                await CountForStatusAsync("SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId=$id AND OperationCode='STATUS_DEACTIVATE';", protectedRow.StatusId) == 0,
+                "status canonical default protection rejects actual confirmed disable without durable mutation");
+            await CloseAsync(view);
+            Require(!status.IsOpen && !status.CanConfirm, "status blocked commit does not retry");
+        }
+        finally
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.Parameters.AddWithValue("$key", key);
+            if (previousValue is null)
+                command.CommandText = "DELETE FROM AppSettings WHERE SettingKey=$key;";
+            else
+            {
+                command.CommandText = "UPDATE AppSettings SET SettingValue=$value,UpdatedAtUtc=$updated WHERE SettingKey=$key;";
+                command.Parameters.AddWithValue("$value", previousValue);
+                command.Parameters.AddWithValue("$updated", previousUpdated!);
+            }
+            await command.ExecuteNonQueryAsync();
+        }
+
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusDefinitions;") == definitionCount + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusNameHistory;") == historyCount + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == auditCount + 3 &&
+            await SnapshotAsync("SELECT * FROM AttendanceRecords ORDER BY rowid;") == attendance &&
+            await SnapshotAsync("SELECT * FROM AttendanceRevisions ORDER BY rowid;") == revisions,
+            "status mutations preserve complete attendance and revision snapshots with three exact audits");
+        Console.WriteLine("NATIVE STATUS CATALOGUE COMMIT ACCEPTANCE PASS");
+    }
+
     private static async Task ProbePersonnelWritesAsync(Window window, NativeShellViewModel vm, AlTamamDbContext db)
     {
         var presenter = (ContentControl)window.Content;
@@ -1480,6 +1689,7 @@ internal static class Program
                 await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);
                 await RecordProbeOperatorActionAsync(vm, "archive same-day assignment guard");
                 await ProbeSameDayRosterRemovalAsync((ContentControl)window.Content, vm, db);
+                await ProbeStatusCatalogueCommitsAsync((ContentControl)window.Content, vm, db);
                 TraceStage("personnel, attendance and bounded range acceptance complete; logging out");
 
                 await vm.LogoutAsync();

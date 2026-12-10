@@ -575,6 +575,7 @@ jobs:
                 'NATIVE PROBE CHECKPOINT: reports template and both authorized destinations verified',
                 'NATIVE PROBE CHECKPOINT: settings template, canonical overview and encrypted integrity verified',
                 'NATIVE STATUS CATALOGUE REVIEW ACCEPTANCE PASS',
+                'NATIVE STATUS CATALOGUE COMMIT ACCEPTANCE PASS',
                 'NATIVE PROBE CHECKPOINT: personnel create and identity correction durable readback verified',
                 'NATIVE PROBE CHECKPOINT: attendance initial commit, revision, cutoff and monthly readback verified',
                 'NATIVE PROBE CHECKPOINT: bounded leave and permission, invalidation and durable range history verified',
