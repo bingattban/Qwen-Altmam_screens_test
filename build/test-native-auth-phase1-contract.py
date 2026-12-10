@@ -837,8 +837,27 @@ def check(files: dict[str, str]) -> list[str]:
     ):
         if region.count("await CountsMatchAsync(db,") != groups:
             problems.append(f"{label}: grouped readback count changed")
-        if len(re.findall(r'\("SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
+        # A tuple starts independently, not immediately after a method name.
+        # CountForStatusAsync(sql, createdId) is a parameterized scalar call,
+        # not a (sql, expected_count) tuple in CountsMatchAsync.
+        if len(re.findall(r'(?<!\w)\("SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
             problems.append(f"{label}: grouped SQL assertion count changed")
+    status_region = primary_region.split("private static async Task ProbeStatusCatalogueCommitsAsync", 1)[-1].split("private static async Task ProbePersonnelWritesAsync", 1)[0]
+    # Keep independent scalar checks mandatory without counting them as grouped tuples.
+    status_checks = re.findall(r'await CountForStatusAsync\("(SELECT COUNT\(\*\)[^"\n]*\$id[^"\n]*)", (createdId|original\.StatusId|protectedRow\.StatusId)\) == ([01])\b', status_region)
+    if (len(status_checks) != 13 or len(set(status_checks)) != 13 or
+        sorted((identity, expected) for _, identity, expected in status_checks) !=
+        sorted([("createdId", "1")] * 6 + [("original.StatusId", "1")] * 5 +
+               [("protectedRow.StatusId", "1"), ("protectedRow.StatusId", "0")])):
+        problems.append("Status catalogue: parameterized durable SQL assertion count or expected value changed")
+    for token in (
+        'command.Parameters.AddWithValue("$id", id);',
+        "return Convert.ToInt64(await command.ExecuteScalarAsync());",
+        'await SnapshotAsync("SELECT * FROM AttendanceRecords ORDER BY rowid;") == attendance',
+        'await SnapshotAsync("SELECT * FROM AttendanceRevisions ORDER BY rowid;") == revisions',
+    ):
+        if token not in status_region:
+            problems.append("Status catalogue: missing independent readback: " + token)
     if "useConnectionPooling: false" not in grouped_region:
         problems.append("Return scenario must retain independent nonpooled SQLCipher readback")
     if "return matched;" not in probe:
@@ -1632,6 +1651,18 @@ if __name__ == "__main__":
     files = {key:(ROOT/path).read_text(encoding="utf-8") for key,path in SOURCES.items()}
     issues=check(files)
     if issues: raise SystemExit("NATIVE AUTH PHASE1 CONTRACT FAIL:\n"+"\n".join(issues))
+    # Reproduce the false positive and prove that neither class of evidence
+    # can silently disappear under the corrected discriminator.
+    for pattern, expected_issue in (
+        (r'\("SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', "primary: grouped SQL assertion count changed"),
+        (r'await CountForStatusAsync\("SELECT COUNT\(\*\)[^"\n]*", createdId\) == 1', "Status catalogue: parameterized durable SQL assertion count or expected value changed"),
+    ):
+        changed = files.copy()
+        if expected_issue.startswith("primary"):
+            pattern = r'(?<!\w)' + pattern
+        changed["windows_probe"], removed = re.subn(pattern, "true", changed["windows_probe"], count=1)
+        assert removed == 1, "Missing SQL evidence mutation target"
+        assert expected_issue in check(changed), "Removed SQL evidence was not rejected: " + expected_issue
     for key,term in (
         ("login","{DynamicResource NativeAccentFill}"),
         ("theme_light",'x:Key="NativeAccentFill" Color="#0F766E"'),
