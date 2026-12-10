@@ -322,9 +322,15 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "TimeSpan.FromSeconds(60)", "Keep independent condition timeout")
     require("windows_probe", "Console.Out.Flush();", "Preserve last runtime stage on failure")
     require("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit", "Reject unverified write completion")
-    require("release", "$process.WaitForExit(960000)", "Keep bounded full native probe")
+    require("release", "$primaryTimeoutMs = if ($env:RUNTIME -eq 'win-x86') { 1200000 } else { 960000 }", "Keep exact architecture-specific primary budget")
+    require("release", "$process.WaitForExit($primaryTimeoutMs)", "Keep bounded full native probe")
+    require("release", "Native primary process elapsed seconds:", "Record actual primary elapsed time")
+    primary_section = files["release"].split("if ($env:NATIVE_SCENARIO -eq 'primary') {", 1)[-1].split("elseif ($env:NATIVE_SCENARIO -eq 'bulk')", 1)[0]
+    budget = "$primaryTimeoutMs = if ($env:RUNTIME -eq 'win-x86') { 1200000 } else { 960000 }"
+    if primary_section.count(budget) != 1 or files["release"].count(budget) != 1:
+        problems.append("Architecture-specific watchdog must be confined to primary scenario")
     require("release", "foreach ($log in @($stdout, $stderr))", "Preserve both streams on native timeout")
-    require("release", "throw 'Real native WPF probe timed out after 960 seconds; see last stage above'", "Timeout must fail Release")
+    require("release", 'throw "Real native WPF probe timed out after $($primaryTimeoutMs / 1000) seconds; see last stage above"', "Timeout must fail Release")
     for token in (
         "await OpenDailyReviewAsync(presenter, vm, initial: true);",
         "initial attendance preview writes no record or audit",
@@ -2638,9 +2644,11 @@ if __name__ == "__main__":
         ("windows_probe", "TimeSpan.FromSeconds(60)"),
         ("windows_probe", "Console.Out.Flush();"),
         ("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit"),
-        ("release", "$process.WaitForExit(960000)"),
+        ("release", "$primaryTimeoutMs = if ($env:RUNTIME -eq 'win-x86') { 1200000 } else { 960000 }"),
+        ("release", "$process.WaitForExit($primaryTimeoutMs)"),
+        ("release", "Native primary process elapsed seconds:"),
         ("release", "foreach ($log in @($stdout, $stderr))"),
-        ("release", "throw 'Real native WPF probe timed out after 960 seconds; see last stage above'"),
+        ("release", 'throw "Real native WPF probe timed out after $($primaryTimeoutMs / 1000) seconds; see last stage above"'),
         ("windows_probe", "create preview is non-mutating"),
         ("windows_probe", "edit preview is non-mutating"),
         ("windows_probe", "durable identity history and exactly one correction audit"),
