@@ -3142,6 +3142,99 @@ internal static class Program
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified");
     }
 
+    private static async Task ProbeSiteRenameRetirementReviewAsync(ContentControl presenter,
+        AdministrationPageViewModel admin, AlTamamDbContext db, string siteId, string siteName, bool populated)
+    {
+        long definitions = await CountAsync(db, "SELECT COUNT(*) FROM Sites;");
+        long history = await CountAsync(db, "SELECT COUNT(*) FROM SiteNameHistory;");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long assignments = await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;");
+        long records = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
+        ExecuteBoundButton(presenter, admin.OpenSiteCatalogCommand);
+        var catalog = admin.SiteCatalog;
+        await WaitForAsync(() => catalog.IsOpen && !catalog.IsBusy && catalog.CanRead &&
+            FindVisible<NativeSiteCatalogView>(presenter, _ => true) is not null);
+        var view = FindVisible<NativeSiteCatalogView>(presenter, _ => true)!;
+        var grid = (DataGrid)view.FindName("SiteGrid");
+        var row = catalog.Sites.Single(x => x.SiteId == siteId);
+        Require(row.Active && row.Name == siteName && row.Revision == 1,
+            "site review retains exact canonical identity");
+        if (!populated)
+        {
+            grid.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, row);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            ExecuteBoundButton(view, catalog.RenameCommand);
+            Require(catalog.HasDraft && !catalog.IsCreating && catalog.DraftName == row.Name &&
+                !catalog.CanReview && !catalog.CanConfirm, "site rename binds selected identity without approval");
+            await WaitForAsync(() => FindVisible<TextBox>(view, t =>
+                System.Windows.Automation.AutomationProperties.GetName(t) == "اسم الموقع الجديد") is not null);
+            EnterText(view, "اسم الموقع الجديد", "موقع مراجعة تعديل مؤقت");
+            ExecuteBoundButton(view, catalog.ReviewCommand);
+            Require(catalog.CanConfirm && catalog.ReviewNote.Contains(row.SiteId, StringComparison.Ordinal) &&
+                catalog.ReviewNote.Contains(row.Name, StringComparison.Ordinal),
+                "site rename review exposes stable identity and previous name");
+            EnterText(view, "اسم الموقع الجديد", "موقع مراجعة آخر");
+            Require(!catalog.CanConfirm && !catalog.IsReviewing, "site rename drift revokes approval");
+            ExecuteBoundButton(view, catalog.CancelDraftCommand);
+        }
+        grid.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, row);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(view, catalog.RetireCommand);
+        var retirement = catalog.Retirement;
+        await WaitForAsync(() => retirement.IsOpen &&
+            FindVisible<NativeSiteRetirementView>(view, _ => true) is not null);
+        var retireView = FindVisible<NativeSiteRetirementView>(view, _ => true)!;
+        Require(retireView.FlowDirection == FlowDirection.RightToLeft && retirement.SourceSiteId == row.SiteId &&
+            retirement.SourceSiteName == row.Name && retirement.SourceRevision == row.Revision &&
+            !retirement.CanConfirm && !retirement.ImpactConfirmed,
+            "site retirement exact RTL source and unapproved confirmation");
+        ExecuteBoundButton(retireView, retirement.PreviewCommand);
+        await WaitForAsync(() => !retirement.IsBusy);
+        var preview = retirement.Preview;
+        Require(preview is not null && preview.SiteId == row.SiteId && preview.Revision == row.Revision &&
+            preview.SiteName == row.Name && preview.DestinationSiteId == "SITE-UNSPECIFIED" &&
+            preview.DestinationSiteName == "غير محدد" && preview.ActiveCount == (populated ? 1 : 0) &&
+            preview.Eligible == !populated && !retirement.CanConfirm,
+            "site retirement canonical impact matches exact empty or same-day populated site");
+        await WaitForAsync(() => FindVisible<CheckBox>(retireView, t =>
+            System.Windows.Automation.AutomationProperties.GetName(t) ==
+                "إقرار صريح بإيقاف الموقع ونقل أفراده إلى غير محدد") is not null);
+        var consent = FindVisible<CheckBox>(retireView, t =>
+            System.Windows.Automation.AutomationProperties.GetName(t) ==
+                "إقرار صريح بإيقاف الموقع ونقل أفراده إلى غير محدد")!;
+        Require(consent.IsChecked != true, "site retirement starts with unchecked consent");
+        consent.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        consent.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        if (populated)
+        {
+            Require(!retirement.ImpactConfirmed && !retirement.CanConfirm && !string.IsNullOrWhiteSpace(preview!.BlockReason),
+                "site retirement same-day assignment blocks confirmation even with consent");
+        }
+        else
+        {
+            Require(retirement.ImpactConfirmed && retirement.CanConfirm,
+                "site retirement eligible preview requires explicit bound consent");
+            consent.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+            consent.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+            Require(!retirement.CanConfirm && !retirement.ImpactConfirmed,
+                "site retirement withdrawing consent revokes confirmation");
+        }
+        ExecuteBoundButton(retireView, retirement.CloseCommand);
+        Require(!retirement.IsOpen && retirement.Preview is null && retirement.Receipt is null &&
+            retirement.SourceSiteId == "" && !retirement.CanConfirm,
+            "site retirement cancellation scrubs identity and approval");
+        ExecuteBoundButton(view, catalog.CloseCommand);
+        Require(!catalog.IsOpen && !catalog.RenameCommand.CanExecute(row) && !catalog.RetireCommand.CanExecute(row),
+            "site cancelled catalogue rejects stale row");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Sites;") == definitions &&
+            await CountAsync(db, "SELECT COUNT(*) FROM SiteNameHistory;") == history &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;") == assignments &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == records &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Sites WHERE VisibleName='موقع الاختبار الثاني' AND ActiveFlag=1 AND RowVersion=1;") == 1,
+            "site rename and retirement reviews preserve canonical definitions history assignments attendance and audits");
+    }
+
     private static async Task ProbeCrossSiteGroupAsync(ContentControl presenter, NativeShellViewModel vm,
         AlTamamDbContext db, string outputFolder)
     {
@@ -3226,6 +3319,8 @@ internal static class Program
             !catalog.RenameCommand.CanExecute(protectedSite),
             "site closed catalogue scrubs review and rejects stale identity");
         Console.WriteLine("NATIVE SITE CATALOGUE REVIEW ACCEPTANCE PASS");
+        await RecordProbeOperatorActionAsync(vm, "site rename and empty retirement review");
+        await ProbeSiteRenameRetirementReviewAsync(presenter, admin, db, secondSite, secondSiteName, false);
         await RecordProbeOperatorActionAsync(vm, "cross-site create fourth person");
         ExecuteBoundButton(presenter, admin.OpenCreateCommand);
         var mutation = admin.Mutation;
@@ -3252,6 +3347,9 @@ internal static class Program
         await WaitForAsync(() => !mutation.IsOpen && admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 4);
         Require(await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923454' AND a.SiteId=(SELECT SiteId FROM Sites WHERE VisibleName='موقع الاختبار الثاني' AND ActiveFlag=1) AND a.ValidToLocalDate IS NULL;") == 1,
             "cross-site fixture verifies durable second-site assignment");
+        await RecordProbeOperatorActionAsync(vm, "site retirement same-day assignment guard");
+        await ProbeSiteRenameRetirementReviewAsync(presenter, admin, db, secondSite, secondSiteName, true);
+        Console.WriteLine("NATIVE SITE RENAME RETIREMENT REVIEW ACCEPTANCE PASS");
         await RecordProbeOperatorActionAsync(vm, "cross-site prepare fourth person");
         vm.NavigateCommand.Execute(NativeScreen.DailyAttendance);
         var daily = vm.DailyAttendance;

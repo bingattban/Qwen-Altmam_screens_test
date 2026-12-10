@@ -322,9 +322,15 @@ def check(files: dict[str, str]) -> list[str]:
     require("windows_probe", "TimeSpan.FromSeconds(60)", "Keep independent condition timeout")
     require("windows_probe", "Console.Out.Flush();", "Preserve last runtime stage on failure")
     require("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit", "Reject unverified write completion")
-    require("release", "$process.WaitForExit(960000)", "Keep bounded full native probe")
+    require("release", "$primaryTimeoutMs = if ($env:RUNTIME -eq 'win-x86') { 1200000 } else { 960000 }", "Keep exact architecture-specific primary budget")
+    require("release", "$process.WaitForExit($primaryTimeoutMs)", "Keep bounded full native probe")
+    require("release", "Native primary process elapsed seconds:", "Record actual primary elapsed time")
+    primary_section = files["release"].split("if ($env:NATIVE_SCENARIO -eq 'primary') {", 1)[-1].split("elseif ($env:NATIVE_SCENARIO -eq 'bulk')", 1)[0]
+    budget = "$primaryTimeoutMs = if ($env:RUNTIME -eq 'win-x86') { 1200000 } else { 960000 }"
+    if primary_section.count(budget) != 1 or files["release"].count(budget) != 1:
+        problems.append("Architecture-specific watchdog must be confined to primary scenario")
     require("release", "foreach ($log in @($stdout, $stderr))", "Preserve both streams on native timeout")
-    require("release", "throw 'Real native WPF probe timed out after 960 seconds; see last stage above'", "Timeout must fail Release")
+    require("release", 'throw "Real native WPF probe timed out after $($primaryTimeoutMs / 1000) seconds; see last stage above"', "Timeout must fail Release")
     for token in (
         "await OpenDailyReviewAsync(presenter, vm, initial: true);",
         "initial attendance preview writes no record or audit",
@@ -599,6 +605,20 @@ def check(files: dict[str, str]) -> list[str]:
         "site cancelled review preserves definitions history and audit",
         "site closed catalogue scrubs review and rejects stale identity",
         "NATIVE SITE CATALOGUE REVIEW ACCEPTANCE PASS",
+        "await ProbeSiteRenameRetirementReviewAsync(presenter, admin, db, secondSite, secondSiteName, false);",
+        "await ProbeSiteRenameRetirementReviewAsync(presenter, admin, db, secondSite, secondSiteName, true);",
+        "site rename binds selected identity without approval",
+        "site rename review exposes stable identity and previous name",
+        "site rename drift revokes approval",
+        "site retirement exact RTL source and unapproved confirmation",
+        "site retirement canonical impact matches exact empty or same-day populated site",
+        "site retirement same-day assignment blocks confirmation even with consent",
+        "site retirement eligible preview requires explicit bound consent",
+        "site retirement withdrawing consent revokes confirmation",
+        "site retirement cancellation scrubs identity and approval",
+        "site cancelled catalogue rejects stale row",
+        "site rename and retirement reviews preserve canonical definitions history assignments attendance and audits",
+        "NATIVE SITE RENAME RETIREMENT REVIEW ACCEPTANCE PASS",
         "cross-site catalogue review creates no site before confirmation",
         "cross-site canonical site creation receipt verified",
         "cross-site site and historical name independently verified",
@@ -1311,6 +1331,7 @@ def check(files: dict[str, str]) -> list[str]:
             "NATIVE SINGLE EXTERNAL TRANSFER ENTRY ACCEPTANCE PASS",
             "NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified",
             "NATIVE SITE CATALOGUE REVIEW ACCEPTANCE PASS",
+            "NATIVE SITE RENAME RETIREMENT REVIEW ACCEPTANCE PASS",
             "NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified",
         )),
     ):
@@ -1758,6 +1779,21 @@ if __name__ == "__main__":
         ("windows_probe", "site closed catalogue scrubs review and rejects stale identity"),
         ("windows_probe", "NATIVE SITE CATALOGUE REVIEW ACCEPTANCE PASS"),
         ("release", "NATIVE SITE CATALOGUE REVIEW ACCEPTANCE PASS"),
+        ("windows_probe", "await ProbeSiteRenameRetirementReviewAsync(presenter, admin, db, secondSite, secondSiteName, false);"),
+        ("windows_probe", "await ProbeSiteRenameRetirementReviewAsync(presenter, admin, db, secondSite, secondSiteName, true);"),
+        ("windows_probe", "site rename binds selected identity without approval"),
+        ("windows_probe", "site rename review exposes stable identity and previous name"),
+        ("windows_probe", "site rename drift revokes approval"),
+        ("windows_probe", "site retirement exact RTL source and unapproved confirmation"),
+        ("windows_probe", "site retirement canonical impact matches exact empty or same-day populated site"),
+        ("windows_probe", "site retirement same-day assignment blocks confirmation even with consent"),
+        ("windows_probe", "site retirement eligible preview requires explicit bound consent"),
+        ("windows_probe", "site retirement withdrawing consent revokes confirmation"),
+        ("windows_probe", "site retirement cancellation scrubs identity and approval"),
+        ("windows_probe", "site cancelled catalogue rejects stale row"),
+        ("windows_probe", "site rename and retirement reviews preserve canonical definitions history assignments attendance and audits"),
+        ("windows_probe", "NATIVE SITE RENAME RETIREMENT REVIEW ACCEPTANCE PASS"),
+        ("release", "NATIVE SITE RENAME RETIREMENT REVIEW ACCEPTANCE PASS"),
         ("windows_probe", "cross-site catalogue review creates no site before confirmation"),
         ("windows_probe", "cross-site canonical site creation receipt verified"),
         ("windows_probe", "cross-site site and historical name independently verified"),
@@ -2608,9 +2644,11 @@ if __name__ == "__main__":
         ("windows_probe", "TimeSpan.FromSeconds(60)"),
         ("windows_probe", "Console.Out.Flush();"),
         ("windows_probe", "Require(mutation.HasReceipt && !mutation.HasUnverifiedCommit"),
-        ("release", "$process.WaitForExit(960000)"),
+        ("release", "$primaryTimeoutMs = if ($env:RUNTIME -eq 'win-x86') { 1200000 } else { 960000 }"),
+        ("release", "$process.WaitForExit($primaryTimeoutMs)"),
+        ("release", "Native primary process elapsed seconds:"),
         ("release", "foreach ($log in @($stdout, $stderr))"),
-        ("release", "throw 'Real native WPF probe timed out after 960 seconds; see last stage above'"),
+        ("release", 'throw "Real native WPF probe timed out after $($primaryTimeoutMs / 1000) seconds; see last stage above"'),
         ("windows_probe", "create preview is non-mutating"),
         ("windows_probe", "edit preview is non-mutating"),
         ("windows_probe", "durable identity history and exactly one correction audit"),
