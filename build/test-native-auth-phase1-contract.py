@@ -276,6 +276,20 @@ def check(files: dict[str, str]) -> list[str]:
         require("windows_probe", marker, "Missing reports/settings runtime marker")
         require("release", marker, "Release must require reports/settings runtime marker")
     for token in (
+        "await ProbeStatusCatalogueAsync(presenter, vm, db);",
+        "status actual RTL catalogue contains canonical active definitions",
+        "status grid displays the canonical rows",
+        "status invalid name and color denied",
+        "status field drift revokes approval",
+        "status actual edit binds exact selected identity without automatic approval",
+        "status withdrawing acknowledgement revokes confirmation",
+        "status close scrubs catalogue and denies stale row",
+        "status preview and cancel preserve definitions history and audit",
+        "NATIVE STATUS CATALOGUE REVIEW ACCEPTANCE PASS",
+    ):
+        require("windows_probe", token, "Missing native status review evidence: "+token)
+    require("release", "NATIVE STATUS CATALOGUE REVIEW ACCEPTANCE PASS", "Missing mandatory native status review marker")
+    for token in (
         "ExecuteBoundButton(presenter, vm.Administration.OpenCreateCommand);",
         "no creation before preview",
         "create preview is non-mutating",
@@ -1617,6 +1631,17 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeAdministrationAsync(window, vm);"),
         ("windows_probe", "await ProbeReportsAndSettingsAsync(window, vm);"),
         ("windows_probe", "await ProbePersonnelWritesAsync(window, vm, db);"),
+        ("windows_probe", "await ProbeStatusCatalogueAsync(presenter, vm, db);"),
+        ("windows_probe", "status actual RTL catalogue contains canonical active definitions"),
+        ("windows_probe", "status grid displays the canonical rows"),
+        ("windows_probe", "status invalid name and color denied"),
+        ("windows_probe", "status field drift revokes approval"),
+        ("windows_probe", "status actual edit binds exact selected identity without automatic approval"),
+        ("windows_probe", "status withdrawing acknowledgement revokes confirmation"),
+        ("windows_probe", "status close scrubs catalogue and denies stale row"),
+        ("windows_probe", "status preview and cancel preserve definitions history and audit"),
+        ("windows_probe", "NATIVE STATUS CATALOGUE REVIEW ACCEPTANCE PASS"),
+        ("release", "NATIVE STATUS CATALOGUE REVIEW ACCEPTANCE PASS"),
         ("windows_probe", "await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);"),
         ("windows_probe", "await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);"),
         ("windows_probe", "await ProbeScheduledRangesAsync(db);"),

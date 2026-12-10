@@ -254,6 +254,37 @@ public sealed class NativeStatusCatalogPhase8Tests
         Assert.True(vm.IsOpen); // No dispatch: do not lock the original session.
     }
 
+    [Theory]
+    [InlineData(UserRole.GeneralAdministration)]
+    [InlineData(UserRole.OrdinaryAdministration)]
+    public async Task Status_review_revokes_acknowledgement_and_rejects_role_change(UserRole role)
+    {
+        NativeIdentity? actor = Manager with { Role = role };
+        var backend = new FakeBackend();
+        var vm = Create(backend, () => actor);
+        await vm.OpenAsync();
+        var row = vm.Statuses[1];
+        vm.BeginDeactivate(row);
+        vm.Review();
+        vm.DeactivationConfirmed = true;
+        Assert.True(vm.CanConfirm);
+        vm.DeactivationConfirmed = false;
+        Assert.False(vm.CanConfirm);
+        await vm.ConfirmAsync();
+        Assert.Equal(0, backend.Writes);
+        vm.DeactivationConfirmed = true;
+        actor = Manager with { Role = UserRole.Supervisor };
+        Assert.False(vm.CanConfirm);
+        await vm.ConfirmAsync();
+        Assert.Equal(0, backend.Writes);
+        vm.ForceCancel();
+        Assert.Empty(vm.Statuses);
+        Assert.False(vm.EditCommand.CanExecute(row));
+        await vm.OpenAsync();
+        Assert.False(vm.IsOpen);
+        Assert.Equal(1, backend.Reads);
+    }
+
     private sealed class FakeBackend : INativeStatusCatalogBackend
     {
         public int Reads, Writes;
