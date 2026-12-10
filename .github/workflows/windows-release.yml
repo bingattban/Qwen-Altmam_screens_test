@@ -792,6 +792,7 @@ jobs:
                   -not $output.Contains('NATIVE SINGLE INTERNAL TRANSFER ENTRY ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE SINGLE EXTERNAL TRANSFER ENTRY ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: populated internal movement report and Excel type filters verified') -or
+                  -not $output.Contains('NATIVE SITE CATALOGUE REVIEW ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE PROBE CHECKPOINT: populated cross-site group exclusion and Excel previews verified')) {
                 throw "Native movements probe failed: $errors"
               }
