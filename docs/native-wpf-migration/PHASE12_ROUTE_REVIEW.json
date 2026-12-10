@@ -364,7 +364,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeSiteCatalogView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeSiteRetirementView.xaml"
       ],
-      "note": "Site creation/edit/retirement, reviewed dependencies. Phase 12G.3 adds actual RTL catalogue, protected unspecified site, invalid names, review revocation, cancellation without durable writes and existing canonical creation readback. Windows CI pending; rename/retirement commit and physical UAT remain open.",
+      "note": "Site creation/edit/retirement, reviewed dependencies. Phase 12G.3 adds actual RTL catalogue, protected unspecified site, invalid names, review revocation, cancellation without durable writes and existing canonical creation readback. Exact-head 12G.3 Core 48617791847 / Release 48617791998 passed; merge pending main rerun. Phase 12G.4 tests actual rename and retirement review with empty and same-day populated site, consent withdrawal and no durable mutation. Fresh CI, actual prior-day rename/retirement commits and physical UAT pending.",
       "functionalParityVerified": false
     },
     {
@@ -375,7 +375,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeSiteCatalogView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeSiteRetirementView.xaml"
       ],
-      "note": "Site creation/edit/retirement, reviewed dependencies. Phase 12G.3 adds actual RTL catalogue, protected unspecified site, invalid names, review revocation, cancellation without durable writes and existing canonical creation readback. Windows CI pending; rename/retirement commit and physical UAT remain open.",
+      "note": "Site creation/edit/retirement, reviewed dependencies. Phase 12G.3 adds actual RTL catalogue, protected unspecified site, invalid names, review revocation, cancellation without durable writes and existing canonical creation readback. Exact-head 12G.3 Core 48617791847 / Release 48617791998 passed; merge pending main rerun. Phase 12G.4 tests actual rename and retirement review with empty and same-day populated site, consent withdrawal and no durable mutation. Fresh CI, actual prior-day rename/retirement commits and physical UAT pending.",
       "functionalParityVerified": false
     },
     {
@@ -386,7 +386,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeSiteCatalogView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeSiteRetirementView.xaml"
       ],
-      "note": "Site creation/edit/retirement, reviewed dependencies. Phase 12G.3 adds actual RTL catalogue, protected unspecified site, invalid names, review revocation, cancellation without durable writes and existing canonical creation readback. Windows CI pending; rename/retirement commit and physical UAT remain open.",
+      "note": "Site creation/edit/retirement, reviewed dependencies. Phase 12G.3 adds actual RTL catalogue, protected unspecified site, invalid names, review revocation, cancellation without durable writes and existing canonical creation readback. Exact-head 12G.3 Core 48617791847 / Release 48617791998 passed; merge pending main rerun. Phase 12G.4 tests actual rename and retirement review with empty and same-day populated site, consent withdrawal and no durable mutation. Fresh CI, actual prior-day rename/retirement commits and physical UAT pending.",
       "functionalParityVerified": false
     },
     {
@@ -397,7 +397,7 @@
         "src/AlTamam.NativeDesktop/Views/NativeSiteCatalogView.xaml",
         "src/AlTamam.NativeDesktop/Views/NativeSiteRetirementView.xaml"
       ],
-      "note": "Site creation/edit/retirement, reviewed dependencies. Phase 12G.3 adds actual RTL catalogue, protected unspecified site, invalid names, review revocation, cancellation without durable writes and existing canonical creation readback. Windows CI pending; rename/retirement commit and physical UAT remain open.",
+      "note": "Site creation/edit/retirement, reviewed dependencies. Phase 12G.3 adds actual RTL catalogue, protected unspecified site, invalid names, review revocation, cancellation without durable writes and existing canonical creation readback. Exact-head 12G.3 Core 48617791847 / Release 48617791998 passed; merge pending main rerun. Phase 12G.4 tests actual rename and retirement review with empty and same-day populated site, consent withdrawal and no durable mutation. Fresh CI, actual prior-day rename/retirement commits and physical UAT pending.",
       "functionalParityVerified": false
     },
     {
