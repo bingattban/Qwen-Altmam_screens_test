@@ -3155,11 +3155,52 @@ internal static class Program
             "cross-site begins with previously loaded original catalogue");
         ExecuteBoundButton(presenter, admin.OpenSiteCatalogCommand);
         var catalog = admin.SiteCatalog;
-        await WaitForAsync(() => catalog.IsOpen && !catalog.IsBusy && catalog.CanRead);
+        await WaitForAsync(() => catalog.IsOpen && !catalog.IsBusy && catalog.CanRead &&
+            FindVisible<NativeSiteCatalogView>(presenter, _ => true) is not null);
+        var siteView = FindVisible<NativeSiteCatalogView>(presenter, _ => true)!;
+        var siteGrid = (DataGrid)siteView.FindName("SiteGrid");
+        long siteCount = await CountAsync(db, "SELECT COUNT(*) FROM Sites;");
+        long siteHistory = await CountAsync(db, "SELECT COUNT(*) FROM SiteNameHistory;");
+        long siteAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        Require(siteView.FlowDirection == FlowDirection.RightToLeft && siteGrid is not null &&
+            catalog.Sites.Count == siteCount, "site actual RTL catalogue contains canonical definitions");
+        RequireGrid(siteGrid!, new[] { "اسم الموقع", "المعرف الثابت", "نشط", "الإصدار" }, 4, (int)siteCount);
+        Require(siteGrid!.Items.Cast<object>().SequenceEqual(catalog.Sites.Cast<object>()),
+            "site catalogue displays exact canonical rows");
+        Require(!catalog.HasDraft && !catalog.CanConfirm &&
+            !catalog.RenameCommand.CanExecute(null) && !catalog.RetireCommand.CanExecute(null),
+            "site catalogue never implicitly approves a mutation");
+        var protectedSite = catalog.Sites.Single(x => x.SiteId == "SITE-UNSPECIFIED");
+        siteGrid.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, protectedSite);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(!catalog.RenameCommand.CanExecute(protectedSite) && !catalog.RetireCommand.CanExecute(protectedSite),
+            "site protected unspecified identity denies rename and retirement");
+        catalog.BeginRename(protectedSite);
+        Require(!catalog.HasDraft && !catalog.CanConfirm && !catalog.Retirement.IsOpen,
+            "site protected direct rename leaves no review");
         ExecuteBoundButton(presenter, catalog.CreateCommand);
         await WaitForAsync(() => catalog.IsCreating &&
             FindVisible<TextBox>(presenter, field => System.Windows.Automation.AutomationProperties.GetName(field) ==
                 "اسم الموقع الجديد") is not null);
+        EnterText(presenter, "اسم الموقع الجديد", "م");
+        Require(!catalog.CanReview && !catalog.CanConfirm, "site short name denied");
+        EnterText(presenter, "اسم الموقع الجديد", "غير محدد");
+        Require(!catalog.CanReview && !catalog.CanConfirm, "site reserved name denied");
+        EnterText(presenter, "اسم الموقع الجديد", "موقع مراجعة دون حفظ");
+        Require(catalog.CanReview && !catalog.CanConfirm, "site valid draft requires review");
+        ExecuteBoundButton(presenter, catalog.ReviewCommand);
+        Require(catalog.IsReviewing && catalog.CanConfirm, "site reviewed draft permits explicit confirmation");
+        EnterText(presenter, "اسم الموقع الجديد", secondSiteName);
+        Require(!catalog.IsReviewing && !catalog.CanConfirm, "site changed name revokes review");
+        ExecuteBoundButton(presenter, catalog.CancelDraftCommand);
+        Require(!catalog.HasDraft && catalog.DraftName == "" && !catalog.CanConfirm &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Sites;") == siteCount &&
+            await CountAsync(db, "SELECT COUNT(*) FROM SiteNameHistory;") == siteHistory &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == siteAudits,
+            "site cancelled review preserves definitions history and audit");
+        ExecuteBoundButton(presenter, catalog.CreateCommand);
+        await WaitForAsync(() => catalog.IsCreating && FindVisible<TextBox>(presenter, field =>
+            System.Windows.Automation.AutomationProperties.GetName(field) == "اسم الموقع الجديد") is not null);
         EnterText(presenter, "اسم الموقع الجديد", secondSiteName);
         ExecuteBoundButton(presenter, catalog.ReviewCommand);
         Require(catalog.IsReviewing && catalog.CanConfirm &&
@@ -3181,6 +3222,10 @@ internal static class Program
             FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, admin.OpenCreateCommand)) is not null);
         Require(admin.SiteOptions.Count(option => option.SiteId == secondSite) == 1,
             "cross-site committed catalogue refresh exposes new exact site identity in same session");
+        Require(!catalog.IsOpen && !catalog.HasDraft && !catalog.CanConfirm && catalog.Sites.Count == 0 &&
+            !catalog.RenameCommand.CanExecute(protectedSite),
+            "site closed catalogue scrubs review and rejects stale identity");
+        Console.WriteLine("NATIVE SITE CATALOGUE REVIEW ACCEPTANCE PASS");
         await RecordProbeOperatorActionAsync(vm, "cross-site create fourth person");
         ExecuteBoundButton(presenter, admin.OpenCreateCommand);
         var mutation = admin.Mutation;
