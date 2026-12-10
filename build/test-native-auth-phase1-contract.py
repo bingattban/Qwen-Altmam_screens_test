@@ -290,6 +290,17 @@ def check(files: dict[str, str]) -> list[str]:
         require("windows_probe", token, "Missing native status review evidence: "+token)
     require("release", "NATIVE STATUS CATALOGUE REVIEW ACCEPTANCE PASS", "Missing mandatory native status review marker")
     for token in (
+        "await ProbeStatusCatalogueCommitsAsync((ContentControl)window.Content, vm, db);",
+        "status create durable definition history and exact audit",
+        "status update closes old interval without rewriting history and adds one audit",
+        "status logical deactivation retains identity and history with exactly one audit",
+        "status canonical default protection rejects actual confirmed disable without durable mutation",
+        "status mutations preserve complete attendance and revision snapshots with three exact audits",
+        "NATIVE STATUS CATALOGUE COMMIT ACCEPTANCE PASS",
+    ):
+        require("windows_probe", token, "Missing native status commit evidence: "+token)
+    require("release", "NATIVE STATUS CATALOGUE COMMIT ACCEPTANCE PASS", "Missing mandatory native status commit marker")
+    for token in (
         "ExecuteBoundButton(presenter, vm.Administration.OpenCreateCommand);",
         "no creation before preview",
         "create preview is non-mutating",
@@ -1642,6 +1653,14 @@ if __name__ == "__main__":
         ("windows_probe", "status preview and cancel preserve definitions history and audit"),
         ("windows_probe", "NATIVE STATUS CATALOGUE REVIEW ACCEPTANCE PASS"),
         ("release", "NATIVE STATUS CATALOGUE REVIEW ACCEPTANCE PASS"),
+        ("windows_probe", "await ProbeStatusCatalogueCommitsAsync((ContentControl)window.Content, vm, db);"),
+        ("windows_probe", "status create durable definition history and exact audit"),
+        ("windows_probe", "status update closes old interval without rewriting history and adds one audit"),
+        ("windows_probe", "status logical deactivation retains identity and history with exactly one audit"),
+        ("windows_probe", "status canonical default protection rejects actual confirmed disable without durable mutation"),
+        ("windows_probe", "status mutations preserve complete attendance and revision snapshots with three exact audits"),
+        ("windows_probe", "NATIVE STATUS CATALOGUE COMMIT ACCEPTANCE PASS"),
+        ("release", "NATIVE STATUS CATALOGUE COMMIT ACCEPTANCE PASS"),
         ("windows_probe", "await ProbeAttendanceWritesAsync(window, vm, db, attendanceClock);"),
         ("windows_probe", "await ProbeBoundedAttendanceAsync(window, vm, db, attendanceClock);"),
         ("windows_probe", "await ProbeScheduledRangesAsync(db);"),
