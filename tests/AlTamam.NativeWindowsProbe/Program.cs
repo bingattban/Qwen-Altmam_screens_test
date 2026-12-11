@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, siteCommitsOnly: true);
                     Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--roster-export-cancel" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, rosterExportRoute: true, rosterExportCancel: true);
+                    Console.WriteLine("NATIVE ROSTER EXPORT CANCEL PROBE PASS: rollback no-clobber and durable logout");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--roster-export-route" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, rosterExportRoute: true);
@@ -1775,7 +1780,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false, bool rosterExportCancel = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1932,7 +1937,10 @@ internal static class Program
                     "group roster readback retains exact selected identities");
                 if (rosterExportRoute)
                 {
-                    await ProbeRosterExportRouteAsync(presenter, bulkVm, db, outputFolder);
+                    if (rosterExportCancel)
+                        await ProbeRosterExportCancelAsync(presenter, bulkVm, db, outputFolder);
+                    else
+                        await ProbeRosterExportRouteAsync(presenter, bulkVm, db, outputFolder);
                     await bulkVm.LogoutAsync();
                     Require(!bulkVm.IsAuthenticated && !bulkVm.MonthlyAttendance.IsRosterExportEntry &&
                         !bulkVm.MonthlyAttendance.IsDataConnected && bulkVm.MonthlyAttendance.Rows.Count == 0 &&
@@ -2704,6 +2712,146 @@ internal static class Program
             }
         }
         finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static async Task ProbeRosterExportCancelAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, string outputFolder)
+    {
+        var monthly = vm.MonthlyAttendance;
+        var excel = monthly.Excel;
+        string configured = await new OutputDirectorySettings(db).GetAsync();
+        Require(OutputDirectorySettings.IsSafeDirectory(outputFolder, db.DatabasePath, out var safe) &&
+            string.Equals(safe, outputFolder, StringComparison.OrdinalIgnoreCase), "roster cancel isolated destination");
+        string prior = Path.Combine(outputFolder, "existing.xlsx");
+        File.WriteAllText(prior, "pre-existing file must remain byte identical");
+        byte[] priorHash = SHA256.HashData(File.ReadAllBytes(prior));
+        void RequireOnlyPrior()
+        {
+            Require(Directory.GetFiles(outputFolder).Length == 1 && File.Exists(prior) &&
+                SHA256.HashData(File.ReadAllBytes(prior)).SequenceEqual(priorHash),
+                "roster cancel preserves prior bytes and leaves no new or partial files");
+        }
+        var tables = new[] { "Persons", "PersonAssignments", "AttendanceRecords", "AttendanceRevisions", "CustomFieldValues", "MutationReceipts" };
+        async Task<string> SnapshotAsync(string table)
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT * FROM " + table + " ORDER BY rowid;";
+            using var reader = await command.ExecuteReaderAsync();
+            var rows = new List<object[]>();
+            while (await reader.ReadAsync())
+            {
+                var values = new object[reader.FieldCount];
+                reader.GetValues(values);
+                rows.Add(values);
+            }
+            return System.Text.Json.JsonSerializer.Serialize(rows);
+        }
+        var baseline = new Dictionary<string, string>();
+        foreach (string table in tables) baseline[table] = await SnapshotAsync(table);
+        await RecordProbeOperatorActionAsync(vm, "roster export cancellation entry");
+        vm.NavigateCommand.Execute(NativeScreen.Reports);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Reports) &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.OpenRosterExportCommand)) is { IsEnabled: true });
+        ExecuteBoundButton(presenter, vm.OpenRosterExportCommand);
+        await WaitForAsync(() => monthly.IsDataConnected && !monthly.IsLoading && monthly.IsRosterExportEntry &&
+            FindVisual<NativeMonthlyAttendanceView>(presenter) is { IsVisible: true, IsLoaded: true });
+        Require(monthly.TotalRows == 3 && monthly.SelectedSiteId == "" && !excel.IsOpen,
+            "roster cancel all-sites fixture");
+        async Task ReviewAsync(string filename)
+        {
+            ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+            await WaitForAsync(() => !excel.IsBusy);
+            Require(excel.Preview is { PersonCount: 3 } && excel.HasDestinationReview &&
+                excel.TrySelectOutputDirectory(outputFolder), "roster cancel fresh canonical preview");
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            EnterText(presenter, "اسم ملف Excel", filename);
+            Require(excel.CanConfirm, "roster cancel reviewed filename");
+        }
+        await ReviewAsync("cancel-before-write.xlsx");
+        bool stopIssued = false;
+        // Deterministic command cancellation at the first exporting notification,
+        // before any backend work. No timing-dependent UI thread race.
+        System.ComponentModel.PropertyChangedEventHandler? stop = null;
+        stop = (_, e) =>
+        {
+            if (e.PropertyName != nameof(NativeMonthlyExcelExportViewModel.IsExporting) || !excel.IsExporting) return;
+            excel.PropertyChanged -= stop;
+            stopIssued = excel.CancelExportCommand.CanExecute(null);
+            if (stopIssued) excel.CancelExportCommand.Execute(null);
+        };
+        excel.PropertyChanged += stop;
+        try
+        {
+            ExecuteBoundButton(presenter, excel.ConfirmCommand);
+            await WaitForAsync(() => !excel.IsBusy);
+        }
+        finally { excel.PropertyChanged -= stop; }
+        Require(stopIssued && excel.IsCancelRequested && !excel.IsExporting &&
+            excel.Receipt is null && !excel.HasResultFiles && excel.Preview is null && !excel.CanConfirm &&
+            !excel.CancelExportCommand.CanExecute(null) && !string.IsNullOrWhiteSpace(excel.Error),
+            "roster cancel native stop command revokes preview and denies false success");
+        RequireOnlyPrior();
+        ExecuteBoundButton(presenter, excel.CloseCommand);
+
+        // Deterministic mid-write cancellation in the real SQLCipher writer.
+        // Stop only after the consolidated file was actually published and
+        // the per-site writer reports completed rows, before its atomic rename.
+        string combined = Path.Combine(outputFolder, "cancel-mid-batch.xlsx");
+        var period = DateOnly.ParseExact(monthly.SelectedPeriod + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        using (var cts = new CancellationTokenSource())
+        {
+            bool sawPublished = false, canceled = false;
+            int maxProgress = 0;
+            try
+            {
+                var result = await new MonthlyExcelExportService(db).ExportAsync(new System.Text.Json.Nodes.JsonObject
+                {
+                    ["year"] = period.Year, ["month"] = period.Month, ["siteId"] = "", ["term"] = "",
+                    ["directory"] = outputFolder, ["fileName"] = Path.GetFileName(combined)
+                }, cts.Token, (done, total) =>
+                {
+                    maxProgress = Math.Max(maxProgress, done);
+                    if (done > 3 && total == 6 && File.Exists(combined))
+                    {
+                        sawPublished = true;
+                        cts.Cancel();
+                    }
+                });
+                Require(!result.Success, "roster cancel writer cannot report success after rollback");
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { canceled = true; }
+            Require(sawPublished && cts.IsCancellationRequested && canceled && maxProgress > 3,
+                "roster cancel real writer stops after first workbook publication");
+        }
+        RequireOnlyPrior();
+
+        // Actual bound confirmation against an existing filename must fail
+        // without overwriting it or publishing a misleading receipt.
+        await RecordProbeOperatorActionAsync(vm, "roster export existing destination collision");
+        await ReviewAsync(Path.GetFileName(prior));
+        ExecuteBoundButton(presenter, excel.ConfirmCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Receipt is null && !excel.HasResultFiles && !excel.CanConfirm &&
+            excel.Preview is null && !string.IsNullOrWhiteSpace(excel.Error),
+            "roster cancel collision denies result and requires fresh review");
+        RequireOnlyPrior();
+        ExecuteBoundButton(presenter, excel.CloseCommand);
+        await ReviewAsync("fresh-after-failure.xlsx");
+        ExecuteBoundButton(presenter, excel.ConfirmCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Receipt is { FileCount: 2, PersonCount: 3 } && excel.ProgressPercent == 100 &&
+            excel.ResultFiles.Count == 2 && excel.ResultFiles.All(file => File.Exists(file.FilePath)) &&
+            Directory.GetFiles(outputFolder).Length == 3 && Directory.GetFiles(outputFolder, "*.part").Length == 0 &&
+            SHA256.HashData(File.ReadAllBytes(prior)).SequenceEqual(priorHash),
+            "roster cancel fresh explicit review recovers with complete workbook set");
+        foreach (string table in tables)
+            Require(await SnapshotAsync(table) == baseline[table], "roster cancel preserves durable table " + table);
+        Require(await new OutputDirectorySettings(db).GetAsync() == configured, "roster cancel preserves global output preference");
+        ExecuteBoundButton(presenter, excel.CloseCommand);
+        Require(!excel.IsOpen && excel.Receipt is null && !excel.HasResultFiles && !excel.IsCancelRequested,
+            "roster cancel close scrubs all result state");
+        Console.WriteLine("NATIVE ROSTER EXPORT CANCEL ROLLBACK ACCEPTANCE PASS");
     }
 
     private static async Task ProbeRosterExportRouteAsync(ContentControl presenter, NativeShellViewModel vm,
