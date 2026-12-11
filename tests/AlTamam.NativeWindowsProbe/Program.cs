@@ -3301,10 +3301,22 @@ internal static class Program
             await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId='{personId}' AND OperationCode='SITE_RETIRE_PERSON_REASSIGNED';") == 1,
             "site retirement durable dated reassignment and exact audits");
         ExecuteBoundButton(retireView, retirement.CloseCommand);
-        // Both readers intentionally include inactive sites for historical
-        // filters. The committed site must remain visible, but not editable.
-        await WaitForAsync(() => !retirement.IsOpen && !catalog.IsBusy && admin.IsDataConnected && !admin.IsLoading);
-        var inactive = catalog.Sites.Single(x => x.SiteId == siteId);
+        // Retirement's committed-close event refreshes the parent directory.
+        // HideRows force-cancels the catalogue (including its pending refresh).
+        // Observe that boundary before explicitly reopening its canonical read.
+        await WaitForAsync(() => !retirement.IsOpen && !catalog.IsOpen && !catalog.IsBusy &&
+            admin.IsDataConnected && !admin.IsLoading);
+        Require(catalog.Sites.Count == 0 && retirement.Receipt is null &&
+            retirement.SourceSiteId == "" && !catalog.RenameCommand.CanExecute(current) &&
+            !catalog.RetireCommand.CanExecute(current),
+            "site retirement parent refresh closes and scrubs catalogue");
+        TraceStage("site retirement parent refresh verified; reopen catalogue");
+        view = await OpenAsync();
+        // Both readers include inactive sites for historical filters.
+        var inactiveRows = catalog.Sites.Where(x => x.SiteId == siteId).ToArray();
+        Require(inactiveRows.Length == 1,
+            "site retirement reopened catalogue has exactly one historical row: " + catalog.Error);
+        var inactive = inactiveRows[0];
         Require(!inactive.Active && inactive.Revision == 3 && inactive.Name == newName &&
             admin.SiteOptions.Count(x => x.SiteId == siteId && x.Name == newName) == 1,
             "site retirement refreshed inactive historical identity remains visible");
@@ -3313,10 +3325,13 @@ internal static class Program
             !catalog.RetireCommand.CanExecute(inactive) && !catalog.RenameCommand.CanExecute(inactive),
             "site retirement refresh clears receipt and stale commands");
         ExecuteBoundButton(view, catalog.CloseCommand);
+        Require(!catalog.IsOpen && catalog.Sites.Count == 0, "site retirement reopened catalogue closes cleanly");
+        TraceStage("site retirement historical catalogue verified; read former site");
         await admin.SelectSiteAsync(siteId);
         await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading);
         Require(admin.Rows.All(x => x.PersonId != personId),
             "site retirement former site excludes reassigned active person");
+        TraceStage("site retirement former site verified; read reassigned identity");
         await admin.SelectSiteAsync("SITE-UNSPECIFIED");
         await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading);
         Require(admin.Rows.Count(x => x.PersonId == personId && x.SiteName == "غير محدد" && x.Active && x.Revision == 2) == 1,
