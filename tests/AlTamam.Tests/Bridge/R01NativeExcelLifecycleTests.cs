@@ -509,6 +509,14 @@ public sealed class R01NativeExcelLifecycleTests : IAsyncLifetime, IDisposable
         Assert.Equal(1, analysis["newCount"]!.GetValue<int>()); Assert.Equal(1, analysis["issueCount"]!.GetValue<int>());
         Assert.Equal("105", Scalar("SELECT COUNT(*) FROM Persons;"));
         var preview = await Object("PreviewImportPlan", token);
+        Assert.Equal(2, preview["totalRows"]!.GetValue<int>());
+        Assert.Equal(preview["newCount"]!.GetValue<int>() + preview["issueCount"]!.GetValue<int>() +
+            preview["customUpdateCount"]!.GetValue<int>(), preview["totalRows"]!.GetValue<int>());
+        foreach (string key in new[] { "totalRows", "newCount", "issueCount", "customUpdateCount",
+            "acceptedPreview", "issues", "newSites", "similarNames", "similarNameCount", "customUpdatesPreview" })
+            Assert.True(JsonNode.DeepEquals(analysis[key], preview[key]), "Analyze/Preview mismatch: " + key);
+        Assert.True(preview["requiresExplicitConfirmation"]!.GetValue<bool>());
+        Assert.Equal("105", Scalar("SELECT COUNT(*) FROM Persons;"));
         var intent = new JsonObject { ["previewToken"] = preview["previewToken"]!.DeepClone() };
         var saved = await Object("CommitImport", intent);
         Assert.Equal(1, saved["createdCount"]!.GetValue<int>()); Assert.Equal(1, saved["rejectedCount"]!.GetValue<int>());

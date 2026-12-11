@@ -336,6 +336,8 @@ public sealed class ExcelPersonnelImportService
         return BridgeHelpers.Ok(new JsonObject
         {
             ["previewToken"] = token, ["newSites"] = newSites.DeepClone(),
+            // Match AnalyzeAsync and the signed plan, including rejected rows.
+            ["totalRows"] = accepted.Count + updates.Count + issues.Count,
             ["similarNames"] = similarNameMatches.Items,
             ["similarNameCount"] = similarNameMatches.Total,
             ["newCount"] = accepted.Count,
