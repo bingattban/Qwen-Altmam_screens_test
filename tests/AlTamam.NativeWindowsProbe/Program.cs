@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, siteCommitsOnly: true);
                     Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--roster-commits" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, rosterCommitsOnly: true);
+                    Console.WriteLine("NATIVE ROSTER COMMITS PROBE PASS: independent encrypted roster layout and durable logout");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--archive-roles" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, archiveRolesOnly: true);
@@ -1745,7 +1750,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1900,6 +1905,25 @@ internal static class Program
                     daily.Rows.Count == 3 && daily.Rows.Count(row => row.IsUnprepared) == 1);
                 Require(daily.Rows.Where(row => !row.IsUnprepared).Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(selectedIds),
                     "group roster readback retains exact selected identities");
+                if (rosterCommitsOnly)
+                {
+                    await RecordProbeOperatorActionAsync(bulkVm, "roster commits partition open administration");
+                    Require(bulkVm.NavigateCommand.CanExecute(NativeScreen.Administration), "roster commits administration authorized");
+                    bulkVm.NavigateCommand.Execute(NativeScreen.Administration);
+                    await WaitForAsync(() => ReferenceEquals(presenter.Content, bulkVm.Administration) &&
+                        bulkVm.Administration.IsDataConnected && !bulkVm.Administration.IsLoading &&
+                        FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+                    await ProbeRosterColumnCommitsAsync(presenter, bulkVm, db);
+                    await bulkVm.LogoutAsync();
+                    Require(!bulkVm.IsAuthenticated && !bulkVm.Administration.IsDataConnected &&
+                        bulkVm.Administration.Rows.Count == 0 && !bulkVm.Administration.ColumnLayout.IsOpen &&
+                        bulkVm.Administration.ColumnLayout.Rows.Count == 0 &&
+                        await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        "roster commits logout revokes session and scrubs layout");
+                    return;
+                }
                 if (siteCommitsOnly)
                 {
                     await RecordProbeOperatorActionAsync(bulkVm, "site commits partition open administration");
@@ -3174,6 +3198,126 @@ internal static class Program
 
     // Seed only a distinct prior-day site/person in the disposable movements DB.
     // Both catalogue mutations must go through the real native bound commands.
+    private static async Task ProbeRosterColumnCommitsAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db)
+    {
+        const string original = "عمود اعتماد تجريبي", renamed = "عمود اعتماد معدل";
+        var admin = vm.Administration;
+        var layout = admin.ColumnLayout;
+        long definitions = await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions;");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        async Task<string> SnapshotAsync(string sql)
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            using var reader = await command.ExecuteReaderAsync();
+            var rows = new List<object[]>();
+            while (await reader.ReadAsync())
+            {
+                var values = new object[reader.FieldCount];
+                reader.GetValues(values);
+                rows.Add(values);
+            }
+            return System.Text.Json.JsonSerializer.Serialize(rows);
+        }
+        string valuesBefore = await SnapshotAsync("SELECT * FROM CustomFieldValues ORDER BY rowid;");
+        string attendanceBefore = await SnapshotAsync("SELECT * FROM AttendanceRecords ORDER BY rowid;");
+        string protectedBefore = await SnapshotAsync("SELECT * FROM CustomFieldDefinitions WHERE IsSystemProtected=1 ORDER BY DisplayOrder;");
+        async Task<DataGrid> OpenLayoutAsync()
+        {
+            await RecordProbeOperatorActionAsync(vm, "roster commit open canonical layout");
+            await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.OpenColumnLayoutCommand.CanExecute(null));
+            ExecuteBoundButton(presenter, admin.OpenColumnLayoutCommand);
+            var view = FindVisual<NativePersonnelDirectoryView>(presenter)!;
+            var grid = (DataGrid)view.FindName("ColumnLayoutGrid");
+            await WaitForAsync(() => layout.IsOpen && !layout.IsBusy && grid.IsLoaded && grid.IsVisible);
+            Require(NativeRosterColumn.ValidCatalogue(layout.Rows), "roster commit canonical refreshed catalogue");
+            return grid;
+        }
+        async Task SetCaptionAsync(string text)
+        {
+            await WaitForAsync(() => FindVisible<TextBox>(presenter, field =>
+                field.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == nameof(NativeRosterLayoutViewModel.DraftCaption)) is not null);
+            var caption = FindVisible<TextBox>(presenter, field =>
+                field.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == nameof(NativeRosterLayoutViewModel.DraftCaption))!;
+            Require(caption.IsEnabled && !caption.IsReadOnly, "roster commit actual editable caption");
+            caption.SetCurrentValue(TextBox.TextProperty, text);
+            caption.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        }
+        async Task ConfirmAndCloseAsync(long expectedAudits, long expectedReceipts)
+        {
+            Require(layout.CanReview && !layout.CanConfirm, "roster commit requires explicit review");
+            ExecuteBoundButton(presenter, layout.ReviewCommand);
+            Require(layout.CanConfirm &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == expectedAudits - 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == expectedReceipts - 1,
+                "roster commit preview is nonmutating");
+            ExecuteBoundButton(presenter, layout.ConfirmCommand);
+            await WaitForAsync(() => !layout.IsBusy);
+            Require(!layout.HasUnverifiedCommit && !layout.CanConfirm && layout.Rows.Count == 0 &&
+                layout.ReviewNote.StartsWith("تم اعتماد التغيير", StringComparison.Ordinal) &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == expectedAudits &&
+                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == expectedReceipts,
+                "roster commit verified receipt and exactly one audit and receipt: " + layout.Error);
+            ExecuteBoundButton(presenter, layout.CloseCommand);
+            Require(!layout.IsOpen && layout.Rows.Count == 0 && !layout.HasDraft,
+                "roster commit close scrubs reviewed state");
+            await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading);
+        }
+
+        var grid = await OpenLayoutAsync();
+        int activeBefore = layout.Rows.Count(row => row.Active);
+        Require(!layout.Rows.Any(row => row.Caption == original || row.Caption == renamed),
+            "roster commit fixture has no colliding caption");
+        ExecuteBoundButton(presenter, layout.CreateCommand);
+        await SetCaptionAsync(original);
+        await ConfirmAndCloseAsync(audits + 1, receipts + 1);
+        grid = await OpenLayoutAsync();
+        var created = layout.Rows.Single(row => row.Caption == original);
+        Require(created.Active && created.Visible && !created.IsSystemProtected && created.FieldType == 1 &&
+            created.DisplayOrder == activeBefore + 1 && created.StoredValueCount == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions;") == definitions + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions WHERE ArabicCaption='عمود اعتماد تجريبي' AND ActiveFlag=1 AND VisibleFlag=1;") == 1,
+            "roster commit create persists exactly one custom definition");
+        grid.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, created);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(presenter, layout.EditCommand);
+        await SetCaptionAsync(renamed);
+        await ConfirmAndCloseAsync(audits + 2, receipts + 2);
+        grid = await OpenLayoutAsync();
+        var edited = layout.Rows.Single(row => row.ColumnId == created.ColumnId);
+        Require(edited.Caption == renamed && edited.TechnicalKey == created.TechnicalKey &&
+            edited.Snapshot != created.Snapshot && edited.DisplayOrder == created.DisplayOrder &&
+            edited.Active && edited.Visible && edited.StoredValueCount == 0 &&
+            !layout.EditCommand.CanExecute(created) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions WHERE ArabicCaption='عمود اعتماد معدل' AND ActiveFlag=1;") == 1,
+            "roster commit rename preserves identity and rejects stale row");
+        grid.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, edited);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        ExecuteBoundButton(presenter, layout.DeactivateCommand);
+        await ConfirmAndCloseAsync(audits + 3, receipts + 3);
+        grid = await OpenLayoutAsync();
+        var retired = layout.Rows.Single(row => row.ColumnId == created.ColumnId);
+        Require(!retired.Active && !retired.Visible && retired.Caption == renamed &&
+            retired.TechnicalKey == created.TechnicalKey && retired.Snapshot != edited.Snapshot &&
+            retired.StoredValueCount == 0 && layout.Rows.Count(row => row.Active) == activeBefore &&
+            !layout.EditCommand.CanExecute(retired) && !layout.DeactivateCommand.CanExecute(retired) &&
+            await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions;") == definitions + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions WHERE ArabicCaption='عمود اعتماد معدل' AND ActiveFlag=0 AND VisibleFlag=0;") == 1,
+            "roster commit retirement retains historical identity without deletion");
+        Require(await SnapshotAsync("SELECT * FROM CustomFieldValues ORDER BY rowid;") == valuesBefore &&
+            await SnapshotAsync("SELECT * FROM AttendanceRecords ORDER BY rowid;") == attendanceBefore &&
+            await SnapshotAsync("SELECT * FROM CustomFieldDefinitions WHERE IsSystemProtected=1 ORDER BY DisplayOrder;") == protectedBefore &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ROSTER_COLUMN_CREATE';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ROSTER_COLUMN_EDIT';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ROSTER_COLUMN_DEACTIVATE';") == 1,
+            "roster commit preserves attendance values and protected definitions with exact operation audits");
+        ExecuteBoundButton(presenter, layout.CloseCommand);
+        Console.WriteLine("NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS");
+    }
+
     private static async Task ProbeRosterLayoutReviewAsync(ContentControl presenter, NativeShellViewModel vm,
         AlTamamDbContext db)
     {
