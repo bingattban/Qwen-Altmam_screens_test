@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, siteCommitsOnly: true);
                     Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--import-issues-export" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, importPreviewOnly: true, importCommit: true, importIssuesExport: true);
+                    Console.WriteLine("NATIVE IMPORT ISSUES EXPORT PROBE PASS: saved evidence workbook and durable logout");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--import-commit" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, importPreviewOnly: true, importCommit: true);
@@ -1765,7 +1770,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1928,7 +1933,9 @@ internal static class Program
                     await WaitForAsync(() => ReferenceEquals(presenter.Content, bulkVm.Administration) &&
                         bulkVm.Administration.IsDataConnected && !bulkVm.Administration.IsLoading &&
                         FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
-                    if (importCommit)
+                    if (importIssuesExport)
+                        await ProbeNativeImportCommitAsync(presenter, bulkVm, db, outputFolder);
+                    else if (importCommit)
                         await ProbeNativeImportCommitAsync(presenter, bulkVm, db);
                     else
                         await ProbeNativeImportPreviewAsync(presenter, bulkVm, db);
@@ -1938,6 +1945,7 @@ internal static class Program
                         bulkVm.Administration.ExcelImport.Review is null &&
                         bulkVm.Administration.ExcelImport.Receipt is null && !bulkVm.Administration.ImportHistory.IsOpen &&
                         bulkVm.Administration.ImportHistory.Batches.Count == 0 && bulkVm.Administration.ImportHistory.SelectedDetail is null &&
+                        bulkVm.Administration.ImportHistory.ExportReceipt is null && !bulkVm.Administration.ImportHistory.CanExport &&
                         await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
                         await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
                         await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
@@ -3362,7 +3370,7 @@ internal static class Program
     }
 
     private static async Task ProbeNativeImportCommitAsync(ContentControl presenter, NativeShellViewModel vm,
-        AlTamamDbContext db)
+        AlTamamDbContext db, string? issuesOutputFolder = null)
     {
         await RecordProbeOperatorActionAsync(vm, "native Excel actual reviewed import commit");
         var admin = vm.Administration;
@@ -3487,6 +3495,8 @@ internal static class Program
             Require(rejectedGrid.IsReadOnly && rejectedGrid.Items.Count == 1 &&
                 rejectedGrid.Items.Cast<object>().SequenceEqual(detail.Issues.Cast<object>()),
                 "native import outcome renders exact saved rejected row");
+            if (issuesOutputFolder is not null)
+                await ProbeNativeImportIssuesExportAsync(presenter, vm, db, issuesOutputFolder);
             ExecuteBoundButton(presenter, history.RefreshCommand);
             await WaitForAsync(() => !history.IsLoading);
             Require(history.Batches.Count == 1 && history.Batches.Single() == batch &&
@@ -3501,6 +3511,103 @@ internal static class Program
             Console.WriteLine("NATIVE EXCEL IMPORT COMMIT OUTCOME ACCEPTANCE PASS");
         }
         finally { CryptographicOperations.ZeroMemory(workbook); }
+    }
+
+    private static async Task ProbeNativeImportIssuesExportAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, string outputFolder)
+    {
+        var history = vm.Administration.ImportHistory;
+        var detail = history.SelectedDetail ?? throw new InvalidOperationException("Missing committed import outcome");
+        var issue = detail.Issues.Single();
+        Require(OutputDirectorySettings.IsSafeDirectory(outputFolder, db.DatabasePath, out var safe) &&
+            string.Equals(safe, outputFolder, StringComparison.OrdinalIgnoreCase), "import issues isolated export destination");
+        // Configure only the disposable test fixture. Do not enable background backups.
+        using (var connection = db.CreateOpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO AppSettings(SettingKey,SettingValue,UpdatedAtUtc)
+                VALUES('PreferredBackupDirectory',$folder,$now)
+                ON CONFLICT(SettingKey) DO UPDATE SET SettingValue=excluded.SettingValue,UpdatedAtUtc=excluded.UpdatedAtUtc;
+                """;
+            command.Parameters.AddWithValue("$folder", outputFolder);
+            command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            await command.ExecuteNonQueryAsync();
+        }
+        Require(string.Equals(await new OutputDirectorySettings(db).GetAsync(), outputFolder, StringComparison.OrdinalIgnoreCase),
+            "import issues canonical configured destination");
+        string sentinel = Path.Combine(outputFolder, "prior-report.txt");
+        File.WriteAllText(sentinel, "preserve existing report");
+        var tables = new[] { "Persons", "Sites", "PersonAssignments", "PersonIdentityHistory",
+            "AttendanceRecords", "AttendanceRevisions", "CustomFieldValues", "ImportBatches", "ImportIssues", "MutationReceipts", "AuditEvents" };
+        async Task<string> SnapshotAsync(string table)
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT * FROM " + table + " ORDER BY rowid;";
+            using var reader = await command.ExecuteReaderAsync();
+            var rows = new List<object[]>();
+            while (await reader.ReadAsync())
+            {
+                var values = new object[reader.FieldCount];
+                reader.GetValues(values);
+                rows.Add(values);
+            }
+            return System.Text.Json.JsonSerializer.Serialize(rows);
+        }
+        var baseline = new Dictionary<string, string>();
+        foreach (string table in tables) baseline[table] = await SnapshotAsync(table);
+        await RecordProbeOperatorActionAsync(vm, "native import issues explicit export approval");
+        var button = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, history.ExportIssuesCommand));
+        Require(button is { IsEnabled: false } && !history.CanExport && !history.ExportIssuesCommand.CanExecute(null),
+            "import issues bound export denied without explicit approval");
+        history.ExportIssuesCommand.Execute(null);
+        Require(Directory.GetFiles(outputFolder).Length == 1 && history.ExportReceipt is null,
+            "import issues denied export creates no file");
+        var checkbox = FindVisible<CheckBox>(presenter, field =>
+            field.GetBindingExpression(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)?.ParentBinding.Path.Path ==
+                nameof(NativeImportOutcomeHistoryViewModel.AcknowledgeSavedIssues));
+        Require(checkbox is { IsEnabled: true }, "import issues actual bound approval");
+        checkbox!.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true);
+        checkbox.GetBindingExpression(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)!.UpdateSource();
+        Require(history.CanExport && Directory.GetFiles(outputFolder).Length == 1 &&
+            history.ExportReceipt is null, "import issues approval alone does not write");
+        ExecuteBoundButton(presenter, history.ExportIssuesCommand);
+        await WaitForAsync(() => !history.IsExportBusy);
+        var receipt = history.ExportReceipt ?? throw new InvalidOperationException("Import issues export receipt missing: " + history.ExportError);
+        Require(!history.HasUnverifiedExport && !history.CanExport && !history.AcknowledgeSavedIssues &&
+            receipt.ImportBatchId == detail.Batch.ImportBatchId && receipt.IssueCount == 1 &&
+            receipt.Format == "xlsx" && string.Equals(Path.GetDirectoryName(receipt.FilePath), outputFolder, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(Path.GetFileName(receipt.FilePath), receipt.FileName, StringComparison.Ordinal) &&
+            File.Exists(receipt.FilePath), "import issues verified exact batch workbook receipt");
+        using (var zip = ZipFile.OpenRead(receipt.FilePath))
+        {
+            Require(zip.GetEntry("[Content_Types].xml") is not null && zip.GetEntry("xl/workbook.xml") is not null &&
+                zip.GetEntry("xl/styles.xml") is not null, "import issues genuine XLSX parts");
+            using var sheet = zip.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+            var xml = XDocument.Load(sheet);
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            var rows = xml.Descendants(ns + "row").ToArray();
+            string[] Cells(XElement row) => row.Elements(ns + "c")
+                .Select(cell => string.Concat(cell.Descendants(ns + "t").Select(t => t.Value))).ToArray();
+            Require(xml.Descendants(ns + "sheetView").Single().Attribute("rightToLeft")?.Value == "1" &&
+                !xml.Descendants(ns + "f").Any() && rows.Length == 4 &&
+                rows[3].Elements(ns + "c").All(cell => cell.Attribute("t")?.Value == "inlineStr"),
+                "import issues RTL workbook contains only literal rejected data");
+            Require(Cells(rows[1]).SequenceEqual(new[] { "الدفعة", detail.Batch.ImportBatchId, "الملف", detail.Batch.FileName }) &&
+                Cells(rows[2]).SequenceEqual(new[] { "رقم الصف", "الرقم (ع)", "الاسم", "الموقع", "سبب الاستبعاد" }) &&
+                Cells(rows[3]).SequenceEqual(new[] { issue.Row.ToString(CultureInfo.InvariantCulture), issue.ServiceNumberA,
+                    issue.Name, issue.SiteName, issue.Reason }), "import issues workbook exact durable rejection and headers");
+        }
+        var hash = SHA256.HashData(File.ReadAllBytes(receipt.FilePath));
+        history.ExportIssuesCommand.Execute(null);
+        Require(Directory.GetFiles(outputFolder).Length == 2 && Directory.GetFiles(outputFolder, "*.xlsx").Length == 1 &&
+            Directory.GetFiles(outputFolder, "*.part").Length == 0 && File.ReadAllText(sentinel) == "preserve existing report" &&
+            SHA256.HashData(File.ReadAllBytes(receipt.FilePath)).SequenceEqual(hash),
+            "import issues repeat denied and prior files preserved without partial output");
+        foreach (string table in tables)
+            Require(await SnapshotAsync(table) == baseline[table], "import issues export preserves durable table " + table);
+        Console.WriteLine("NATIVE IMPORT ISSUES XLSX ACCEPTANCE PASS");
     }
 
     private static async Task ProbeRosterColumnCommitsAsync(ContentControl presenter, NativeShellViewModel vm,
