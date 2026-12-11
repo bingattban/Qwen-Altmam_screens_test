@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, siteCommitsOnly: true);
                     Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--roster-export-route" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, rosterExportRoute: true);
+                    Console.WriteLine("NATIVE ROSTER EXPORT ROUTE PROBE PASS: scoped workbook and durable logout");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--import-issues-export" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, importPreviewOnly: true, importCommit: true, importIssuesExport: true);
@@ -1770,7 +1775,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1925,6 +1930,20 @@ internal static class Program
                     daily.Rows.Count == 3 && daily.Rows.Count(row => row.IsUnprepared) == 1);
                 Require(daily.Rows.Where(row => !row.IsUnprepared).Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(selectedIds),
                     "group roster readback retains exact selected identities");
+                if (rosterExportRoute)
+                {
+                    await ProbeRosterExportRouteAsync(presenter, bulkVm, db, outputFolder);
+                    await bulkVm.LogoutAsync();
+                    Require(!bulkVm.IsAuthenticated && !bulkVm.MonthlyAttendance.IsRosterExportEntry &&
+                        !bulkVm.MonthlyAttendance.IsDataConnected && bulkVm.MonthlyAttendance.Rows.Count == 0 &&
+                        !bulkVm.MonthlyAttendance.Excel.IsOpen && bulkVm.MonthlyAttendance.Excel.Receipt is null &&
+                        !bulkVm.OpenRosterExportCommand.CanExecute(null) &&
+                        await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        "roster export route durable logout scrubs scope");
+                    return;
+                }
                 if (importPreviewOnly)
                 {
                     await RecordProbeOperatorActionAsync(bulkVm, "import preview partition open administration");
@@ -2685,6 +2704,102 @@ internal static class Program
             }
         }
         finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static async Task ProbeRosterExportRouteAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, string outputFolder)
+    {
+        var monthly = vm.MonthlyAttendance;
+        var excel = monthly.Excel;
+        string configured = await new OutputDirectorySettings(db).GetAsync();
+        Require(OutputDirectorySettings.IsSafeDirectory(outputFolder, db.DatabasePath, out var safe) &&
+            string.Equals(safe, outputFolder, StringComparison.OrdinalIgnoreCase), "roster export isolated local destination");
+        string sentinel = Path.Combine(outputFolder, "prior.txt");
+        File.WriteAllText(sentinel, "keep prior files");
+        await RecordProbeOperatorActionAsync(vm, "roster export entry from administration");
+        vm.NavigateCommand.Execute(NativeScreen.Administration);
+        await WaitForAsync(() => vm.Administration.IsDataConnected && !vm.Administration.IsLoading &&
+            FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+        ExecuteBoundButton(presenter, vm.OpenRosterExportCommand);
+        await WaitForAsync(() => monthly.IsDataConnected && !monthly.IsLoading && monthly.IsRosterExportEntry &&
+            FindVisual<NativeMonthlyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
+        var view = FindVisual<NativeMonthlyAttendanceView>(presenter)!;
+        Require(view.FlowDirection == FlowDirection.RightToLeft && monthly.PageHeading == "تصدير الكشوفات العامة" &&
+            !excel.IsOpen && excel.Preview is null && !excel.CanConfirm && Directory.GetFiles(outputFolder).Length == 1 &&
+            monthly.TotalRows == 3 && !vm.OpenRosterExportCommand.CanExecute(null),
+            "roster export administration actual bound entry does not preview or write");
+        string period = monthly.SelectedPeriod;
+        await monthly.SelectSiteAsync("SITE-UNSPECIFIED");
+        Require(monthly.SelectedSiteId == "SITE-UNSPECIFIED" && monthly.IsDataConnected, "roster export selected canonical site");
+        EnterText(presenter, "بحث تاريخي في كشف الشهر", "923451");
+        ExecuteBoundButton(presenter, monthly.SearchCommand);
+        await WaitForAsync(() => !monthly.IsLoading && monthly.IsDataConnected && monthly.TotalRows == 1);
+        Require(monthly.Rows.Single().ServiceNumberA == "923451", "roster export exact bound search");
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Preview is { PersonCount: 1 } preview && preview.Period == period &&
+            preview.SiteId == "SITE-UNSPECIFIED" && preview.SearchTerm == "923451" &&
+            Directory.GetFiles(outputFolder).Length == 1, "roster export reviewed scope matches canonical filter");
+        ExecuteBoundButton(presenter, excel.CloseCommand);
+        Require(!excel.IsOpen && excel.Preview is null && !excel.CanConfirm, "roster export close invalidates review");
+        await RecordProbeOperatorActionAsync(vm, "roster export entry from reports");
+        vm.NavigateCommand.Execute(NativeScreen.Reports);
+        await WaitForAsync(() => ReferenceEquals(presenter.Content, vm.Reports) &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, vm.OpenRosterExportCommand)) is { IsEnabled: true });
+        Require(!monthly.IsRosterExportEntry && !excel.IsOpen, "roster export leaving route clears entry mode");
+        ExecuteBoundButton(presenter, vm.OpenRosterExportCommand);
+        await WaitForAsync(() => monthly.IsDataConnected && !monthly.IsLoading && monthly.IsRosterExportEntry &&
+            FindVisual<NativeMonthlyAttendanceView>(presenter) is { IsLoaded: true, IsVisible: true });
+        Require(monthly.SelectedPeriod == period && monthly.SelectedSiteId == "SITE-UNSPECIFIED" &&
+            monthly.SearchDraft == "923451" && monthly.TotalRows == 1 && !excel.IsOpen && !excel.CanConfirm &&
+            Directory.GetFiles(outputFolder).Length == 1, "roster export reports entry retains scope without automatic export");
+        ExecuteBoundButton(presenter, excel.OpenPreviewCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        Require(excel.Preview is { PersonCount: 1 } scoped && scoped.SiteId == "SITE-UNSPECIFIED" &&
+            scoped.SearchTerm == "923451" && scoped.Period == period && excel.HasDestinationReview,
+            "roster export fresh filtered preview");
+        Require(excel.TrySelectOutputDirectory(outputFolder), "roster export destination reviewed for this export");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        const string filename = "scoped-roster.xlsx";
+        EnterText(presenter, "اسم ملف Excel", filename);
+        Require(excel.CanConfirm && Directory.GetFiles(outputFolder).Length == 1,
+            "roster export destination and filename review is nonmutating");
+        ExecuteBoundButton(presenter, excel.ConfirmCommand);
+        await WaitForAsync(() => !excel.IsBusy);
+        var receipt = excel.Receipt ?? throw new InvalidOperationException("Roster export missing receipt: " + excel.Error);
+        Require(receipt.PersonCount == 1 && receipt.FileCount == 1 && receipt.SiteId == "SITE-UNSPECIFIED" &&
+            receipt.SearchTerm == "923451" && receipt.Period == period && excel.ProgressPercent == 100 &&
+            !excel.IsExporting && !excel.CanConfirm && excel.ResultFiles.Count == 1 &&
+            string.Equals(receipt.PrimaryFilePath, Path.Combine(outputFolder, filename), StringComparison.OrdinalIgnoreCase),
+            "roster export single scoped verified result and completed progress");
+        await WaitForAsync(() => FindNamedGrid(presenter, "قائمة ملفات Excel المحفوظة") is { IsVisible: true, IsLoaded: true });
+        var resultGrid = FindNamedGrid(presenter, "قائمة ملفات Excel المحفوظة")!;
+        Require(resultGrid.IsReadOnly && resultGrid.Items.Count == 1 &&
+            resultGrid.Items.Cast<object>().SequenceEqual(excel.ResultFiles.Cast<object>()),
+            "roster export actual result grid matches verified files");
+        using (var zip = ZipFile.OpenRead(receipt.PrimaryFilePath))
+        {
+            using var stream = zip.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+            var xml = XDocument.Load(stream);
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            var rows = xml.Descendants(ns + "row").ToArray();
+            string[] Cells(XElement row) => row.Elements(ns + "c")
+                .Select(cell => string.Concat(cell.Descendants(ns + "t").Select(t => t.Value))).ToArray();
+            Require(rows.Length == 4 && Cells(rows[3])[1] == "923451" &&
+                xml.Descendants(ns + "sheetView").Single().Attribute("rightToLeft")?.Value == "1" &&
+                !xml.Descendants(ns + "f").Any(), "roster export scoped XLSX excludes all other identities");
+        }
+        Require(Directory.GetFiles(outputFolder).Length == 2 && Directory.GetFiles(outputFolder, "*.part").Length == 0 &&
+            File.ReadAllText(sentinel) == "keep prior files" &&
+            await new OutputDirectorySettings(db).GetAsync() == configured &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2,
+            "roster export preserves attendance prior files and global output preference");
+        ExecuteBoundButton(presenter, excel.CloseCommand);
+        Require(!excel.IsOpen && excel.Receipt is null && !excel.HasResultFiles && !excel.CanConfirm,
+            "roster export close scrubs verified file result");
+        Console.WriteLine("NATIVE ROSTER EXPORT ROUTE ACCEPTANCE PASS");
     }
 
     private static async Task ProbeMonthlyExcelAsync(ContentControl presenter, NativeShellViewModel vm,
