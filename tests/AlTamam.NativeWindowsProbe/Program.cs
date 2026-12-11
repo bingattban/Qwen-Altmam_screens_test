@@ -42,6 +42,11 @@ internal static class Program
                     await RunBulkAsync(app, movementsOnly: true);
                     Console.WriteLine("NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--site-commits" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, siteCommitsOnly: true);
+                    Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--archive-roles" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, archiveRolesOnly: true);
@@ -1740,7 +1745,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1895,6 +1900,29 @@ internal static class Program
                     daily.Rows.Count == 3 && daily.Rows.Count(row => row.IsUnprepared) == 1);
                 Require(daily.Rows.Where(row => !row.IsUnprepared).Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(selectedIds),
                     "group roster readback retains exact selected identities");
+                if (siteCommitsOnly)
+                {
+                    await RecordProbeOperatorActionAsync(bulkVm, "site commits partition open administration");
+                    Require(bulkVm.NavigateCommand.CanExecute(NativeScreen.Administration), "site commits administration authorized");
+                    bulkVm.NavigateCommand.Execute(NativeScreen.Administration);
+                    await WaitForAsync(() => ReferenceEquals(presenter.Content, bulkVm.Administration) &&
+                        bulkVm.Administration.IsDataConnected && !bulkVm.Administration.IsLoading &&
+                        FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+                    // Reproduce a prior scenario's retained search before selecting the new identity.
+                    await bulkVm.Administration.SearchAsync("923451");
+                    Require(bulkVm.Administration.Rows.Count == 1 &&
+                        bulkVm.Administration.SearchDraft == "923451", "site commits starts with unrelated retained search");
+                    await RecordProbeOperatorActionAsync(bulkVm, "historical site rename and retirement commit");
+                    await ProbeSiteCommitsAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
+                    await bulkVm.LogoutAsync();
+                    Require(!bulkVm.IsAuthenticated && !bulkVm.Administration.IsDataConnected &&
+                        bulkVm.Administration.Rows.Count == 0 && bulkVm.Administration.SiteCatalog.Sites.Count == 0 &&
+                        await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        "site commits logout revokes session and scrubs directory");
+                    return;
+                }
                 if (externalBatchOnly)
                 {
                     await RecordProbeOperatorActionAsync(bulkVm, "external batch partition open administration");
@@ -1964,6 +1992,7 @@ internal static class Program
                     {
                         await RecordProbeOperatorActionAsync(bulkVm, "eligible roster archive with linked account");
                         await ProbeEligibleRosterArchiveAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
+ 
                     }
                 }
                 // Run only in the isolated bulk partition after all prior
@@ -3140,6 +3169,225 @@ internal static class Program
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical site filter verified");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical status and movement filters verified");
         Console.WriteLine("NATIVE PROBE CHECKPOINT: group historical Excel selection, filter invalidation and four sheets verified");
+    }
+
+    // Seed only a distinct prior-day site/person in the disposable movements DB.
+    // Both catalogue mutations must go through the real native bound commands.
+    private static async Task ProbeSiteCommitsAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, string actorId)
+    {
+        const string siteId = "SITE-COMMIT-PROBE", personId = "PER-SITE-COMMIT-PROBE";
+        const string oldName = "Historical site fixture", newName = "موقع اعتماد تاريخي معدل";
+        string today = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string prior = DateTime.Today.AddDays(-2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string historical = DateTimeOffset.UtcNow.AddDays(-2).ToString("O", CultureInfo.InvariantCulture);
+        using (var connection = db.CreateOpenConnection())
+        using (var transaction = connection.BeginTransaction())
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO Sites(SiteId,VisibleName,NormalizedName,IsSystemSite,ActiveFlag,CreatedAtUtc,RowVersion)
+                VALUES($site,$name,'historical site fixture',0,1,$historical,1);
+                INSERT INTO SiteNameHistory(SiteId,VisibleNameSnapshot,ValidFromLocalDate,
+                    ValidToLocalDate,ChangedByUserId,RecordedAtUtc)
+                VALUES($site,$name,$prior,NULL,$actor,$historical);
+                INSERT INTO Persons(PersonId,CurrentVisibleName,NormalizedName,CurrentServiceNumberA,
+                    NormalizedServiceNumberA,FirstRecordedLocalDate,FirstRecordedAtUtc,OrganizationalStatus,ActiveFlag,RowVersion)
+                VALUES($person,'SITE COMMIT PERSON','SITE COMMIT PERSON','925903','925903',$prior,$historical,1,1,1);
+                INSERT INTO PersonIdentityHistory(PersonId,NameSnapshot,ServiceNumberASnapshot,ValidFromLocalDate,
+                    ValidToLocalDate,ChangedByUserId,RecordedAtUtc,Reason)
+                VALUES($person,'SITE COMMIT PERSON','925903',$prior,NULL,$actor,$historical,'Synthetic site acceptance fixture');
+                INSERT INTO PersonAssignments(AssignmentId,PersonId,SiteId,ValidFromLocalDate,
+                    ValidToLocalDate,SourceMovementId,CreatedAtUtc)
+                VALUES('ASG-SITE-COMMIT-PROBE',$person,$site,$prior,NULL,NULL,$historical);
+                INSERT INTO AttendanceRecords(PersonId,AttendanceLocalDate,StatusId,StatusNameSnapshot,
+                    StatusSymbolSnapshot,StatusColorSnapshot,AssignmentIdAtEffectiveDate,SiteIdAtEffectiveDate,
+                    SiteNameSnapshot,Source,CreatedByUserId,CommittedAtUtc,RevisionNumber,IdempotencyKey)
+                SELECT $person,$prior,StatusId,StatusNameSnapshot,StatusSymbolSnapshot,StatusColorSnapshot,
+                    'ASG-SITE-COMMIT-PROBE',$site,$name,'manual',$actor,$historical,1,'SITE-COMMIT-HISTORICAL-PROBE'
+                FROM AttendanceRecords WHERE StatusId='STS-ABSENT' LIMIT 1;
+                """;
+            command.Parameters.AddWithValue("$site", siteId);
+            command.Parameters.AddWithValue("$person", personId);
+            command.Parameters.AddWithValue("$name", oldName);
+            command.Parameters.AddWithValue("$prior", prior);
+            command.Parameters.AddWithValue("$actor", actorId);
+            command.Parameters.AddWithValue("$historical", historical);
+            await command.ExecuteNonQueryAsync();
+            transaction.Commit();
+        }
+        async Task<string> SnapshotAsync(string sql)
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            using var reader = await command.ExecuteReaderAsync();
+            var rows = new List<object[]>();
+            while (await reader.ReadAsync())
+            {
+                var values = new object[reader.FieldCount];
+                reader.GetValues(values);
+                rows.Add(values);
+            }
+            return System.Text.Json.JsonSerializer.Serialize(rows);
+        }
+        Require(await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceRecords WHERE PersonId='{personId}' AND AttendanceLocalDate='{prior}' AND SiteIdAtEffectiveDate='{siteId}' AND SiteNameSnapshot='{oldName}';") == 1,
+            "site commit fixture has prior dated historical attendance");
+        string attendance = await SnapshotAsync("SELECT * FROM AttendanceRecords ORDER BY rowid;");
+        string revisions = await SnapshotAsync("SELECT * FROM AttendanceRevisions ORDER BY rowid;");
+        string identities = await SnapshotAsync("SELECT * FROM PersonIdentityHistory ORDER BY rowid;");
+        long sites = await CountAsync(db, "SELECT COUNT(*) FROM Sites;");
+        long history = await CountAsync(db, "SELECT COUNT(*) FROM SiteNameHistory;");
+        long assignments = await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;");
+        long people = await CountAsync(db, "SELECT COUNT(*) FROM Persons;");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long movements = await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;");
+        var admin = vm.Administration;
+        var catalog = admin.SiteCatalog;
+        await admin.SelectSiteAsync("");
+        await admin.SelectStatusAsync(1);
+        // The previous scenario can retain a different person's search.
+        // Set the exact intended search and prove a positive baseline before
+        // testing exclusion; an empty result alone is not evidence.
+        await admin.SearchAsync("925903");
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading);
+        Require(admin.SearchDraft == "925903" && admin.TotalRows == 1 &&
+            admin.Rows.Count == 1 && admin.Rows[0].PersonId == personId &&
+            admin.Rows[0].SiteName == oldName && admin.Rows[0].Active && admin.Rows[0].Revision == 1,
+            "site commit exact search replaces retained filter and finds original identity");
+        async Task<NativeSiteCatalogView> OpenAsync()
+        {
+            ExecuteBoundButton(presenter, admin.OpenSiteCatalogCommand);
+            await WaitForAsync(() => catalog.IsOpen && !catalog.IsBusy && catalog.CanRead &&
+                FindVisible<NativeSiteCatalogView>(presenter, _ => true) is not null);
+            return FindVisible<NativeSiteCatalogView>(presenter, _ => true)!;
+        }
+        async Task SelectAsync(NativeSiteCatalogView view, NativeSiteRow row, System.Windows.Input.ICommand command)
+        {
+            var grid = (DataGrid)view.FindName("SiteGrid");
+            grid.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, row);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            ExecuteBoundButton(view, command);
+        }
+        var view = await OpenAsync();
+        var original = catalog.Sites.Single(x => x.SiteId == siteId);
+        Require(original.Active && original.Revision == 1 && original.Name == oldName, "site commit exact historical row");
+        await SelectAsync(view, original, catalog.RenameCommand);
+        await WaitForAsync(() => FindVisible<TextBox>(view, t =>
+            System.Windows.Automation.AutomationProperties.GetName(t) == "اسم الموقع الجديد") is not null);
+        EnterText(view, "اسم الموقع الجديد", newName);
+        ExecuteBoundButton(view, catalog.ReviewCommand);
+        Require(catalog.CanConfirm && await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "site actual rename review has no audit before confirmation");
+        ExecuteBoundButton(view, catalog.ConfirmCommand);
+        await WaitForAsync(() => !catalog.IsBusy);
+        Require(catalog.Receipt is { Revision: 2 } renamed && renamed.SiteId == siteId &&
+            renamed.Name == newName && !catalog.HasUnverifiedCommit && !catalog.CanConfirm,
+            "site actual rename receipt preserves stable identity: " + catalog.Error);
+        Require(await CountAsync(db, $"SELECT COUNT(*) FROM Sites WHERE SiteId='{siteId}' AND VisibleName='{newName}' AND ActiveFlag=1 AND RowVersion=2;") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM SiteNameHistory WHERE SiteId='{siteId}' AND VisibleNameSnapshot='{oldName}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM SiteNameHistory WHERE SiteId='{siteId}' AND VisibleNameSnapshot='{newName}' AND ValidFromLocalDate='{today}' AND ValidToLocalDate IS NULL;") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId='{siteId}' AND OperationCode='SITE_RENAME';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;") == assignments,
+            "site rename durable history intervals and assignment preservation");
+        ExecuteBoundButton(view, catalog.CloseCommand);
+        await WaitForAsync(() => !catalog.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
+            admin.SiteOptions.Any(x => x.SiteId == siteId && x.Name == newName));
+        await RecordProbeOperatorActionAsync(vm, "review actual populated historical site retirement");
+        view = await OpenAsync();
+        var current = catalog.Sites.Single(x => x.SiteId == siteId);
+        Require(current.Revision == 2 && current.Name == newName &&
+            !catalog.RenameCommand.CanExecute(original) && !catalog.RetireCommand.CanExecute(original),
+            "site actual rename refresh denies stale row");
+        await SelectAsync(view, current, catalog.RetireCommand);
+        var retirement = catalog.Retirement;
+        await WaitForAsync(() => retirement.IsOpen && FindVisible<NativeSiteRetirementView>(view, _ => true) is not null);
+        var retireView = FindVisible<NativeSiteRetirementView>(view, _ => true)!;
+        ExecuteBoundButton(retireView, retirement.PreviewCommand);
+        await WaitForAsync(() => !retirement.IsBusy);
+        Require(retirement.Preview is { Eligible: true, ActiveCount: 1 } preview &&
+            preview.SiteId == siteId && preview.Revision == 2 && preview.SiteName == newName &&
+            preview.EffectiveDate == today && preview.DestinationSiteId == "SITE-UNSPECIFIED" && !retirement.CanConfirm &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;") == assignments &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1,
+            "site actual retirement preview exact prior assignment and no writes");
+        await WaitForAsync(() => FindVisible<CheckBox>(retireView, x =>
+            System.Windows.Automation.AutomationProperties.GetName(x) ==
+                "إقرار صريح بإيقاف الموقع ونقل أفراده إلى غير محدد") is { IsEnabled: true });
+        var consent = FindVisible<CheckBox>(retireView, x =>
+            System.Windows.Automation.AutomationProperties.GetName(x) ==
+                "إقرار صريح بإيقاف الموقع ونقل أفراده إلى غير محدد")!;
+        consent.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        consent.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        Require(retirement.CanConfirm && retirement.ImpactConfirmed, "site actual retirement requires bound consent");
+        ExecuteBoundButton(retireView, retirement.ConfirmCommand);
+        await WaitForAsync(() => !retirement.IsBusy);
+        Require(retirement.Receipt is { Active: false, Revision: 3, ReassignedCount: 1 } retired &&
+            retired.SiteId == siteId && retired.SiteName == newName && retired.EffectiveDate == today &&
+            retired.DestinationSiteId == "SITE-UNSPECIFIED" && !retirement.HasUnverifiedCommit && !retirement.CanConfirm,
+            "site actual retirement verified atomic receipt: " + retirement.Error);
+        Require(await CountAsync(db, $"SELECT COUNT(*) FROM Sites WHERE SiteId='{siteId}' AND VisibleName='{newName}' AND ActiveFlag=0 AND RowVersion=3;") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE AssignmentId='ASG-SITE-COMMIT-PROBE' AND PersonId='{personId}' AND SiteId='{siteId}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{personId}' AND SiteId='SITE-UNSPECIFIED' AND ValidFromLocalDate='{today}' AND ValidToLocalDate IS NULL;") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM Persons WHERE PersonId='{personId}' AND CurrentServiceNumberA='925903' AND ActiveFlag=1 AND OrganizationalStatus=1 AND RowVersion=2;") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId='{siteId}' AND OperationCode='SITE_RETIRE';") == 1 &&
+            await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId='{personId}' AND OperationCode='SITE_RETIRE_PERSON_REASSIGNED';") == 1,
+            "site retirement durable dated reassignment and exact audits");
+        ExecuteBoundButton(retireView, retirement.CloseCommand);
+        // Retirement's committed-close event refreshes the parent directory.
+        // HideRows force-cancels the catalogue (including its pending refresh).
+        // Observe that boundary before explicitly reopening its canonical read.
+        await WaitForAsync(() => !retirement.IsOpen && !catalog.IsOpen && !catalog.IsBusy &&
+            admin.IsDataConnected && !admin.IsLoading);
+        Require(catalog.Sites.Count == 0 && retirement.Receipt is null &&
+            retirement.SourceSiteId == "" && !catalog.RenameCommand.CanExecute(current) &&
+            !catalog.RetireCommand.CanExecute(current),
+            "site retirement parent refresh closes and scrubs catalogue");
+        TraceStage("site retirement parent refresh verified; reopen catalogue");
+        view = await OpenAsync();
+        // Both readers include inactive sites for historical filters.
+        var inactiveRows = catalog.Sites.Where(x => x.SiteId == siteId).ToArray();
+        Require(inactiveRows.Length == 1,
+            "site retirement reopened catalogue has exactly one historical row: " + catalog.Error);
+        var inactive = inactiveRows[0];
+        Require(!inactive.Active && inactive.Revision == 3 && inactive.Name == newName &&
+            admin.SiteOptions.Count(x => x.SiteId == siteId && x.Name == newName) == 1,
+            "site retirement refreshed inactive historical identity remains visible");
+        Require(retirement.Receipt is null && retirement.SourceSiteId == "" &&
+            !catalog.RetireCommand.CanExecute(current) && !catalog.RenameCommand.CanExecute(current) &&
+            !catalog.RetireCommand.CanExecute(inactive) && !catalog.RenameCommand.CanExecute(inactive),
+            "site retirement refresh clears receipt and stale commands");
+        ExecuteBoundButton(view, catalog.CloseCommand);
+        Require(!catalog.IsOpen && catalog.Sites.Count == 0, "site retirement reopened catalogue closes cleanly");
+        TraceStage("site retirement historical catalogue verified; read former site");
+        await admin.SelectSiteAsync(siteId);
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading);
+        Require(admin.SelectedSiteId == siteId && admin.SearchDraft == "925903" &&
+            admin.TotalRows == 0 && admin.Rows.Count == 0,
+            "site retirement former site excludes reassigned active person");
+        TraceStage("site retirement former site verified; read reassigned identity");
+        await admin.SelectSiteAsync("SITE-UNSPECIFIED");
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading);
+        Require(admin.SelectedSiteId == "SITE-UNSPECIFIED" && admin.SearchDraft == "925903" &&
+            admin.TotalRows == 1 && admin.Rows.Count == 1 &&
+            admin.Rows[0].PersonId == personId && admin.Rows[0].SiteName == "غير محدد" &&
+            admin.Rows[0].Active && admin.Rows[0].Revision == 2,
+            "site retirement refreshed destination shows exactly one reassigned active identity");
+        await admin.SelectSiteAsync("");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Sites;") == sites &&
+            await CountAsync(db, "SELECT COUNT(*) FROM SiteNameHistory;") == history + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == people &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;") == assignments + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == movements &&
+            await SnapshotAsync("SELECT * FROM AttendanceRecords ORDER BY rowid;") == attendance &&
+            await SnapshotAsync("SELECT * FROM AttendanceRevisions ORDER BY rowid;") == revisions &&
+            await SnapshotAsync("SELECT * FROM PersonIdentityHistory ORDER BY rowid;") == identities,
+            "site actual commits preserve complete attendance identity and revision snapshots");
+        Console.WriteLine("NATIVE SITE RENAME RETIREMENT COMMIT ACCEPTANCE PASS");
     }
 
     private static async Task ProbeSiteRenameRetirementReviewAsync(ContentControl presenter,
