@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, siteCommitsOnly: true);
                     Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--import-commit" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, importPreviewOnly: true, importCommit: true);
+                    Console.WriteLine("NATIVE IMPORT COMMIT PROBE PASS: encrypted additive commit history and durable logout");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--import-preview" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, importPreviewOnly: true);
@@ -1760,7 +1765,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1923,11 +1928,16 @@ internal static class Program
                     await WaitForAsync(() => ReferenceEquals(presenter.Content, bulkVm.Administration) &&
                         bulkVm.Administration.IsDataConnected && !bulkVm.Administration.IsLoading &&
                         FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
-                    await ProbeNativeImportPreviewAsync(presenter, bulkVm, db);
+                    if (importCommit)
+                        await ProbeNativeImportCommitAsync(presenter, bulkVm, db);
+                    else
+                        await ProbeNativeImportPreviewAsync(presenter, bulkVm, db);
                     await bulkVm.LogoutAsync();
                     Require(!bulkVm.IsAuthenticated && !bulkVm.Administration.IsDataConnected &&
                         bulkVm.Administration.Rows.Count == 0 && !bulkVm.Administration.ExcelImport.IsOpen &&
                         bulkVm.Administration.ExcelImport.Review is null &&
+                        bulkVm.Administration.ExcelImport.Receipt is null && !bulkVm.Administration.ImportHistory.IsOpen &&
+                        bulkVm.Administration.ImportHistory.Batches.Count == 0 && bulkVm.Administration.ImportHistory.SelectedDetail is null &&
                         await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
                         await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
                         await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
@@ -3347,6 +3357,148 @@ internal static class Program
                 Require(await CountAsync(db, "SELECT COUNT(*) FROM " + table + ";") == counts[table],
                     "native import preview preserves durable table " + table);
             Console.WriteLine("NATIVE EXCEL IMPORT PREVIEW ACCEPTANCE PASS");
+        }
+        finally { CryptographicOperations.ZeroMemory(workbook); }
+    }
+
+    private static async Task ProbeNativeImportCommitAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db)
+    {
+        await RecordProbeOperatorActionAsync(vm, "native Excel actual reviewed import commit");
+        var admin = vm.Administration;
+        var import = admin.ExcelImport;
+        var history = admin.ImportHistory;
+        var immutableQueries = new[] {
+            "SELECT * FROM Persons WHERE CurrentServiceNumberA NOT IN ('934561','934562') ORDER BY rowid;",
+            "SELECT * FROM PersonAssignments WHERE PersonId IN (SELECT PersonId FROM Persons WHERE CurrentServiceNumberA NOT IN ('934561','934562')) ORDER BY rowid;",
+            "SELECT * FROM PersonIdentityHistory WHERE PersonId IN (SELECT PersonId FROM Persons WHERE CurrentServiceNumberA NOT IN ('934561','934562')) ORDER BY rowid;",
+            "SELECT * FROM AttendanceRecords ORDER BY rowid;",
+            "SELECT * FROM AttendanceRevisions ORDER BY rowid;",
+            "SELECT * FROM CustomFieldValues ORDER BY rowid;"
+        };
+        async Task<string> SnapshotAsync(string sql)
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            using var reader = await command.ExecuteReaderAsync();
+            var rows = new List<object[]>();
+            while (await reader.ReadAsync())
+            {
+                var values = new object[reader.FieldCount];
+                reader.GetValues(values);
+                rows.Add(values);
+            }
+            return System.Text.Json.JsonSerializer.Serialize(rows);
+        }
+        var baseline = new Dictionary<string, string>();
+        foreach (string query in immutableQueries) baseline[query] = await SnapshotAsync(query);
+        long persons = await CountAsync(db, "SELECT COUNT(*) FROM Persons;");
+        long sites = await CountAsync(db, "SELECT COUNT(*) FROM Sites;");
+        long batches = await CountAsync(db, "SELECT COUNT(*) FROM ImportBatches;");
+        long issues = await CountAsync(db, "SELECT COUNT(*) FROM ImportIssues;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long auditImports = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_IMPORT';");
+        long auditSites = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='SITE_CREATE';");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA IN ('934561','934562');") == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Sites WHERE VisibleName='موقع استيراد تجريبي';") == 0 &&
+            batches == 0 && issues == 0, "native import commit fresh isolated fixture");
+        ExecuteBoundButton(presenter, admin.OpenExcelImportCommand);
+        await WaitForAsync(() => import.IsOpen && import.CanSelect &&
+            FindVisual<NativeExcelPersonnelImportView>(presenter) is { IsVisible: true, IsLoaded: true });
+        void Check(string property, bool value)
+        {
+            var field = FindVisible<CheckBox>(presenter, check =>
+                check.GetBindingExpression(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)?.ParentBinding.Path.Path == property);
+            Require(field is { IsEnabled: true }, "native import commit bound checkbox " + property);
+            field!.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, value);
+            field.GetBindingExpression(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)!.UpdateSource();
+        }
+        Check(nameof(NativeExcelPersonnelImportViewModel.ImportAllSheets), true);
+        var workbook = BuildNativeImportWorkbook();
+        try
+        {
+            await import.LoadWorkbookAsync("native-commit.xlsx", workbook);
+            await WaitForAsync(() => !import.IsBusy);
+            var review = import.Review ?? throw new InvalidOperationException("native import commit missing review: " + import.Error);
+            Require(review.TotalRows == 3 && review.NewCount == 2 && review.RejectedCount == 1 &&
+                review.CustomUpdateCount == 0 && review.NewSites.Count == 1 &&
+                review.NewSites.Single().PersonCount == 2 &&
+                review.Issues.Single().ServiceNumberA == "923451" && !import.CanCommit,
+                "native import commit exact additive all-sheet review");
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Require(!import.CommitCommand.CanExecute(null), "native import commit denied before approval");
+            Check(nameof(NativeExcelPersonnelImportViewModel.ReviewedPeopleAndIssues), true);
+            Require(!import.CanCommit, "native import commit new site approval mandatory");
+            Check(nameof(NativeExcelPersonnelImportViewModel.ApproveCreatingSites), true);
+            Check(nameof(NativeExcelPersonnelImportViewModel.AcknowledgeSimilarNames), true);
+            Require(import.CanCommit && await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == persons &&
+                await CountAsync(db, "SELECT COUNT(*) FROM ImportBatches;") == batches &&
+                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+                "native import commit approval is nonmutating");
+            ExecuteBoundButton(presenter, import.CommitCommand);
+            await WaitForAsync(() => !import.IsBusy);
+            var receipt = import.Receipt ?? throw new InvalidOperationException("native import commit missing receipt: " + import.Error);
+            Require(!import.HasUnverifiedCommit && !import.HasReview && !import.CanCommit &&
+                receipt.CreatedCount == 2 && receipt.RejectedCount == 1 && receipt.CreatedSitesCount == 1 &&
+                receipt.CustomUpdatedCount == 0 && import.ReceiptSummary.Contains(receipt.ImportBatchId, StringComparison.Ordinal),
+                "native import commit verified receipt and duplicate confirmation denied");
+            import.CommitCommand.Execute(null);
+            Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == persons + 2 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM Sites;") == sites + 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM ImportBatches;") == batches + 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM ImportIssues;") == issues + 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_IMPORT';") == auditImports + 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='SITE_CREATE';") == auditSites + 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM Persons p JOIN PersonAssignments a ON a.PersonId=p.PersonId JOIN Sites s ON s.SiteId=a.SiteId WHERE p.CurrentServiceNumberA IN ('934561','934562') AND p.ActiveFlag=1 AND p.RowVersion=1 AND a.ValidToLocalDate IS NULL AND s.VisibleName='موقع استيراد تجريبي';") == 2 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM ImportIssues WHERE RawServiceNumberA='923451' AND RowNumber=3 AND IssueReasonArabic<>'';") == 1,
+                "native import commit exact people sites batch issues receipts and audit");
+            foreach (string query in immutableQueries)
+                Require(await SnapshotAsync(query) == baseline[query], "native import commit preserves existing identity assignment attendance and values: " + query);
+            ExecuteBoundButton(presenter, import.CloseCommand);
+            await WaitForAsync(() => !import.IsOpen && admin.IsDataConnected && !admin.IsLoading);
+            Require(import.Receipt is null && !import.HasReview, "native import commit closes and scrubs receipt");
+            await RecordProbeOperatorActionAsync(vm, "native Excel saved outcome readback");
+            ExecuteBoundButton(presenter, admin.OpenImportHistoryCommand);
+            await WaitForAsync(() => history.IsOpen && !history.IsLoading &&
+                FindVisual<NativeImportOutcomeHistoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+            var view = FindVisual<NativeImportOutcomeHistoryView>(presenter)!;
+            var grid = (DataGrid)view.FindName("ImportBatchesGrid");
+            Require(view.FlowDirection == FlowDirection.RightToLeft && grid.IsReadOnly &&
+                history.Batches.Count == 1 && grid.Items.Count == 1, "native import outcome exact readonly RTL batch list: " + history.LoadError);
+            var batch = history.Batches.Single();
+            Require(batch.ImportBatchId == receipt.ImportBatchId && batch.FileName == "native-commit.xlsx" &&
+                batch.TotalRows == 3 && batch.AcceptedRows == 2 && batch.RejectedRows == 1 &&
+                batch.Status == "COMMITTED", "native import outcome matches committed receipt");
+            grid.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, batch);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            ExecuteBoundButton(presenter, history.DetailsCommand);
+            await WaitForAsync(() => !history.IsDetailLoading);
+            var detail = history.SelectedDetail ?? throw new InvalidOperationException("native import outcome detail missing: " + history.DetailError);
+            var rejected = detail.Issues.Single();
+            Require(detail.Batch == batch && rejected.ServiceNumberA == "923451" && rejected.Row == 3 &&
+                rejected.Name == review.Issues.Single().Name && rejected.Reason == review.Issues.Single().Reason &&
+                !history.CanExport, "native import outcome exact durable rejection and export requires separate approval");
+            await WaitForAsync(() => FindVisible<DataGrid>(presenter, g =>
+                g.GetBindingExpression(ItemsControl.ItemsSourceProperty)?.ParentBinding.Path.Path == "SelectedDetail.Issues") is not null);
+            var rejectedGrid = FindVisible<DataGrid>(presenter, g =>
+                g.GetBindingExpression(ItemsControl.ItemsSourceProperty)?.ParentBinding.Path.Path == "SelectedDetail.Issues")!;
+            Require(rejectedGrid.IsReadOnly && rejectedGrid.Items.Count == 1 &&
+                rejectedGrid.Items.Cast<object>().SequenceEqual(detail.Issues.Cast<object>()),
+                "native import outcome renders exact saved rejected row");
+            ExecuteBoundButton(presenter, history.RefreshCommand);
+            await WaitForAsync(() => !history.IsLoading);
+            Require(history.Batches.Count == 1 && history.Batches.Single() == batch &&
+                !history.HasDetails && !history.DetailsCommand.CanExecute(batch) && !history.CanExport,
+                "native import outcome refresh rejects stale selection and clears export approval");
+            ExecuteBoundButton(presenter, history.CloseCommand);
+            Require(!history.IsOpen && history.Batches.Count == 0 && history.SelectedDetail is null &&
+                await CountAsync(db, "SELECT COUNT(*) FROM ImportBatches;") == batches + 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM ImportIssues;") == issues + 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
+                "native import outcome read-only and close scrubs history");
+            Console.WriteLine("NATIVE EXCEL IMPORT COMMIT OUTCOME ACCEPTANCE PASS");
         }
         finally { CryptographicOperations.ZeroMemory(workbook); }
     }

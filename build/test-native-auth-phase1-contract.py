@@ -624,6 +624,21 @@ def check(files: dict[str, str]) -> list[str]:
         "await RunBulkAsync(app, importPreviewOnly: true);",
         "if (importPreviewOnly)",
         "await ProbeNativeImportPreviewAsync(presenter, bulkVm, db);",
+        "await RunBulkAsync(app, importPreviewOnly: true, importCommit: true);",
+        "await ProbeNativeImportCommitAsync(presenter, bulkVm, db);",
+        "native import commit exact additive all-sheet review",
+        "native import commit denied before approval",
+        "native import commit new site approval mandatory",
+        "native import commit approval is nonmutating",
+        "native import commit verified receipt and duplicate confirmation denied",
+        "native import commit exact people sites batch issues receipts and audit",
+        "native import commit preserves existing identity assignment attendance and values",
+        "native import outcome exact durable rejection and export requires separate approval",
+        "native import outcome renders exact saved rejected row",
+        "native import outcome refresh rejects stale selection and clears export approval",
+        "native import outcome read-only and close scrubs history",
+        "NATIVE EXCEL IMPORT COMMIT OUTCOME ACCEPTANCE PASS",
+        "NATIVE IMPORT COMMIT PROBE PASS: encrypted additive commit history and durable logout",
         "import preview durable logout scrubs review",
         "native import opens RTL with first-sheet default and no approval",
         "native import first sheet rejects existing identity and shows accepted row",
@@ -1235,7 +1250,7 @@ def check(files: dict[str, str]) -> list[str]:
             return ""
         return native.split(opening, 1)[1].split("\n            }\n            elseif (", 1)[0].split("\n            }\n            else {", 1)[0]
     # Matrix completeness is a packaging prerequisite, not an optional fast path.
-    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview]"
+    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit]"
     if native.count(matrix_shape) != 1 or re.search(r"(?m)^\s*(?:include|exclude|max-parallel):", native):
         problems.append("All native scenarios must run on both architectures without exclusions")
     if "      fail-fast: false" not in native or "    timeout-minutes: 30" not in native:
@@ -1247,6 +1262,7 @@ def check(files: dict[str, str]) -> list[str]:
         ("site-commits", "--site-commits", 720000, ("$output.Contains('NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout')", "$output.Contains('NATIVE SITE RENAME RETIREMENT COMMIT ACCEPTANCE PASS')", "$output.Contains('NATIVE ROSTER LAYOUT REVIEW ACCEPTANCE PASS')")),
         ("roster-commits", "--roster-commits", 720000, ("$output.Contains('NATIVE ROSTER COMMITS PROBE PASS: independent encrypted roster layout and durable logout')", "$output.Contains('NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS')")),
         ("populated-roster-commits", "--populated-roster-commits", 720000, ("$output.Contains('NATIVE POPULATED ROSTER PROBE PASS: preserved values and durable logout')", "$output.Contains('NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS')", "$output.Contains('NATIVE POPULATED ROSTER VALUES ACCEPTANCE PASS')")),
+        ("import-commit", "--import-commit", 720000, ("$output.Contains('NATIVE IMPORT COMMIT PROBE PASS: encrypted additive commit history and durable logout')", "$output.Contains('NATIVE EXCEL IMPORT COMMIT OUTCOME ACCEPTANCE PASS')")),
         ("import-preview", "--import-preview", 720000, ("$output.Contains('NATIVE IMPORT PREVIEW PROBE PASS: encrypted additive review and durable logout')", "$output.Contains('NATIVE EXCEL IMPORT PREVIEW ACCEPTANCE PASS')")),
         ("crash-individual", "--export-crash-individual", 360000, ("NATIVE INDIVIDUAL HOLDER PROBE PASS",)),
         ("crash-group", "--export-crash-group", 360000, ("NATIVE GROUP HOLDER PROBE PASS",)),
@@ -1299,7 +1315,7 @@ def check(files: dict[str, str]) -> list[str]:
             problems.append("Missing mandatory isolated storage evidence: " + token)
     for token in (
         "  native-acceptance:\n",
-        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview]",
+        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit]",
         "NATIVE_SCENARIO: ${{ matrix.scenario }}",
         "runtime: [win-x86, win-x64]",
         "if ($env:NATIVE_SCENARIO -eq 'primary') {",
@@ -1877,6 +1893,24 @@ if __name__ == "__main__":
         ("windows_probe", "await RunBulkAsync(app, importPreviewOnly: true);"),
         ("windows_probe", "if (importPreviewOnly)"),
         ("windows_probe", "await ProbeNativeImportPreviewAsync(presenter, bulkVm, db);"),
+        ("windows_probe", "await RunBulkAsync(app, importPreviewOnly: true, importCommit: true);"),
+        ("windows_probe", "await ProbeNativeImportCommitAsync(presenter, bulkVm, db);"),
+        ("windows_probe", "native import commit exact additive all-sheet review"),
+        ("windows_probe", "native import commit denied before approval"),
+        ("windows_probe", "native import commit new site approval mandatory"),
+        ("windows_probe", "native import commit approval is nonmutating"),
+        ("windows_probe", "native import commit verified receipt and duplicate confirmation denied"),
+        ("windows_probe", "native import commit exact people sites batch issues receipts and audit"),
+        ("windows_probe", "native import commit preserves existing identity assignment attendance and values"),
+        ("windows_probe", "native import outcome exact durable rejection and export requires separate approval"),
+        ("windows_probe", "native import outcome renders exact saved rejected row"),
+        ("windows_probe", "native import outcome refresh rejects stale selection and clears export approval"),
+        ("windows_probe", "native import outcome read-only and close scrubs history"),
+        ("windows_probe", "NATIVE EXCEL IMPORT COMMIT OUTCOME ACCEPTANCE PASS"),
+        ("windows_probe", "NATIVE IMPORT COMMIT PROBE PASS: encrypted additive commit history and durable logout"),
+        ("release", "-ArgumentList '--import-commit'"),
+        ("release", "NATIVE EXCEL IMPORT COMMIT OUTCOME ACCEPTANCE PASS"),
+        ("release", "NATIVE IMPORT COMMIT PROBE PASS: encrypted additive commit history and durable logout"),
         ("windows_probe", "import preview durable logout scrubs review"),
         ("windows_probe", "native import opens RTL with first-sheet default and no approval"),
         ("windows_probe", "native import first sheet rejects existing identity and shows accepted row"),
@@ -2351,7 +2385,7 @@ if __name__ == "__main__":
         ("windows_probe", "if (actual != check.Expected)"),
         ("windows_probe", "matched = false;"),
         ("windows_probe", "return matched;"),
-        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview]"),
+        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit]"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-group') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'mixed-audited') {"),
@@ -2916,7 +2950,7 @@ if __name__ == "__main__":
         assert check(changed), "Package failure bypass not rejected: " + before
     # Removing a single independent leg or allowing a matrix exclusion must fail.
     for before, after in (
-        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
+        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
         ("elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {", "elseif ($env:NATIVE_SCENARIO -eq 'not-required') {"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 55"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging."),
