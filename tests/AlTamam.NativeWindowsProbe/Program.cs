@@ -3294,6 +3294,8 @@ internal static class Program
         {
             await import.LoadWorkbookAsync("native-preview.xlsx", workbook);
             await WaitForAsync(() => !import.IsBusy);
+            Require(import.Review is not null, "native import first-sheet canonical preview missing: " + import.Error);
+            Console.WriteLine("NATIVE IMPORT FIRST SHEET: " + import.ReviewSummary);
             Require(import.Review is { TotalRows: 2, NewCount: 1, RejectedCount: 1, CustomUpdateCount: 0 } &&
                 import.Review.NewPeople.Single().ServiceNumberA == "934561" &&
                 import.Review.Issues.Single().ServiceNumberA == "923451" &&
@@ -3330,6 +3332,8 @@ internal static class Program
                 !picker!(), "native import worksheet scope invalidates review approvals and stale picker");
             await import.LoadWorkbookAsync("native-preview.xlsx", workbook);
             await WaitForAsync(() => !import.IsBusy);
+            Require(import.Review is not null, "native import all-sheet canonical preview missing: " + import.Error);
+            Console.WriteLine("NATIVE IMPORT ALL SHEETS: " + import.ReviewSummary);
             Require(import.Review is { TotalRows: 3, NewCount: 2, RejectedCount: 1, CustomUpdateCount: 0 } &&
                 import.Review.NewPeople.Select(p => p.ServiceNumberA).ToHashSet(StringComparer.Ordinal)
                     .SetEquals(new[] { "934561", "934562" }) &&
