@@ -3308,8 +3308,8 @@ internal static class Program
                 g.GetBindingExpression(ItemsControl.ItemsSourceProperty)?.ParentBinding.Path.Path == "Review.Issues")!;
             Require(rejected is not null && accepted.IsReadOnly && rejected.IsReadOnly &&
                 accepted.Items.Count == 1 && rejected.Items.Count == 1 &&
-                accepted.Items.Cast<object>().SequenceEqual(import.Review.NewPeople.Cast<object>()) &&
-                rejected.Items.Cast<object>().SequenceEqual(import.Review.Issues.Cast<object>()),
+                accepted.Items.Cast<object>().SequenceEqual((import.Review ?? throw new InvalidOperationException("Missing import review after grid load")).NewPeople.Cast<object>()) &&
+                rejected.Items.Cast<object>().SequenceEqual((import.Review ?? throw new InvalidOperationException("Missing import review after grid load")).Issues.Cast<object>()),
                 "native import bound grids show complete accepted and rejected rows");
             void Check(string property, bool value)
             {
