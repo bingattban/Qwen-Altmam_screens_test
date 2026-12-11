@@ -3301,12 +3301,27 @@ internal static class Program
             await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId='{personId}' AND OperationCode='SITE_RETIRE_PERSON_REASSIGNED';") == 1,
             "site retirement durable dated reassignment and exact audits");
         ExecuteBoundButton(retireView, retirement.CloseCommand);
-        await WaitForAsync(() => !retirement.IsOpen && !catalog.IsBusy && admin.IsDataConnected && !admin.IsLoading &&
-            admin.SiteOptions.All(x => x.SiteId != siteId));
+        // Both readers intentionally include inactive sites for historical
+        // filters. The committed site must remain visible, but not editable.
+        await WaitForAsync(() => !retirement.IsOpen && !catalog.IsBusy && admin.IsDataConnected && !admin.IsLoading);
+        var inactive = catalog.Sites.Single(x => x.SiteId == siteId);
+        Require(!inactive.Active && inactive.Revision == 3 && inactive.Name == newName &&
+            admin.SiteOptions.Count(x => x.SiteId == siteId && x.Name == newName) == 1,
+            "site retirement refreshed inactive historical identity remains visible");
         Require(retirement.Receipt is null && retirement.SourceSiteId == "" &&
-            !catalog.RetireCommand.CanExecute(current) && !catalog.RenameCommand.CanExecute(current),
+            !catalog.RetireCommand.CanExecute(current) && !catalog.RenameCommand.CanExecute(current) &&
+            !catalog.RetireCommand.CanExecute(inactive) && !catalog.RenameCommand.CanExecute(inactive),
             "site retirement refresh clears receipt and stale commands");
         ExecuteBoundButton(view, catalog.CloseCommand);
+        await admin.SelectSiteAsync(siteId);
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading);
+        Require(admin.Rows.All(x => x.PersonId != personId),
+            "site retirement former site excludes reassigned active person");
+        await admin.SelectSiteAsync("SITE-UNSPECIFIED");
+        await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading);
+        Require(admin.Rows.Count(x => x.PersonId == personId && x.SiteName == "غير محدد" && x.Active && x.Revision == 2) == 1,
+            "site retirement refreshed destination shows exactly one reassigned active identity");
+        await admin.SelectSiteAsync("");
         Require(await CountAsync(db, "SELECT COUNT(*) FROM Sites;") == sites &&
             await CountAsync(db, "SELECT COUNT(*) FROM SiteNameHistory;") == history + 1 &&
             await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == people &&
