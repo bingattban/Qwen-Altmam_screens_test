@@ -3203,10 +3203,8 @@ internal static class Program
         Require(!layout.HasDraft && !layout.CanConfirm, "roster layout direct protected mutation denied");
         ExecuteBoundButton(presenter, layout.CreateCommand);
         await WaitForAsync(() => layout.HasDraft &&
-            FindVisible<TextBox>(presenter, field => field.GetBindingExpression(TextBox.TextProperty)?
-                .ParentBinding.Path.Path == nameof(NativeRosterLayoutViewModel.DraftCaption)) is not null);
-        var caption = FindVisible<TextBox>(presenter, field => field.GetBindingExpression(TextBox.TextProperty)?
-            .ParentBinding.Path.Path == nameof(NativeRosterLayoutViewModel.DraftCaption))!;
+            FindVisible<TextBox>(presenter, field => field.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == nameof(NativeRosterLayoutViewModel.DraftCaption)) is not null);
+        var caption = FindVisible<TextBox>(presenter, field => field.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == nameof(NativeRosterLayoutViewModel.DraftCaption))!;
         Require(caption.IsEnabled && !caption.IsReadOnly && !layout.CanConfirm,
             "roster layout bound draft requires review");
         caption.SetCurrentValue(TextBox.TextProperty, "عمود اختبار دون حفظ");
