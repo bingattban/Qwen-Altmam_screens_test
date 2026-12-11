@@ -42,6 +42,11 @@ internal static class Program
                     await RunBulkAsync(app, movementsOnly: true);
                     Console.WriteLine("NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--site-commits" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, siteCommitsOnly: true);
+                    Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--archive-roles" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, archiveRolesOnly: true);
@@ -1740,7 +1745,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1895,6 +1900,29 @@ internal static class Program
                     daily.Rows.Count == 3 && daily.Rows.Count(row => row.IsUnprepared) == 1);
                 Require(daily.Rows.Where(row => !row.IsUnprepared).Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(selectedIds),
                     "group roster readback retains exact selected identities");
+                if (siteCommitsOnly)
+                {
+                    await RecordProbeOperatorActionAsync(bulkVm, "site commits partition open administration");
+                    Require(bulkVm.NavigateCommand.CanExecute(NativeScreen.Administration), "site commits administration authorized");
+                    bulkVm.NavigateCommand.Execute(NativeScreen.Administration);
+                    await WaitForAsync(() => ReferenceEquals(presenter.Content, bulkVm.Administration) &&
+                        bulkVm.Administration.IsDataConnected && !bulkVm.Administration.IsLoading &&
+                        FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+                    // Reproduce a prior scenario's retained search before selecting the new identity.
+                    await bulkVm.Administration.SearchAsync("923451");
+                    Require(bulkVm.Administration.Rows.Count == 1 &&
+                        bulkVm.Administration.SearchDraft == "923451", "site commits starts with unrelated retained search");
+                    await RecordProbeOperatorActionAsync(bulkVm, "historical site rename and retirement commit");
+                    await ProbeSiteCommitsAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
+                    await bulkVm.LogoutAsync();
+                    Require(!bulkVm.IsAuthenticated && !bulkVm.Administration.IsDataConnected &&
+                        bulkVm.Administration.Rows.Count == 0 && bulkVm.Administration.SiteCatalog.Sites.Count == 0 &&
+                        await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        "site commits logout revokes session and scrubs directory");
+                    return;
+                }
                 if (externalBatchOnly)
                 {
                     await RecordProbeOperatorActionAsync(bulkVm, "external batch partition open administration");
@@ -1964,8 +1992,7 @@ internal static class Program
                     {
                         await RecordProbeOperatorActionAsync(bulkVm, "eligible roster archive with linked account");
                         await ProbeEligibleRosterArchiveAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
-                        await RecordProbeOperatorActionAsync(bulkVm, "historical site rename and retirement commit");
-                        await ProbeSiteCommitsAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
+ 
                     }
                 }
                 // Run only in the isolated bulk partition after all prior
@@ -3221,7 +3248,15 @@ internal static class Program
         var catalog = admin.SiteCatalog;
         await admin.SelectSiteAsync("");
         await admin.SelectStatusAsync(1);
+        // The previous scenario can retain a different person's search.
+        // Set the exact intended search and prove a positive baseline before
+        // testing exclusion; an empty result alone is not evidence.
+        await admin.SearchAsync("925903");
         await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading);
+        Require(admin.SearchDraft == "925903" && admin.TotalRows == 1 &&
+            admin.Rows.Count == 1 && admin.Rows[0].PersonId == personId &&
+            admin.Rows[0].SiteName == oldName && admin.Rows[0].Active && admin.Rows[0].Revision == 1,
+            "site commit exact search replaces retained filter and finds original identity");
         async Task<NativeSiteCatalogView> OpenAsync()
         {
             ExecuteBoundButton(presenter, admin.OpenSiteCatalogCommand);
@@ -3329,12 +3364,16 @@ internal static class Program
         TraceStage("site retirement historical catalogue verified; read former site");
         await admin.SelectSiteAsync(siteId);
         await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading);
-        Require(admin.Rows.All(x => x.PersonId != personId),
+        Require(admin.SelectedSiteId == siteId && admin.SearchDraft == "925903" &&
+            admin.TotalRows == 0 && admin.Rows.Count == 0,
             "site retirement former site excludes reassigned active person");
         TraceStage("site retirement former site verified; read reassigned identity");
         await admin.SelectSiteAsync("SITE-UNSPECIFIED");
         await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading);
-        Require(admin.Rows.Count(x => x.PersonId == personId && x.SiteName == "غير محدد" && x.Active && x.Revision == 2) == 1,
+        Require(admin.SelectedSiteId == "SITE-UNSPECIFIED" && admin.SearchDraft == "925903" &&
+            admin.TotalRows == 1 && admin.Rows.Count == 1 &&
+            admin.Rows[0].PersonId == personId && admin.Rows[0].SiteName == "غير محدد" &&
+            admin.Rows[0].Active && admin.Rows[0].Revision == 2,
             "site retirement refreshed destination shows exactly one reassigned active identity");
         await admin.SelectSiteAsync("");
         Require(await CountAsync(db, "SELECT COUNT(*) FROM Sites;") == sites &&
