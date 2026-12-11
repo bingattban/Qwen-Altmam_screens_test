@@ -620,6 +620,19 @@ def check(files: dict[str, str]) -> list[str]:
         "site rename and retirement reviews preserve canonical definitions history assignments attendance and audits",
         "NATIVE SITE RENAME RETIREMENT REVIEW ACCEPTANCE PASS",
         "await RunBulkAsync(app, siteCommitsOnly: true);",
+        "await RunBulkAsync(app, rosterCommitsOnly: true);",
+        "if (rosterCommitsOnly)",
+        "await ProbeRosterColumnCommitsAsync(presenter, bulkVm, db);",
+        "roster commits logout revokes session and scrubs layout",
+        "roster commit requires explicit review",
+        "roster commit preview is nonmutating",
+        "roster commit verified receipt and exactly one audit and receipt",
+        "roster commit create persists exactly one custom definition",
+        "roster commit rename preserves identity and rejects stale row",
+        "roster commit retirement retains historical identity without deletion",
+        "roster commit preserves attendance values and protected definitions with exact operation audits",
+        "NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS",
+        "NATIVE ROSTER COMMITS PROBE PASS: independent encrypted roster layout and durable logout",
         "if (siteCommitsOnly)",
         "site commits starts with unrelated retained search",
         "site commit exact search replaces retained filter and finds original identity",
@@ -1199,7 +1212,7 @@ def check(files: dict[str, str]) -> list[str]:
             return ""
         return native.split(opening, 1)[1].split("\n            }\n            elseif (", 1)[0].split("\n            }\n            else {", 1)[0]
     # Matrix completeness is a packaging prerequisite, not an optional fast path.
-    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits]"
+    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits]"
     if native.count(matrix_shape) != 1 or re.search(r"(?m)^\s*(?:include|exclude|max-parallel):", native):
         problems.append("All native scenarios must run on both architectures without exclusions")
     if "      fail-fast: false" not in native or "    timeout-minutes: 30" not in native:
@@ -1209,6 +1222,7 @@ def check(files: dict[str, str]) -> list[str]:
         ("archive-roles", "--archive-roles", 900000, ("$output.Contains(\'NATIVE ARCHIVE ROLES PROBE PASS: independent encrypted archive and role boundaries\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ROLE SESSION ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE ORDINARY ADMIN ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE ROSTER ARCHIVE REVIEW LAYOUT ACCEPTANCE PASS\')", "$output.Contains(\'NATIVE BULK INTERNAL TRANSFER ATOMIC ACCEPTANCE PASS\')", "$output.Contains('NATIVE INTERNAL MOVEMENT ARCHIVE ACCEPTANCE PASS')", "$output.Contains('NATIVE SEPARATION RETURN SUPERVISOR ROLE ACCEPTANCE PASS')")),
         ("external-batch", "--external-batch", 720000, ("$output.Contains('NATIVE EXTERNAL BATCH PROBE PASS: independent encrypted transfer and account lifecycle')", "$output.Contains('NATIVE BULK EXTERNAL TRANSFER ATOMIC ACCEPTANCE PASS')", "$output.Contains('NATIVE EXTERNAL MOVEMENT ARCHIVE LOGOUT ACCEPTANCE PASS')")),
         ("site-commits", "--site-commits", 720000, ("$output.Contains('NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout')", "$output.Contains('NATIVE SITE RENAME RETIREMENT COMMIT ACCEPTANCE PASS')", "$output.Contains('NATIVE ROSTER LAYOUT REVIEW ACCEPTANCE PASS')")),
+        ("roster-commits", "--roster-commits", 720000, ("$output.Contains('NATIVE ROSTER COMMITS PROBE PASS: independent encrypted roster layout and durable logout')", "$output.Contains('NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS')")),
         ("crash-individual", "--export-crash-individual", 360000, ("NATIVE INDIVIDUAL HOLDER PROBE PASS",)),
         ("crash-group", "--export-crash-group", 360000, ("NATIVE GROUP HOLDER PROBE PASS",)),
         ("mixed-audited", "--export-mixed-lease", 120000, ("NATIVE MIXED LEASE PASS: parent=32 holder=64", "NATIVE MIXED LEASE PASS: parent=64 holder=32", "$output.Contains($mixedMarker)")),
@@ -1260,7 +1274,7 @@ def check(files: dict[str, str]) -> list[str]:
             problems.append("Missing mandatory isolated storage evidence: " + token)
     for token in (
         "  native-acceptance:\n",
-        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits]",
+        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits]",
         "NATIVE_SCENARIO: ${{ matrix.scenario }}",
         "runtime: [win-x86, win-x64]",
         "if ($env:NATIVE_SCENARIO -eq 'primary') {",
@@ -1834,6 +1848,22 @@ if __name__ == "__main__":
         ("windows_probe", "NATIVE SITE RENAME RETIREMENT REVIEW ACCEPTANCE PASS"),
         ("release", "NATIVE SITE RENAME RETIREMENT REVIEW ACCEPTANCE PASS"),
         ("windows_probe", "await RunBulkAsync(app, siteCommitsOnly: true);"),
+        ("windows_probe", "await RunBulkAsync(app, rosterCommitsOnly: true);"),
+        ("windows_probe", "if (rosterCommitsOnly)"),
+        ("windows_probe", "await ProbeRosterColumnCommitsAsync(presenter, bulkVm, db);"),
+        ("windows_probe", "roster commits logout revokes session and scrubs layout"),
+        ("windows_probe", "roster commit requires explicit review"),
+        ("windows_probe", "roster commit preview is nonmutating"),
+        ("windows_probe", "roster commit verified receipt and exactly one audit and receipt"),
+        ("windows_probe", "roster commit create persists exactly one custom definition"),
+        ("windows_probe", "roster commit rename preserves identity and rejects stale row"),
+        ("windows_probe", "roster commit retirement retains historical identity without deletion"),
+        ("windows_probe", "roster commit preserves attendance values and protected definitions with exact operation audits"),
+        ("windows_probe", "NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS"),
+        ("windows_probe", "NATIVE ROSTER COMMITS PROBE PASS: independent encrypted roster layout and durable logout"),
+        ("release", "NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS"),
+        ("release", "NATIVE ROSTER COMMITS PROBE PASS: independent encrypted roster layout and durable logout"),
+        ("release", "-ArgumentList '--roster-commits'"),
         ("windows_probe", "if (siteCommitsOnly)"),
         ("windows_probe", "site commits starts with unrelated retained search"),
         ("windows_probe", "site commit exact search replaces retained filter and finds original identity"),
@@ -2267,7 +2297,7 @@ if __name__ == "__main__":
         ("windows_probe", "if (actual != check.Expected)"),
         ("windows_probe", "matched = false;"),
         ("windows_probe", "return matched;"),
-        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits]"),
+        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits]"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-group') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'mixed-audited') {"),
@@ -2832,7 +2862,7 @@ if __name__ == "__main__":
         assert check(changed), "Package failure bypass not rejected: " + before
     # Removing a single independent leg or allowing a matrix exclusion must fail.
     for before, after in (
-        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
+        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
         ("elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {", "elseif ($env:NATIVE_SCENARIO -eq 'not-required') {"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 55"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging."),
