@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, siteCommitsOnly: true);
                     Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--import-preview" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, importPreviewOnly: true);
+                    Console.WriteLine("NATIVE IMPORT PREVIEW PROBE PASS: encrypted additive review and durable logout");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--populated-roster-commits" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, rosterCommitsOnly: true, populatedRoster: true);
@@ -1755,7 +1760,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1910,6 +1915,25 @@ internal static class Program
                     daily.Rows.Count == 3 && daily.Rows.Count(row => row.IsUnprepared) == 1);
                 Require(daily.Rows.Where(row => !row.IsUnprepared).Select(row => row.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(selectedIds),
                     "group roster readback retains exact selected identities");
+                if (importPreviewOnly)
+                {
+                    await RecordProbeOperatorActionAsync(bulkVm, "import preview partition open administration");
+                    Require(bulkVm.NavigateCommand.CanExecute(NativeScreen.Administration), "import preview administration authorized");
+                    bulkVm.NavigateCommand.Execute(NativeScreen.Administration);
+                    await WaitForAsync(() => ReferenceEquals(presenter.Content, bulkVm.Administration) &&
+                        bulkVm.Administration.IsDataConnected && !bulkVm.Administration.IsLoading &&
+                        FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
+                    await ProbeNativeImportPreviewAsync(presenter, bulkVm, db);
+                    await bulkVm.LogoutAsync();
+                    Require(!bulkVm.IsAuthenticated && !bulkVm.Administration.IsDataConnected &&
+                        bulkVm.Administration.Rows.Count == 0 && !bulkVm.Administration.ExcelImport.IsOpen &&
+                        bulkVm.Administration.ExcelImport.Review is null &&
+                        await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        "import preview durable logout scrubs review");
+                    return;
+                }
                 if (rosterCommitsOnly)
                 {
                     await RecordProbeOperatorActionAsync(bulkVm, "roster commits partition open administration");
@@ -3206,6 +3230,123 @@ internal static class Program
 
     // Seed only a distinct prior-day site/person in the disposable movements DB.
     // Both catalogue mutations must go through the real native bound commands.
+    private static byte[] BuildNativeImportWorkbook()
+    {
+        XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        XNamespace rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        XNamespace pkg = "http://schemas.openxmlformats.org/package/2006/relationships";
+        XNamespace ct = "http://schemas.openxmlformats.org/package/2006/content-types";
+        using var stream = new MemoryStream();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            void Write(string name, XElement root)
+            {
+                using var entry = zip.CreateEntry(name).Open();
+                new XDocument(root).Save(entry);
+            }
+            XElement Relationship(string id, string type, string target) => new(pkg + "Relationship",
+                new XAttribute("Id", id), new XAttribute("Type", rel.NamespaceName + "/" + type), new XAttribute("Target", target));
+            Write("[Content_Types].xml", new XElement(ct + "Types",
+                new XElement(ct + "Default", new XAttribute("Extension", "rels"), new XAttribute("ContentType", "application/vnd.openxmlformats-package.relationships+xml")),
+                new XElement(ct + "Default", new XAttribute("Extension", "xml"), new XAttribute("ContentType", "application/xml")),
+                new XElement(ct + "Override", new XAttribute("PartName", "/xl/workbook.xml"), new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml")),
+                new[] { 1, 2 }.Select(i => new XElement(ct + "Override", new XAttribute("PartName", $"/xl/worksheets/sheet{i}.xml"), new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml")))));
+            Write("_rels/.rels", new XElement(pkg + "Relationships", Relationship("rId1", "officeDocument", "xl/workbook.xml")));
+            Write("xl/workbook.xml", new XElement(ns + "workbook", new XElement(ns + "sheets",
+                new[] { 1, 2 }.Select(i => new XElement(ns + "sheet", new XAttribute("name", $"كشف {i}"),
+                    new XAttribute("sheetId", i), new XAttribute(rel + "id", $"rId{i}"))))));
+            Write("xl/_rels/workbook.xml.rels", new XElement(pkg + "Relationships",
+                new[] { 1, 2 }.Select(i => Relationship($"rId{i}", "worksheet", $"worksheets/sheet{i}.xml"))));
+            XElement Row(int row, params string[] values) => new(ns + "row", new XAttribute("r", row),
+                values.Select((value, index) => new XElement(ns + "c", new XAttribute("r", $"{(char)('A' + index)}{row}"),
+                    new XAttribute("t", "inlineStr"), new XElement(ns + "is", new XElement(ns + "t", value)))));
+            Write("xl/worksheets/sheet1.xml", new XElement(ns + "worksheet", new XElement(ns + "sheetData",
+                Row(1, "الاسم", "الرقم (ع)", "الموقع"),
+                Row(2, "مستورد تجريبي أول", "934561", "موقع استيراد تجريبي"),
+                Row(3, "اسم بديل ممنوع", "923451", "موقع استيراد تجريبي"))));
+            Write("xl/worksheets/sheet2.xml", new XElement(ns + "worksheet", new XElement(ns + "sheetData",
+                Row(1, "الاسم", "الرقم (ع)", "الموقع"),
+                Row(2, "مستورد تجريبي ثان", "934562", "موقع استيراد تجريبي"))));
+        }
+        return stream.ToArray();
+    }
+
+    private static async Task ProbeNativeImportPreviewAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db)
+    {
+        await RecordProbeOperatorActionAsync(vm, "native Excel import preview without commit");
+        var admin = vm.Administration;
+        var import = admin.ExcelImport;
+        var tables = new[] { "Persons", "Sites", "AttendanceRecords", "AttendanceRevisions",
+            "CustomFieldValues", "ImportBatches", "ImportIssues", "AuditEvents" };
+        var counts = new Dictionary<string, long>();
+        foreach (string table in tables) counts[table] = await CountAsync(db, "SELECT COUNT(*) FROM " + table + ";");
+        ExecuteBoundButton(presenter, admin.OpenExcelImportCommand);
+        await WaitForAsync(() => import.IsOpen && import.CanSelect &&
+            FindVisual<NativeExcelPersonnelImportView>(presenter) is { IsVisible: true, IsLoaded: true });
+        var view = FindVisual<NativeExcelPersonnelImportView>(presenter)!;
+        Require(view.FlowDirection == FlowDirection.RightToLeft && !import.ImportAllSheets &&
+            !import.HasReview && !import.CanCommit, "native import opens RTL with first-sheet default and no approval");
+        var picker = import.CaptureWorkbookSelection();
+        Require(picker is not null && picker(), "native import selection bound to original opening");
+        var workbook = BuildNativeImportWorkbook();
+        try
+        {
+            await import.LoadWorkbookAsync("native-preview.xlsx", workbook);
+            await WaitForAsync(() => !import.IsBusy);
+            Require(import.Review is { TotalRows: 2, NewCount: 1, RejectedCount: 1, CustomUpdateCount: 0 } &&
+                import.Review.NewPeople.Single().ServiceNumberA == "934561" &&
+                import.Review.Issues.Single().ServiceNumberA == "923451" &&
+                !string.IsNullOrWhiteSpace(import.Review.Issues.Single().Reason) &&
+                import.Review.NewSites.Count == 1 && !import.CanCommit,
+                "native import first sheet rejects existing identity and shows accepted row");
+            await WaitForAsync(() => FindVisible<DataGrid>(presenter, g =>
+                g.GetBindingExpression(ItemsControl.ItemsSourceProperty)?.ParentBinding.Path.Path == "Review.NewPeople") is not null);
+            var accepted = FindVisible<DataGrid>(presenter, g =>
+                g.GetBindingExpression(ItemsControl.ItemsSourceProperty)?.ParentBinding.Path.Path == "Review.NewPeople")!;
+            var rejected = FindVisible<DataGrid>(presenter, g =>
+                g.GetBindingExpression(ItemsControl.ItemsSourceProperty)?.ParentBinding.Path.Path == "Review.Issues")!;
+            Require(rejected is not null && accepted.IsReadOnly && rejected.IsReadOnly &&
+                accepted.Items.Count == 1 && rejected.Items.Count == 1 &&
+                accepted.Items.Cast<object>().SequenceEqual(import.Review.NewPeople.Cast<object>()) &&
+                rejected.Items.Cast<object>().SequenceEqual(import.Review.Issues.Cast<object>()),
+                "native import bound grids show complete accepted and rejected rows");
+            void Check(string property, bool value)
+            {
+                var check = FindVisible<CheckBox>(presenter, field =>
+                    field.GetBindingExpression(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)?.ParentBinding.Path.Path == property);
+                Require(check is not null && check.IsEnabled, "native import bound checkbox " + property);
+                check!.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, value);
+                check.GetBindingExpression(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)!.UpdateSource();
+            }
+            Check(nameof(NativeExcelPersonnelImportViewModel.ReviewedPeopleAndIssues), true);
+            Require(!import.CanCommit, "native import explicit new-site approval required");
+            Check(nameof(NativeExcelPersonnelImportViewModel.ApproveCreatingSites), true);
+            Check(nameof(NativeExcelPersonnelImportViewModel.AcknowledgeSimilarNames), true);
+            Require(import.CanCommit, "native import reviewed first-sheet approval enables commit");
+            Check(nameof(NativeExcelPersonnelImportViewModel.ImportAllSheets), true);
+            Require(import.ImportAllSheets && !import.HasReview && !import.CanCommit &&
+                !import.ReviewedPeopleAndIssues && !import.ApproveCreatingSites && !import.AcknowledgeSimilarNames &&
+                !picker!(), "native import worksheet scope invalidates review approvals and stale picker");
+            await import.LoadWorkbookAsync("native-preview.xlsx", workbook);
+            await WaitForAsync(() => !import.IsBusy);
+            Require(import.Review is { TotalRows: 3, NewCount: 2, RejectedCount: 1, CustomUpdateCount: 0 } &&
+                import.Review.NewPeople.Select(p => p.ServiceNumberA).ToHashSet(StringComparer.Ordinal)
+                    .SetEquals(new[] { "934561", "934562" }) &&
+                import.Review.NewPeople.Select(p => p.Worksheet).Distinct().Count() == 2 &&
+                import.Review.Issues.Single().ServiceNumberA == "923451" &&
+                !import.CanCommit, "native import all sheets requires fresh complete review");
+            ExecuteBoundButton(presenter, import.CloseCommand);
+            Require(!import.IsOpen && !import.HasReview && import.Receipt is null && !import.CanCommit &&
+                !import.ImportAllSheets, "native import cancellation scrubs workbook review");
+            foreach (string table in tables)
+                Require(await CountAsync(db, "SELECT COUNT(*) FROM " + table + ";") == counts[table],
+                    "native import preview preserves durable table " + table);
+            Console.WriteLine("NATIVE EXCEL IMPORT PREVIEW ACCEPTANCE PASS");
+        }
+        finally { CryptographicOperations.ZeroMemory(workbook); }
+    }
+
     private static async Task ProbeRosterColumnCommitsAsync(ContentControl presenter, NativeShellViewModel vm,
         AlTamamDbContext db, bool populated = false)
     {
