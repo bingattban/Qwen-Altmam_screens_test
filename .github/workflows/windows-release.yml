@@ -911,7 +911,8 @@ jobs:
               Write-Host $output
               if ($process.ExitCode -ne 0 -or -not $output -or
                   -not $output.Contains('NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout') -or
-                  -not $output.Contains('NATIVE SITE RENAME RETIREMENT COMMIT ACCEPTANCE PASS')) {
+                  -not $output.Contains('NATIVE SITE RENAME RETIREMENT COMMIT ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE ROSTER LAYOUT REVIEW ACCEPTANCE PASS')) {
                 throw "Native isolated site commits probe failed: $errors"
               }
             }
