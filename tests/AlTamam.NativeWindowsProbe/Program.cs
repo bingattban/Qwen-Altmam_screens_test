@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, siteCommitsOnly: true);
                     Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--populated-roster-commits" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, rosterCommitsOnly: true, populatedRoster: true);
+                    Console.WriteLine("NATIVE POPULATED ROSTER PROBE PASS: preserved values and durable logout");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--roster-commits" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, rosterCommitsOnly: true);
@@ -1750,7 +1755,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1913,7 +1918,10 @@ internal static class Program
                     await WaitForAsync(() => ReferenceEquals(presenter.Content, bulkVm.Administration) &&
                         bulkVm.Administration.IsDataConnected && !bulkVm.Administration.IsLoading &&
                         FindVisual<NativePersonnelDirectoryView>(presenter) is { IsLoaded: true, IsVisible: true });
-                    await ProbeRosterColumnCommitsAsync(presenter, bulkVm, db);
+                    if (populatedRoster)
+                        await ProbeRosterColumnCommitsAsync(presenter, bulkVm, db, populated: true);
+                    else
+                        await ProbeRosterColumnCommitsAsync(presenter, bulkVm, db);
                     await bulkVm.LogoutAsync();
                     Require(!bulkVm.IsAuthenticated && !bulkVm.Administration.IsDataConnected &&
                         bulkVm.Administration.Rows.Count == 0 && !bulkVm.Administration.ColumnLayout.IsOpen &&
@@ -3199,7 +3207,7 @@ internal static class Program
     // Seed only a distinct prior-day site/person in the disposable movements DB.
     // Both catalogue mutations must go through the real native bound commands.
     private static async Task ProbeRosterColumnCommitsAsync(ContentControl presenter, NativeShellViewModel vm,
-        AlTamamDbContext db)
+        AlTamamDbContext db, bool populated = false)
     {
         const string original = "عمود اعتماد تجريبي", renamed = "عمود اعتماد معدل";
         var admin = vm.Administration;
@@ -3281,16 +3289,59 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions;") == definitions + 1 &&
             await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions WHERE ArabicCaption='عمود اعتماد تجريبي' AND ActiveFlag=1 AND VisibleFlag=1;") == 1,
             "roster commit create persists exactly one custom definition");
+        long expectedValues = 0;
+        if (populated)
+        {
+            ExecuteBoundButton(presenter, layout.CloseCommand);
+            // Synthetic fixture only: attach two distinct nonempty values to
+            // the newly created canonical column and existing test persons.
+            using (var connection = db.CreateOpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = """
+                    INSERT INTO CustomFieldValues(PersonId,FieldDefinitionId,FieldValueText,UpdatedAtUtc)
+                    SELECT PersonId,$column,'قيمة اختبار ' || CurrentServiceNumberA,$at
+                    FROM Persons WHERE ActiveFlag=1 AND OrganizationalStatus=1
+                    ORDER BY CurrentServiceNumberA LIMIT 2;
+                    """;
+                command.Parameters.AddWithValue("$column", created.ColumnId);
+                command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+                Require(await command.ExecuteNonQueryAsync() == 2, "populated roster fixture inserts exactly two nonempty values");
+            }
+            expectedValues = 2;
+            valuesBefore = await SnapshotAsync("SELECT * FROM CustomFieldValues ORDER BY rowid;");
+            var emptyRow = created;
+            grid = await OpenLayoutAsync();
+            created = layout.Rows.Single(row => row.ColumnId == emptyRow.ColumnId);
+            Require(created.StoredValueCount == expectedValues && created.Snapshot == emptyRow.Snapshot &&
+                created.TechnicalKey == emptyRow.TechnicalKey && !layout.EditCommand.CanExecute(emptyRow),
+                "populated roster refresh reads exact stored count and rejects stale empty row");
+        }
         grid.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, created);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         ExecuteBoundButton(presenter, layout.EditCommand);
+        if (populated)
+        {
+            await WaitForAsync(() => FindVisible<ComboBox>(presenter, field =>
+                field.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)?.ParentBinding.Path.Path ==
+                    nameof(NativeRosterLayoutViewModel.DraftType)) is not null);
+            var type = FindVisible<ComboBox>(presenter, field =>
+                field.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)?.ParentBinding.Path.Path ==
+                    nameof(NativeRosterLayoutViewModel.DraftType))!;
+            Require(!type.IsEnabled && !layout.CanEditType && layout.DraftType == 1,
+                "populated roster actual bound type editor is disabled");
+            layout.DraftType = 2;
+            Require(layout.DraftType == 1 && !layout.CanReview && !layout.CanConfirm &&
+                await SnapshotAsync("SELECT * FROM CustomFieldValues ORDER BY rowid;") == valuesBefore,
+                "populated roster direct type change rejected without mutation");
+        }
         await SetCaptionAsync(renamed);
         await ConfirmAndCloseAsync(audits + 2, receipts + 2);
         grid = await OpenLayoutAsync();
         var edited = layout.Rows.Single(row => row.ColumnId == created.ColumnId);
         Require(edited.Caption == renamed && edited.TechnicalKey == created.TechnicalKey &&
             edited.Snapshot != created.Snapshot && edited.DisplayOrder == created.DisplayOrder &&
-            edited.Active && edited.Visible && edited.StoredValueCount == 0 &&
+            edited.Active && edited.Visible && edited.StoredValueCount == expectedValues &&
             !layout.EditCommand.CanExecute(created) &&
             await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions WHERE ArabicCaption='عمود اعتماد معدل' AND ActiveFlag=1;") == 1,
             "roster commit rename preserves identity and rejects stale row");
@@ -3302,7 +3353,7 @@ internal static class Program
         var retired = layout.Rows.Single(row => row.ColumnId == created.ColumnId);
         Require(!retired.Active && !retired.Visible && retired.Caption == renamed &&
             retired.TechnicalKey == created.TechnicalKey && retired.Snapshot != edited.Snapshot &&
-            retired.StoredValueCount == 0 && layout.Rows.Count(row => row.Active) == activeBefore &&
+            retired.StoredValueCount == expectedValues && layout.Rows.Count(row => row.Active) == activeBefore &&
             !layout.EditCommand.CanExecute(retired) && !layout.DeactivateCommand.CanExecute(retired) &&
             await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions;") == definitions + 1 &&
             await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions WHERE ArabicCaption='عمود اعتماد معدل' AND ActiveFlag=0 AND VisibleFlag=0;") == 1,
@@ -3316,6 +3367,11 @@ internal static class Program
             "roster commit preserves attendance values and protected definitions with exact operation audits");
         ExecuteBoundButton(presenter, layout.CloseCommand);
         Console.WriteLine("NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS");
+        if (populated)
+        {
+            Require(expectedValues == 2, "populated roster preserves both original values after rename and retirement");
+            Console.WriteLine("NATIVE POPULATED ROSTER VALUES ACCEPTANCE PASS");
+        }
     }
 
     private static async Task ProbeRosterLayoutReviewAsync(ContentControl presenter, NativeShellViewModel vm,
