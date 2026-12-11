@@ -523,7 +523,7 @@ jobs:
       fail-fast: false
       matrix:
         runtime: [win-x86, win-x64]
-        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview]
+        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit]
     env:
       RUNTIME: ${{ matrix.runtime }}
       NATIVE_SCENARIO: ${{ matrix.scenario }}
@@ -960,6 +960,29 @@ jobs:
                   -not $output.Contains('NATIVE IMPORT PREVIEW PROBE PASS: encrypted additive review and durable logout') -or
                   -not $output.Contains('NATIVE EXCEL IMPORT PREVIEW ACCEPTANCE PASS')) {
                 throw "Native isolated import preview probe failed: $errors"
+              }
+            }
+            elseif ($env:NATIVE_SCENARIO -eq 'import-commit') {
+              # Independent XLSX import commit, real SQLCipher and WPF.
+              $stdout = Join-Path $probe 'import-commit.stdout.txt'
+              $stderr = Join-Path $probe 'import-commit.stderr.txt'
+              $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -ArgumentList '--import-commit' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              if (-not $process.WaitForExit(720000)) {
+                try { $process.Kill($true); $process.WaitForExit(10000) | Out-Null }
+                finally {
+                  foreach ($log in @($stdout, $stderr)) {
+                    if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction Continue | Write-Host }
+                  }
+                }
+                throw 'Native isolated import commit probe timed out after 720 seconds'
+              }
+              $output = Get-Content -LiteralPath $stdout -Raw
+              $errors = Get-Content -LiteralPath $stderr -Raw
+              Write-Host $output
+              if ($process.ExitCode -ne 0 -or -not $output -or
+                  -not $output.Contains('NATIVE IMPORT COMMIT PROBE PASS: encrypted additive commit history and durable logout') -or
+                  -not $output.Contains('NATIVE EXCEL IMPORT COMMIT OUTCOME ACCEPTANCE PASS')) {
+                throw "Native isolated import commit probe failed: $errors"
               }
             }
             elseif ($env:NATIVE_SCENARIO -eq 'populated-roster-commits') {
