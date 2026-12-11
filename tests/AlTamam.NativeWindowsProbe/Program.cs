@@ -1913,6 +1913,7 @@ internal static class Program
                     Require(bulkVm.Administration.Rows.Count == 1 &&
                         bulkVm.Administration.SearchDraft == "923451", "site commits starts with unrelated retained search");
                     await RecordProbeOperatorActionAsync(bulkVm, "historical site rename and retirement commit");
+                    await ProbeRosterLayoutReviewAsync(presenter, bulkVm, db);
                     await ProbeSiteCommitsAsync(presenter, bulkVm, db, backend.LastIssued!.UserId);
                     await bulkVm.LogoutAsync();
                     Require(!bulkVm.IsAuthenticated && !bulkVm.Administration.IsDataConnected &&
@@ -3173,6 +3174,60 @@ internal static class Program
 
     // Seed only a distinct prior-day site/person in the disposable movements DB.
     // Both catalogue mutations must go through the real native bound commands.
+    private static async Task ProbeRosterLayoutReviewAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db)
+    {
+        await RecordProbeOperatorActionAsync(vm, "roster layout review without mutation");
+        var admin = vm.Administration;
+        var layout = admin.ColumnLayout;
+        long definitions = await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions;");
+        long values = await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldValues;");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        ExecuteBoundButton(presenter, admin.OpenColumnLayoutCommand);
+        var view = FindVisual<NativePersonnelDirectoryView>(presenter)!;
+        var grid = (DataGrid)view.FindName("ColumnLayoutGrid");
+        await WaitForAsync(() => layout.IsOpen && !layout.IsBusy && grid.IsLoaded && grid.IsVisible);
+        Require(grid.FlowDirection == FlowDirection.RightToLeft && layout.Rows.Count == definitions &&
+            NativeRosterColumn.ValidCatalogue(layout.Rows), "roster layout exact RTL canonical catalogue");
+        RequireGrid(grid, new[] { "الترتيب", "عنوان العمود", "النوع", "الحماية", "الحالة", "القيم المحفوظة" },
+            6, checked((int)definitions));
+        Require(grid.Items.Cast<object>().SequenceEqual(layout.Rows.Cast<object>()),
+            "roster layout displays exact canonical rows");
+        var system = layout.Rows.Single(row => row.ColumnId == "FLD-SYS-NAME");
+        grid.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, system);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Require(!layout.EditCommand.CanExecute(system) && !layout.DeactivateCommand.CanExecute(system) &&
+            !layout.HasDraft && !layout.CanConfirm, "roster layout protected identity denies mutation");
+        layout.EditCommand.Execute(system);
+        layout.DeactivateCommand.Execute(system);
+        Require(!layout.HasDraft && !layout.CanConfirm, "roster layout direct protected mutation denied");
+        ExecuteBoundButton(presenter, layout.CreateCommand);
+        await WaitForAsync(() => layout.HasDraft &&
+            FindVisible<TextBox>(presenter, field => field.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == nameof(NativeRosterLayoutViewModel.DraftCaption)) is not null);
+        var caption = FindVisible<TextBox>(presenter, field => field.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == nameof(NativeRosterLayoutViewModel.DraftCaption))!;
+        Require(caption.IsEnabled && !caption.IsReadOnly && !layout.CanConfirm,
+            "roster layout bound draft requires review");
+        caption.SetCurrentValue(TextBox.TextProperty, "عمود اختبار دون حفظ");
+        caption.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        Require(layout.CanReview && !layout.CanConfirm, "roster layout valid draft awaits explicit review");
+        ExecuteBoundButton(presenter, layout.ReviewCommand);
+        Require(layout.CanConfirm, "roster layout reviewed draft permits confirmation");
+        caption.SetCurrentValue(TextBox.TextProperty, "عمود مراجعة معدل");
+        caption.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        Require(!layout.CanConfirm && layout.CanReview, "roster layout caption change invalidates review");
+        ExecuteBoundButton(presenter, layout.CancelDraftCommand);
+        Require(!layout.HasDraft && !layout.CanConfirm && layout.DraftCaption == "",
+            "roster layout cancellation scrubs draft");
+        ExecuteBoundButton(presenter, layout.CloseCommand);
+        Require(!layout.IsOpen && layout.Rows.Count == 0 && !layout.EditCommand.CanExecute(system),
+            "roster layout close rejects stale row");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions;") == definitions &&
+            await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldValues;") == values &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "roster layout review preserves definitions values and audit");
+        Console.WriteLine("NATIVE ROSTER LAYOUT REVIEW ACCEPTANCE PASS");
+    }
+
     private static async Task ProbeSiteCommitsAsync(ContentControl presenter, NativeShellViewModel vm,
         AlTamamDbContext db, string actorId)
     {
