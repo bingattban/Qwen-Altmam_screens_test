@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, siteCommitsOnly: true);
                     Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--account-lifecycle" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, accountLifecycleOnly: true);
+                    Console.WriteLine("NATIVE ACCOUNT LIFECYCLE PROBE PASS: explicit deactivate reactivate and durable login");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--account-password" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, accountPasswordOnly: true);
@@ -1800,7 +1805,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false, bool rosterExportCancel = false, bool accountReviewOnly = false, bool accountCommit = false, bool accountRolesOnly = false, bool accountPasswordOnly = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false, bool rosterExportCancel = false, bool accountReviewOnly = false, bool accountCommit = false, bool accountRolesOnly = false, bool accountPasswordOnly = false, bool accountLifecycleOnly = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1866,6 +1871,11 @@ internal static class Program
                         ("SELECT COUNT(*) FROM Persons;", 3),
                         ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_CREATE';", 3)),
                     "three real fixture persons");
+                if (accountLifecycleOnly)
+                {
+                    await ProbeAccountLifecycleAsync(presenter, bulkVm, db, services, backend, secret);
+                    return;
+                }
                 if (accountPasswordOnly)
                 {
                     await ProbeAccountPasswordAsync(presenter, bulkVm, db, services, backend, secret);
@@ -2776,6 +2786,196 @@ internal static class Program
             }
         }
         finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static async Task ProbeAccountLifecycleAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, BridgeSharedServices services, FixtureBackend backend, string founderPassword)
+    {
+        const string gridName = "كشف حسابات المستخدمين للقراءة فقط";
+        const string username = "probe-supervisor-edited";
+        string password = "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+        string founderName = vm.Username;
+        await ProbeAccountCreateReviewAsync(presenter, vm, db, password);
+        var accounts = vm.Accounts;
+        var review = accounts.Lifecycle;
+        var original = accounts.Rows.Single();
+        Require(original.Username == username && original.Active && original.Revision == 1,
+            "account lifecycle original active supervisor");
+        await vm.LogoutAsync();
+        Require(await vm.LoginAsync(username, password) && vm.ActiveRole == UserRole.Supervisor,
+            "account lifecycle original credentials authenticate");
+        string priorNonce = backend.LastIssued!.SessionNonce;
+        await vm.LogoutAsync();
+
+        async Task OpenFounderCatalogueAsync()
+        {
+            Require(await vm.LoginAsync(founderName, founderPassword) &&
+                vm.ActiveRole == UserRole.GeneralAdministration, "account lifecycle founder authenticated");
+            await RecordProbeOperatorActionAsync(vm, "account lifecycle catalogue");
+            vm.NavigateCommand.Execute(NativeScreen.Accounts);
+            await WaitForAsync(() => accounts.IsDataConnected && !accounts.IsLoading &&
+                FindNamedGrid(presenter, gridName) is { IsLoaded: true, IsVisible: true });
+            var founder = accounts.Rows.Single(r => r.Username == founderName);
+            Require(!accounts.DeactivateCommand.CanExecute(founder) && !accounts.ReactivateCommand.CanExecute(founder),
+                "account lifecycle founder protected");
+            EnterText(presenter, "بحث حسابات المستخدمين", username);
+            ExecuteBoundButton(presenter, accounts.SearchCommand);
+            await WaitForAsync(() => accounts.IsDataConnected && !accounts.IsLoading && accounts.Rows.Count == 1);
+        }
+
+        async Task<(string Identity, long Revision, bool Active)> ReadUserAsync()
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT UserId || '|' || LinkedPersonId || '|' || Username || '|' || NormalizedUsername ||
+                    '|' || Role || '|' || CredentialHash || '|' || PasswordSalt ||
+                    '|' || CreatedByUserId || '|' || CreatedByDisplaySnapshot || '|' || CreatedAtUtc,
+                    RowVersion, ActiveFlag
+                FROM Users WHERE UserId=$id;
+                """;
+            command.Parameters.AddWithValue("$id", original.UserId);
+            using var reader = await command.ExecuteReaderAsync();
+            Require(await reader.ReadAsync(), "account lifecycle durable original account retained");
+            return (reader.GetString(0), reader.GetInt64(1), reader.GetInt32(2) == 1);
+        }
+
+        async Task OpenActionAsync(NativeAccountRow row, NativeAccountAction action,
+            System.Windows.Input.ICommand command)
+        {
+            var grid = FindNamedGrid(presenter, gridName)!;
+            grid.ScrollIntoView(row, grid.Columns.Last());
+            grid.UpdateLayout();
+            await WaitForAsync(() => FindVisible<Button>(grid, b =>
+                ReferenceEquals(b.Command, command) && ReferenceEquals(b.CommandParameter, row)) is not null);
+            ExecuteBoundButton(grid, command);
+            await WaitForAsync(() => review.IsOpen &&
+                FindVisible<NativeAccountLifecycleView>(presenter, _ => true) is not null);
+            Require(review.Action == action && ReferenceEquals(review.Row, row) &&
+                !review.NeedsPassword && !review.CanConfirm && review.Receipt is null,
+                "account lifecycle actual row action requires explicit preview");
+        }
+
+        async Task ConfirmAsync(NativeAccountRow row, bool active)
+        {
+            Require(review.Prepared is { } intent && ReferenceEquals(intent.Row, row) &&
+                review.CanConfirm, "account lifecycle exact reviewed row revision");
+            await WaitForAsync(() => FindVisible<Button>(presenter, b => Equals(b.Content, review.ConfirmLabel)) is { IsEnabled: true });
+            var submit = FindVisible<Button>(presenter, b => Equals(b.Content, review.ConfirmLabel))!;
+            Require(FindVisible<PasswordBox>(presenter, b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == "كلمة المرور الجديدة") is null,
+                "account lifecycle non-password actions hide password controls");
+            submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+            await WaitForAsync(() => !review.IsBusy && review.Receipt is not null);
+            Require(review.Receipt is { } receipt && receipt.UserId == row.UserId &&
+                receipt.Active == active && receipt.Revision == row.Revision + 1 &&
+                !review.HasUnverifiedCommit && !review.CanConfirm && review.Prepared is null,
+                "account lifecycle verified exact state transition receipt");
+            submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+            ExecuteBoundButton(presenter, accounts.CloseLifecycleCommand);
+            await WaitForAsync(() => !review.IsOpen && accounts.IsDataConnected && !accounts.IsLoading &&
+                accounts.Rows.Count == 1 && accounts.Rows.Single().Revision == row.Revision + 1);
+            Require(review.Receipt is null && review.Prepared is null && review.Reason == "" &&
+                accounts.Rows.Single().UserId == row.UserId && accounts.Rows.Single().Active == active &&
+                !accounts.DeactivateCommand.CanExecute(row) && !accounts.ReactivateCommand.CanExecute(row),
+                "account lifecycle refreshed state rejects stale rows and clears review");
+        }
+
+        await OpenFounderCatalogueAsync();
+        var row = accounts.Rows.Single();
+        Require(row.UserId == original.UserId && row.Active && row.CanModify &&
+            accounts.DeactivateCommand.CanExecute(row) && !accounts.ReactivateCommand.CanExecute(row),
+            "account lifecycle active row offers only valid actions");
+        var before = await ReadUserAsync();
+        long users = await CountAsync(db, "SELECT COUNT(*) FROM Users;");
+        long history = await CountAsync(db, "SELECT COUNT(*) FROM UserRoleHistory;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        await OpenActionAsync(row, NativeAccountAction.Deactivate, accounts.DeactivateCommand);
+        Require(!review.NeedsReason, "account lifecycle deactivate requires no reason field");
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        Require(review.HasPreview && review.CanConfirm, "account lifecycle deactivate preview only");
+        ExecuteBoundButton(presenter, accounts.CloseLifecycleCommand);
+        await WaitForAsync(() => !review.IsOpen);
+        Require(await ReadUserAsync() == before &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "account lifecycle canceled deactivate writes nothing");
+        await OpenActionAsync(row, NativeAccountAction.Deactivate, accounts.DeactivateCommand);
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await ConfirmAsync(row, false);
+        var disabled = await ReadUserAsync();
+        Require(disabled.Identity == before.Identity && disabled.Revision == 2 && !disabled.Active &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_DEACTIVATE';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='DeactivateUserAccount';") == 1 &&
+            await services.ResolveSessionAsync(priorNonce) is null,
+            "account lifecycle deactivation preserves account and prior session revocation");
+        var disabledRow = accounts.Rows.Single();
+        Require(!accounts.ChangePasswordCommand.CanExecute(disabledRow) &&
+            !accounts.DeactivateCommand.CanExecute(disabledRow) && accounts.ReactivateCommand.CanExecute(disabledRow),
+            "account lifecycle disabled row permits only reactivation");
+        await vm.LogoutAsync();
+        Require(!await vm.LoginAsync(username, password) && !vm.IsAuthenticated &&
+            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+            await ReadUserAsync() == disabled,
+            "account lifecycle disabled account login denied");
+
+        await OpenFounderCatalogueAsync();
+        row = accounts.Rows.Single();
+        Require(!row.Active && row.Revision == 2 && row.UserId == original.UserId,
+            "account lifecycle disabled state persists across login");
+        audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        await OpenActionAsync(row, NativeAccountAction.Reactivate, accounts.ReactivateCommand);
+        Require(review.NeedsReason, "account lifecycle reactivation requires reason");
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        Require(!review.CanConfirm && !review.HasPreview && !string.IsNullOrWhiteSpace(review.Error),
+            "account lifecycle missing reason denied");
+        var reason = FindVisible<TextBox>(presenter, b =>
+            b.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "Reason")!;
+        Require(reason is { IsEnabled: true }, "account lifecycle actual reason input");
+        reason.SetCurrentValue(TextBox.TextProperty, "عودة الحساب بعد المراجعة");
+        reason.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        Require(review.CanConfirm && review.Prepared?.Reason == "عودة الحساب بعد المراجعة",
+            "account lifecycle reason bound to approval");
+        reason.SetCurrentValue(TextBox.TextProperty, "اعتماد إعادة التفعيل بعد التحقق");
+        reason.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        Require(!review.CanConfirm && !review.HasPreview &&
+            await ReadUserAsync() == disabled &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
+            "account lifecycle changed reason revokes approval without writes");
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        Require(review.Prepared?.Reason == "اعتماد إعادة التفعيل بعد التحقق",
+            "account lifecycle changed reason explicitly reviewed");
+        await ConfirmAsync(row, true);
+        var restored = await ReadUserAsync();
+        Require(restored.Identity == before.Identity && restored.Active && restored.Revision == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Users;") == users &&
+            await CountAsync(db, "SELECT COUNT(*) FROM UserRoleHistory;") == history &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_REACTIVATE';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ReactivateUserAccount';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0 &&
+            await services.ResolveSessionAsync(priorNonce) is null,
+            "account lifecycle exact two state commits preserve identity credentials history and revoked session");
+        await vm.LogoutAsync();
+        Require(await vm.LoginAsync(username, password) && vm.ActiveRole == UserRole.Supervisor &&
+            !vm.NavigateCommand.CanExecute(NativeScreen.Accounts),
+            "account lifecycle reactivated account accepts original credentials and role");
+        string freshNonce = backend.LastIssued!.SessionNonce;
+        Require(freshNonce != priorNonce, "account lifecycle reactivation issues fresh session only");
+        await vm.LogoutAsync();
+        Require(!vm.IsAuthenticated && !accounts.IsDataConnected && accounts.Rows.Count == 0 &&
+            !review.IsOpen && review.Receipt is null && review.Prepared is null &&
+            await services.ResolveSessionAsync(freshNonce) is null &&
+            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
+            "account lifecycle durable final logout and scrub");
+        Console.WriteLine("NATIVE ACCOUNT LIFECYCLE ACCEPTANCE PASS");
     }
 
     private static async Task ProbeAccountPasswordAsync(ContentControl presenter, NativeShellViewModel vm,
