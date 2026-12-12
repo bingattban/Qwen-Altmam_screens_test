@@ -325,6 +325,8 @@ def check(files: dict[str, str]) -> list[str]:
     require("release", "$primaryTimeoutMs = if ($env:RUNTIME -eq 'win-x86') { 1200000 } else { 960000 }", "Keep exact architecture-specific primary budget")
     require("release", "$process.WaitForExit($primaryTimeoutMs)", "Keep bounded full native probe")
     require("release", "Native primary process elapsed seconds:", "Record actual primary elapsed time")
+    require("release", "Native primary local business-day window:", "Record date-stable primary runner window")
+    require("release", "Set-TimeZone -Id $originalPrimaryZone -ErrorAction Stop", "Restore disposable runner timezone")
     primary_section = files["release"].split("if ($env:NATIVE_SCENARIO -eq 'primary') {", 1)[-1].split("elseif ($env:NATIVE_SCENARIO -eq 'bulk')", 1)[0]
     budget = "$primaryTimeoutMs = if ($env:RUNTIME -eq 'win-x86') { 1200000 } else { 960000 }"
     if primary_section.count(budget) != 1 or files["release"].count(budget) != 1:
@@ -630,6 +632,8 @@ def check(files: dict[str, str]) -> list[str]:
         "await RunBulkAsync(app, rosterExportRoute: true, rosterExportCancel: true);",
         "await ProbeRosterExportCancelAsync(presenter, bulkVm, db, outputFolder);",
         "roster cancel native stop command revokes preview and denies false success",
+        "stopObserved = true;",
+        "NATIVE EXPORT STOP: observed=",
         "roster cancel real writer stops after first workbook publication",
         "roster cancel preserves prior bytes and leaves no new or partial files",
         "roster cancel collision denies result and requires fresh review",
@@ -1943,6 +1947,10 @@ if __name__ == "__main__":
         ("windows_probe", "await RunBulkAsync(app, rosterExportRoute: true, rosterExportCancel: true);"),
         ("windows_probe", "await ProbeRosterExportCancelAsync(presenter, bulkVm, db, outputFolder);"),
         ("windows_probe", "roster cancel native stop command revokes preview and denies false success"),
+        ("windows_probe", "stopObserved = true;"),
+        ("windows_probe", "NATIVE EXPORT STOP: observed="),
+        ("release", "Native primary local business-day window:"),
+        ("release", "Set-TimeZone -Id $originalPrimaryZone -ErrorAction Stop"),
         ("windows_probe", "roster cancel real writer stops after first workbook publication"),
         ("windows_probe", "roster cancel preserves prior bytes and leaves no new or partial files"),
         ("windows_probe", "roster cancel collision denies result and requires fresh review"),
