@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, siteCommitsOnly: true);
                     Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--account-roles" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, accountRolesOnly: true);
+                    Console.WriteLine("NATIVE ACCOUNT ROLES PROBE PASS: constrained creation and durable logout");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--account-commit" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, accountReviewOnly: true, accountCommit: true);
@@ -1790,7 +1795,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false, bool rosterExportCancel = false, bool accountReviewOnly = false, bool accountCommit = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false, bool rosterExportCancel = false, bool accountReviewOnly = false, bool accountCommit = false, bool accountRolesOnly = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1856,6 +1861,11 @@ internal static class Program
                         ("SELECT COUNT(*) FROM Persons;", 3),
                         ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_CREATE';", 3)),
                     "three real fixture persons");
+                if (accountRolesOnly)
+                {
+                    await ProbeAccountRolesAsync(presenter, bulkVm, db, services, backend);
+                    return;
+                }
                 if (accountReviewOnly)
                 {
                     string? accountPassword = accountCommit
@@ -2756,6 +2766,182 @@ internal static class Program
             }
         }
         finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static async Task ProbeAccountRolesAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, BridgeSharedServices services, FixtureBackend backend)
+    {
+        const string gridName = "كشف حسابات المستخدمين للقراءة فقط";
+        var accounts = vm.Accounts;
+        string adminPassword = "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+        string supervisorPassword = "BbY456" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+        long initialUsers = await CountAsync(db, "SELECT COUNT(*) FROM Users;");
+        long initialReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        Require(initialUsers == 1 && await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 3,
+            "account roles isolated founder and three persons");
+
+        async Task OpenAccountsAsync()
+        {
+            await RecordProbeOperatorActionAsync(vm, "account roles open catalogue");
+            Require(vm.NavigateCommand.CanExecute(NativeScreen.Accounts), "account roles authorized catalogue");
+            vm.NavigateCommand.Execute(NativeScreen.Accounts);
+            await WaitForAsync(() => accounts.IsDataConnected && !accounts.IsLoading &&
+                FindNamedGrid(presenter, gridName) is { IsLoaded: true, IsVisible: true });
+        }
+
+        async Task<NativeAccountCreateReceipt> CreateThroughViewAsync(string number, string name,
+            UserRole targetRole, string password, bool restricted)
+        {
+            await RecordProbeOperatorActionAsync(vm, "account roles review creation");
+            ExecuteBoundButton(presenter, accounts.OpenCreateCommand);
+            var create = accounts.Create;
+            await WaitForAsync(() => create.IsOpen &&
+                FindVisible<NativeAccountCreateView>(presenter, _ => true) is not null);
+            Require(create.RoleChoices.Select(r => r.Value).SequenceEqual(restricted
+                ? new[] { UserRole.Supervisor }
+                : new[] { UserRole.OrdinaryAdministration, UserRole.Supervisor }),
+                "account roles exact permitted role choices");
+            EnterText(presenter, "بحث فرد نشط لإنشاء الحساب", number);
+            ExecuteBoundButton(presenter, create.SearchCommand);
+            await WaitForAsync(() => !create.IsSearching && create.People.Count == 1);
+            var person = create.People.Single();
+            Require(person.ServiceNumberA == number, "account roles exact selected person");
+            var picker = FindVisible<ComboBox>(presenter, b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == "اختر فردا نشطا")!;
+            picker.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, person);
+            picker.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedItemProperty)!.UpdateSource();
+            var role = FindVisible<ComboBox>(presenter, b =>
+                b.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)?.ParentBinding.Path.Path == "Role")!;
+            var username = FindVisible<TextBox>(presenter, b =>
+                b.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "Username")!;
+            username.SetCurrentValue(TextBox.TextProperty, name);
+            username.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+            if (restricted)
+            {
+                create.Role = UserRole.OrdinaryAdministration;
+                ExecuteBoundButton(presenter, create.PreviewCommand);
+                Require(create.Role is null && !create.HasPreview && !create.CanConfirm,
+                    "account roles rejects ordinary-admin elevation in native review");
+                var actor = await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce);
+                Require(actor is not null && actor.Role == UserRole.OrdinaryAdministration,
+                    "account roles real restricted principal");
+                long users = await CountAsync(db, "SELECT COUNT(*) FROM Users;");
+                long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+                long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                var rejected = await new UserAccountManagementService(db).CreateAsync(new System.Text.Json.Nodes.JsonObject
+                {
+                    ["personId"] = person.PersonId, ["username"] = name,
+                    ["role"] = UserRole.OrdinaryAdministration.ToString(),
+                    ["password"] = password, ["passwordConfirmation"] = password,
+                    ["operationId"] = Guid.NewGuid().ToString("N")
+                }, actor!, CancellationToken.None);
+                Require(!rejected.Success && rejected.Code == BridgeErrorCodes.Unauthorized &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM Users;") == users &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+                    "account roles canonical service denies escalation without writes");
+            }
+            role.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, targetRole);
+            role.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+            ExecuteBoundButton(presenter, create.PreviewCommand);
+            await WaitForAsync(() => create.CanConfirm &&
+                FindVisible<PasswordBox>(presenter, b =>
+                    System.Windows.Automation.AutomationProperties.GetName(b) == "كلمة مرور الحساب الجديد") is not null);
+            Require(create.Prepared is { } intent && intent.Person.PersonId == person.PersonId &&
+                intent.Role == targetRole && intent.Username == name, "account roles exact reviewed intent");
+            var passwordBox = FindVisible<PasswordBox>(presenter, b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == "كلمة مرور الحساب الجديد")!;
+            var confirmBox = FindVisible<PasswordBox>(presenter, b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == "تأكيد كلمة مرور الحساب الجديد")!;
+            var submit = FindVisible<Button>(presenter, b => Equals(b.Content, create.ConfirmLabel));
+            Require(submit is { IsEnabled: true }, "account roles actual WPF submit");
+            passwordBox.Password = confirmBox.Password = password;
+            submit!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+            await WaitForAsync(() => !create.IsBusy && create.Receipt is not null);
+            var receipt = create.Receipt!;
+            Require(receipt.PersonId == person.PersonId && receipt.Username == name && receipt.Role == targetRole &&
+                !create.CanConfirm && !create.HasUnverifiedCommit &&
+                passwordBox.Password.Length == 0 && confirmBox.Password.Length == 0,
+                "account roles verified native creation receipt and cleared passwords");
+            ExecuteBoundButton(presenter, accounts.CloseCreateCommand);
+            await WaitForAsync(() => !create.IsOpen && accounts.IsDataConnected && !accounts.IsLoading);
+            Require(create.People.Count == 0 && create.Prepared is null && create.Receipt is null,
+                "account roles closed creation clears review");
+            return receipt;
+        }
+
+        async Task LogoutAndVerifyAsync()
+        {
+            string nonce = backend.LastIssued!.SessionNonce;
+            await vm.LogoutAsync();
+            Require(!vm.IsAuthenticated && !accounts.IsDataConnected && accounts.Rows.Count == 0 &&
+                !accounts.Create.IsOpen && !accounts.Lifecycle.IsOpen &&
+                !vm.NavigateCommand.CanExecute(NativeScreen.Accounts) &&
+                await services.ResolveSessionAsync(nonce) is null &&
+                await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
+                "account roles durable logout and account state scrub");
+        }
+
+        await OpenAccountsAsync();
+        var founder = accounts.Rows.Single();
+        var admin = await CreateThroughViewAsync("923451", "probe-ordinary-admin",
+            UserRole.OrdinaryAdministration, adminPassword, restricted: false);
+        await LogoutAndVerifyAsync();
+        Require(await vm.LoginAsync(admin.Username, adminPassword) && vm.ActiveRole == UserRole.OrdinaryAdministration &&
+            vm.CanManageAccounts, "account roles real ordinary-admin login");
+        await OpenAccountsAsync();
+        Require(accounts.Total == 0 && accounts.Rows.Count == 0 &&
+            FindNamedGrid(presenter, gridName)!.Items.Count == 0 &&
+            !accounts.ChangePasswordCommand.CanExecute(founder) && !accounts.DeactivateCommand.CanExecute(founder),
+            "account roles ordinary admin cannot discover founder or own account");
+        EnterText(presenter, "بحث حسابات المستخدمين", founder.Username);
+        ExecuteBoundButton(presenter, accounts.SearchCommand);
+        await WaitForAsync(() => accounts.IsDataConnected && !accounts.IsLoading);
+        Require(accounts.Total == 0 && accounts.Rows.Count == 0, "account roles founder search remains hidden");
+        EnterText(presenter, "بحث حسابات المستخدمين", "");
+        ExecuteBoundButton(presenter, accounts.SearchCommand);
+        await WaitForAsync(() => accounts.IsDataConnected && !accounts.IsLoading);
+        var supervisor = await CreateThroughViewAsync("923452", "probe-limited-supervisor",
+            UserRole.Supervisor, supervisorPassword, restricted: true);
+        Require(accounts.Total == 1 && accounts.Rows.Count == 1 &&
+            accounts.Rows.Single().UserId == supervisor.UserId && accounts.Rows.Single().CanModify &&
+            accounts.Rows.Single().CreatedBy.Contains(admin.Username, StringComparison.Ordinal),
+            "account roles ordinary catalogue exposes only created supervisor");
+        using (var connection = db.CreateOpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                SELECT COUNT(*) FROM Users WHERE UserId=$id AND LinkedPersonId=$person AND Role=$role
+                  AND CreatedByUserId=$creator AND ActiveFlag=1 AND RowVersion=1;
+                """;
+            command.Parameters.AddWithValue("$id", supervisor.UserId);
+            command.Parameters.AddWithValue("$person", supervisor.PersonId);
+            command.Parameters.AddWithValue("$role", (int)UserRole.Supervisor);
+            command.Parameters.AddWithValue("$creator", admin.UserId);
+            Require(Convert.ToInt64(await command.ExecuteScalarAsync()) == 1,
+                "account roles durable supervisor attribution");
+            command.Parameters["$id"].Value = admin.UserId;
+            command.Parameters["$person"].Value = admin.PersonId;
+            command.Parameters["$role"].Value = (int)UserRole.OrdinaryAdministration;
+            command.Parameters["$creator"].Value = founder.UserId;
+            Require(Convert.ToInt64(await command.ExecuteScalarAsync()) == 1,
+                "account roles durable ordinary-admin attribution");
+        }
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Users;") == initialUsers + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == initialReceipts + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_CREATE';") == 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0,
+            "account roles exactly two account commits and no attendance mutation");
+        await LogoutAndVerifyAsync();
+        Require(await vm.LoginAsync(supervisor.Username, supervisorPassword) &&
+            vm.ActiveRole == UserRole.Supervisor && !vm.CanManageAccounts &&
+            !vm.NavigateCommand.CanExecute(NativeScreen.Accounts) && !accounts.CanRead,
+            "account roles created supervisor cannot manage users");
+        await LogoutAndVerifyAsync();
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 3,
+            "account roles three canonical logouts");
+        Console.WriteLine("NATIVE ORDINARY ADMIN ACCOUNT ACCEPTANCE PASS");
     }
 
     private static async Task ProbeAccountCreateReviewAsync(ContentControl presenter, NativeShellViewModel vm,
