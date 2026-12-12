@@ -539,10 +539,27 @@ jobs:
         run: |
           $probe = Join-Path $env:RUNNER_TEMP ("altamam-native-probe-" + [Guid]::NewGuid().ToString("N"))
           $process = $null
+          $originalPrimaryZone = $null
           try {
             dotnet publish tests/AlTamam.NativeWindowsProbe/AlTamam.NativeWindowsProbe.csproj -c $env:CONFIGURATION -r $env:RUNTIME --self-contained true -p:PublishSingleFile=false -o $probe
             if ($LASTEXITCODE -ne 0) { throw 'Native WPF probe publish failed' }
             if ($env:NATIVE_SCENARIO -eq 'primary') {
+              # The primary fixture performs current-local-day attendance writes.
+              # Run 48898463845 crossed midnight between review selection and opening.
+              # Only the disposable runner's timezone is adjusted if the full
+              # existing watchdog would cross midnight. Never change the clock,
+              # disable the current-day guard, or extend the process deadline.
+              $originalPrimaryZone = (Get-TimeZone).Id
+              if ((Get-Date).TimeOfDay.TotalMinutes -ge 23 * 60) {
+                $utc = [DateTimeOffset]::UtcNow
+                $safePrimaryZone = @('UTC', 'Arab Standard Time') | Where-Object {
+                  ([TimeZoneInfo]::ConvertTimeBySystemTimeZoneId($utc, $_)).TimeOfDay.TotalMinutes -lt 23 * 60
+                } | Select-Object -First 1
+                if (-not $safePrimaryZone) { throw 'No safe local business-day window for native primary fixture' }
+                Set-TimeZone -Id $safePrimaryZone -ErrorAction Stop
+              }
+              if ((Get-Date).TimeOfDay.TotalMinutes -ge 23 * 60) { throw 'Native primary fixture still too close to midnight' }
+              Write-Host "Native primary local business-day window: $((Get-Date).ToString('o')); timezone: $((Get-TimeZone).Id)"
               $stdout = Join-Path $probe 'probe.stdout.txt'
               $stderr = Join-Path $probe 'probe.stderr.txt'
               $process = Start-Process -FilePath (Join-Path $probe 'AlTamam.NativeWindowsProbe.exe') -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -1083,6 +1100,9 @@ jobs:
           }
           finally {
             if ($null -ne $process -and -not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
+            if ($originalPrimaryZone -and (Get-TimeZone).Id -ne $originalPrimaryZone) {
+              Set-TimeZone -Id $originalPrimaryZone -ErrorAction Stop
+            }
             if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -Recurse -Force }
           }
   package:
