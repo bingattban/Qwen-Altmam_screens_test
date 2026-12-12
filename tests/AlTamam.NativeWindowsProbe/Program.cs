@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, siteCommitsOnly: true);
                     Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--account-password" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, accountPasswordOnly: true);
+                    Console.WriteLine("NATIVE ACCOUNT PASSWORD PROBE PASS: credential rotation and identity preservation");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--account-roles" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, accountRolesOnly: true);
@@ -1795,7 +1800,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false, bool rosterExportCancel = false, bool accountReviewOnly = false, bool accountCommit = false, bool accountRolesOnly = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false, bool rosterExportCancel = false, bool accountReviewOnly = false, bool accountCommit = false, bool accountRolesOnly = false, bool accountPasswordOnly = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1861,6 +1866,11 @@ internal static class Program
                         ("SELECT COUNT(*) FROM Persons;", 3),
                         ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_CREATE';", 3)),
                     "three real fixture persons");
+                if (accountPasswordOnly)
+                {
+                    await ProbeAccountPasswordAsync(presenter, bulkVm, db, services, backend, secret);
+                    return;
+                }
                 if (accountRolesOnly)
                 {
                     await ProbeAccountRolesAsync(presenter, bulkVm, db, services, backend);
@@ -2766,6 +2776,145 @@ internal static class Program
             }
         }
         finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static async Task ProbeAccountPasswordAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db, BridgeSharedServices services, FixtureBackend backend, string founderPassword)
+    {
+        const string gridName = "كشف حسابات المستخدمين للقراءة فقط";
+        const string username = "probe-supervisor-edited";
+        string originalPassword = "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+        string newPassword = "BbY456" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+        string founderName = vm.Username;
+        await ProbeAccountCreateReviewAsync(presenter, vm, db, originalPassword);
+        var accounts = vm.Accounts;
+        var original = accounts.Rows.Single();
+        Require(original.Username == username && original.Role == UserRole.Supervisor && original.Revision == 1,
+            "account password canonical created target");
+        await vm.LogoutAsync();
+        Require(await vm.LoginAsync(username, originalPassword) && vm.ActiveRole == UserRole.Supervisor,
+            "account password original credentials authenticate");
+        string priorNonce = backend.LastIssued!.SessionNonce;
+        await vm.LogoutAsync();
+        Require(await services.ResolveSessionAsync(priorNonce) is null,
+            "account password prior supervisor session logged out");
+        Require(await vm.LoginAsync(founderName, founderPassword) &&
+            vm.ActiveRole == UserRole.GeneralAdministration, "account password founder reauthenticated");
+        await RecordProbeOperatorActionAsync(vm, "account password catalogue");
+        vm.NavigateCommand.Execute(NativeScreen.Accounts);
+        await WaitForAsync(() => accounts.IsDataConnected && !accounts.IsLoading &&
+            FindNamedGrid(presenter, gridName) is { IsLoaded: true, IsVisible: true });
+        var founder = accounts.Rows.Single(r => r.Username == founderName);
+        Require(!accounts.ChangePasswordCommand.CanExecute(founder),
+            "account password founder self modification denied");
+        EnterText(presenter, "بحث حسابات المستخدمين", username);
+        ExecuteBoundButton(presenter, accounts.SearchCommand);
+        await WaitForAsync(() => accounts.IsDataConnected && !accounts.IsLoading && accounts.Rows.Count == 1);
+        var row = accounts.Rows.Single();
+        Require(row.UserId == original.UserId && row.Revision == 1 && row.CanModify &&
+            !accounts.ChangePasswordCommand.CanExecute(original),
+            "account password stale row rejected");
+
+        async Task<(string Hash, string Salt, string Identity)> ReadCredentialAsync()
+        {
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT CredentialHash,PasswordSalt,
+                    UserId || '|' || LinkedPersonId || '|' || Username || '|' || NormalizedUsername ||
+                    '|' || Role || '|' || ActiveFlag || '|' || CreatedByUserId ||
+                    '|' || CreatedByDisplaySnapshot || '|' || CreatedAtUtc
+                FROM Users WHERE UserId=$id;
+                """;
+            command.Parameters.AddWithValue("$id", row.UserId);
+            using var reader = await command.ExecuteReaderAsync();
+            Require(await reader.ReadAsync(), "account password durable target exists");
+            return (reader.GetString(0), reader.GetString(1), reader.GetString(2));
+        }
+
+        var before = await ReadCredentialAsync();
+        long users = await CountAsync(db, "SELECT COUNT(*) FROM Users;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long history = await CountAsync(db, "SELECT COUNT(*) FROM UserRoleHistory;");
+        var grid = FindNamedGrid(presenter, gridName)!;
+        grid.ScrollIntoView(row, grid.Columns.Last());
+        grid.UpdateLayout();
+        await WaitForAsync(() => FindVisible<Button>(grid, b =>
+            ReferenceEquals(b.Command, accounts.ChangePasswordCommand) && ReferenceEquals(b.CommandParameter, row)) is not null);
+        ExecuteBoundButton(grid, accounts.ChangePasswordCommand);
+        var review = accounts.Lifecycle;
+        await WaitForAsync(() => review.IsOpen &&
+            FindVisible<NativeAccountLifecycleView>(presenter, _ => true) is not null);
+        Require(review.Action == NativeAccountAction.ChangePassword && review.NeedsPassword &&
+            !review.NeedsReason && !review.CanConfirm && ReferenceEquals(review.Row, row),
+            "account password real row action and explicit preview required");
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await WaitForAsync(() => review.CanConfirm &&
+            FindVisible<PasswordBox>(presenter, b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == "كلمة المرور الجديدة") is not null);
+        Require(review.Prepared is { } intent && ReferenceEquals(intent.Row, row) &&
+            intent.Action == NativeAccountAction.ChangePassword && intent.Reason == "",
+            "account password exact reviewed identity and revision");
+        var password = FindVisible<PasswordBox>(presenter, b =>
+            System.Windows.Automation.AutomationProperties.GetName(b) == "كلمة المرور الجديدة")!;
+        var confirmation = FindVisible<PasswordBox>(presenter, b =>
+            System.Windows.Automation.AutomationProperties.GetName(b) == "تأكيد كلمة المرور الجديدة")!;
+        var submit = FindVisible<Button>(presenter, b => Equals(b.Content, review.ConfirmLabel));
+        Require(submit is { IsEnabled: true }, "account password actual WPF confirm");
+        password.Password = newPassword;
+        confirmation.Password = newPassword + "X";
+        submit!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+        await WaitForAsync(() => !review.IsBusy && password.Password.Length == 0 && confirmation.Password.Length == 0);
+        Require(review.Receipt is null && review.CanConfirm && !string.IsNullOrWhiteSpace(review.Error) &&
+            await ReadCredentialAsync() == before &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            "account password mismatch denies rotation without writes");
+        password.Password = confirmation.Password = newPassword;
+        submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+        await WaitForAsync(() => !review.IsBusy && review.Receipt is not null);
+        Require(review.Receipt is { } receipt && receipt.UserId == row.UserId && receipt.Active &&
+            receipt.Revision == row.Revision + 1 && !review.CanConfirm && !review.HasUnverifiedCommit &&
+            review.Prepared is null && password.Password.Length == 0 && confirmation.Password.Length == 0,
+            "account password verified receipt and cleared secrets");
+        submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+        var after = await ReadCredentialAsync();
+        Require(after.Hash != before.Hash && after.Salt != before.Salt && after.Identity == before.Identity,
+            "account password credential hash and salt rotate without identity change");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Users;") == users &&
+            await CountAsync(db, "SELECT COUNT(*) FROM UserRoleHistory;") == history &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ChangeUserPassword';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_PASSWORD_CHANGE';") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 3 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0 &&
+            await services.ResolveSessionAsync(priorNonce) is null,
+            "account password exactly one rotation audit receipt and prior session remains revoked");
+        ExecuteBoundButton(presenter, accounts.CloseLifecycleCommand);
+        await WaitForAsync(() => !review.IsOpen && accounts.IsDataConnected && !accounts.IsLoading &&
+            accounts.Rows.Count == 1 && accounts.Rows.Single().Revision == 2);
+        var refreshed = accounts.Rows.Single();
+        Require(refreshed.UserId == row.UserId && refreshed.PersonId == row.PersonId &&
+            refreshed.Role == row.Role && refreshed.Active && refreshed.CanModify &&
+            !accounts.ChangePasswordCommand.CanExecute(row) && review.Receipt is null,
+            "account password refreshed grid rejects old revision and clears review");
+        await vm.LogoutAsync();
+        Require(!await vm.LoginAsync(username, originalPassword) && !vm.IsAuthenticated &&
+            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
+            "account password old credentials denied after rotation");
+        Require(await vm.LoginAsync(username, newPassword) && vm.ActiveRole == UserRole.Supervisor &&
+            !vm.NavigateCommand.CanExecute(NativeScreen.Accounts),
+            "account password new credentials authenticate with unchanged role");
+        string newNonce = backend.LastIssued!.SessionNonce;
+        await vm.LogoutAsync();
+        Require(!vm.IsAuthenticated && !accounts.IsDataConnected && accounts.Rows.Count == 0 &&
+            !review.IsOpen && review.Prepared is null && review.Receipt is null &&
+            await services.ResolveSessionAsync(newNonce) is null &&
+            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
+            "account password final logout durable and review scrubbed");
+        Console.WriteLine("NATIVE ACCOUNT PASSWORD ACCEPTANCE PASS");
     }
 
     private static async Task ProbeAccountRolesAsync(ContentControl presenter, NativeShellViewModel vm,
