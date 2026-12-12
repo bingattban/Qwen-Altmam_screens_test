@@ -635,6 +635,24 @@ def check(files: dict[str, str]) -> list[str]:
         "await ProbeAccountCreateReviewAsync(presenter, bulkVm, db);",
         "await RunBulkAsync(app, accountReviewOnly: true, accountCommit: true);",
         "await ProbeAccountCreateReviewAsync(presenter, bulkVm, db, accountPassword);",
+        "await RunBulkAsync(app, accountRolesOnly: true);",
+        "await ProbeAccountRolesAsync(presenter, bulkVm, db, services, backend);",
+        "account roles exact permitted role choices",
+        "account roles rejects ordinary-admin elevation in native review",
+        "account roles canonical service denies escalation without writes",
+        "account roles verified native creation receipt and cleared passwords",
+        "account roles real ordinary-admin login",
+        "account roles ordinary admin cannot discover founder or own account",
+        "account roles founder search remains hidden",
+        "account roles ordinary catalogue exposes only created supervisor",
+        "account roles durable supervisor attribution",
+        "account roles durable ordinary-admin attribution",
+        "account roles exactly two account commits and no attendance mutation",
+        "account roles durable logout and account state scrub",
+        "account roles created supervisor cannot manage users",
+        "account roles three canonical logouts",
+        "NATIVE ORDINARY ADMIN ACCOUNT ACCEPTANCE PASS",
+        "NATIVE ACCOUNT ROLES PROBE PASS: constrained creation and durable logout",
         "account commit fresh explicit review",
         "account commit actual confirm button",
         "account commit mismatched password rejected without writes",
@@ -1321,7 +1339,7 @@ def check(files: dict[str, str]) -> list[str]:
             return ""
         return native.split(opening, 1)[1].split("\n            }\n            elseif (", 1)[0].split("\n            }\n            else {", 1)[0]
     # Matrix completeness is a packaging prerequisite, not an optional fast path.
-    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit]"
+    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles]"
     if native.count(matrix_shape) != 1 or re.search(r"(?m)^\s*(?:include|exclude|max-parallel):", native):
         problems.append("All native scenarios must run on both architectures without exclusions")
     if "      fail-fast: false" not in native or "    timeout-minutes: 30" not in native:
@@ -1333,6 +1351,7 @@ def check(files: dict[str, str]) -> list[str]:
         ("site-commits", "--site-commits", 720000, ("$output.Contains('NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout')", "$output.Contains('NATIVE SITE RENAME RETIREMENT COMMIT ACCEPTANCE PASS')", "$output.Contains('NATIVE ROSTER LAYOUT REVIEW ACCEPTANCE PASS')")),
         ("roster-commits", "--roster-commits", 720000, ("$output.Contains('NATIVE ROSTER COMMITS PROBE PASS: independent encrypted roster layout and durable logout')", "$output.Contains('NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS')")),
         ("populated-roster-commits", "--populated-roster-commits", 720000, ("$output.Contains('NATIVE POPULATED ROSTER PROBE PASS: preserved values and durable logout')", "$output.Contains('NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS')", "$output.Contains('NATIVE POPULATED ROSTER VALUES ACCEPTANCE PASS')")),
+        ("account-roles", "--account-roles", 720000, ("$output.Contains('NATIVE ACCOUNT ROLES PROBE PASS: constrained creation and durable logout')", "$output.Contains('NATIVE ORDINARY ADMIN ACCOUNT ACCEPTANCE PASS')")),
         ("account-commit", "--account-commit", 720000, ("$output.Contains('NATIVE ACCOUNT COMMIT PROBE PASS: real credentials role denial and durable logout')", "$output.Contains('NATIVE ACCOUNT CREATE COMMIT ACCEPTANCE PASS')")),
         ("account-review", "--account-review", 720000, ("$output.Contains('NATIVE ACCOUNT REVIEW PROBE PASS: founder protection and durable logout')", "$output.Contains('NATIVE ACCOUNT CREATE REVIEW ACCEPTANCE PASS')")),
         ("roster-export-cancel", "--roster-export-cancel", 720000, ("$output.Contains('NATIVE ROSTER EXPORT CANCEL PROBE PASS: rollback no-clobber and durable logout')", "$output.Contains('NATIVE ROSTER EXPORT CANCEL ROLLBACK ACCEPTANCE PASS')")),
@@ -1391,7 +1410,7 @@ def check(files: dict[str, str]) -> list[str]:
             problems.append("Missing mandatory isolated storage evidence: " + token)
     for token in (
         "  native-acceptance:\n",
-        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit]",
+        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles]",
         "NATIVE_SCENARIO: ${{ matrix.scenario }}",
         "runtime: [win-x86, win-x64]",
         "if ($env:NATIVE_SCENARIO -eq 'primary') {",
@@ -1978,6 +1997,27 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeAccountCreateReviewAsync(presenter, bulkVm, db);"),
         ("windows_probe", "await RunBulkAsync(app, accountReviewOnly: true, accountCommit: true);"),
         ("windows_probe", "await ProbeAccountCreateReviewAsync(presenter, bulkVm, db, accountPassword);"),
+        ("windows_probe", "await RunBulkAsync(app, accountRolesOnly: true);"),
+        ("windows_probe", "await ProbeAccountRolesAsync(presenter, bulkVm, db, services, backend);"),
+        ("windows_probe", "account roles exact permitted role choices"),
+        ("windows_probe", "account roles rejects ordinary-admin elevation in native review"),
+        ("windows_probe", "account roles canonical service denies escalation without writes"),
+        ("windows_probe", "account roles verified native creation receipt and cleared passwords"),
+        ("windows_probe", "account roles real ordinary-admin login"),
+        ("windows_probe", "account roles ordinary admin cannot discover founder or own account"),
+        ("windows_probe", "account roles founder search remains hidden"),
+        ("windows_probe", "account roles ordinary catalogue exposes only created supervisor"),
+        ("windows_probe", "account roles durable supervisor attribution"),
+        ("windows_probe", "account roles durable ordinary-admin attribution"),
+        ("windows_probe", "account roles exactly two account commits and no attendance mutation"),
+        ("windows_probe", "account roles durable logout and account state scrub"),
+        ("windows_probe", "account roles created supervisor cannot manage users"),
+        ("windows_probe", "account roles three canonical logouts"),
+        ("windows_probe", "NATIVE ORDINARY ADMIN ACCOUNT ACCEPTANCE PASS"),
+        ("windows_probe", "NATIVE ACCOUNT ROLES PROBE PASS: constrained creation and durable logout"),
+        ("release", "-ArgumentList '--account-roles'"),
+        ("release", "NATIVE ORDINARY ADMIN ACCOUNT ACCEPTANCE PASS"),
+        ("release", "NATIVE ACCOUNT ROLES PROBE PASS: constrained creation and durable logout"),
         ("windows_probe", "account commit fresh explicit review"),
         ("windows_probe", "account commit actual confirm button"),
         ("windows_probe", "account commit mismatched password rejected without writes"),
@@ -2547,7 +2587,7 @@ if __name__ == "__main__":
         ("windows_probe", "if (actual != check.Expected)"),
         ("windows_probe", "matched = false;"),
         ("windows_probe", "return matched;"),
-        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit]"),
+        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles]"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-group') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'mixed-audited') {"),
@@ -3112,7 +3152,7 @@ if __name__ == "__main__":
         assert check(changed), "Package failure bypass not rejected: " + before
     # Removing a single independent leg or allowing a matrix exclusion must fail.
     for before, after in (
-        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
+        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
         ("elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {", "elseif ($env:NATIVE_SCENARIO -eq 'not-required') {"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 55"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging."),
