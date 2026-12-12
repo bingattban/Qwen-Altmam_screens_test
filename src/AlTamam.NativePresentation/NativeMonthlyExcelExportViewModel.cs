@@ -226,6 +226,9 @@ public sealed class NativeMonthlyExcelExportViewModel : INotifyPropertyChanged
         }
         try
         {
+            // A stop accepted while publishing the initial UI state must not
+            // enter the writer at all, even if a backend ignores a pre-canceled token.
+            linked.Token.ThrowIfCancellationRequested();
             // Exactly one user-initiated write. The original service controls
             // the validated local directory, atomic .part commit, names and
             // cleanup after interruption. We do not auto-retry failures.
