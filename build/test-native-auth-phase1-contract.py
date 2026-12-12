@@ -637,6 +637,24 @@ def check(files: dict[str, str]) -> list[str]:
         "await ProbeAccountCreateReviewAsync(presenter, bulkVm, db, accountPassword);",
         "await RunBulkAsync(app, accountRolesOnly: true);",
         "await ProbeAccountRolesAsync(presenter, bulkVm, db, services, backend);",
+        "await RunBulkAsync(app, accountPasswordOnly: true);",
+        "await ProbeAccountPasswordAsync(presenter, bulkVm, db, services, backend, secret);",
+        "account password original credentials authenticate",
+        "account password founder self modification denied",
+        "account password stale row rejected",
+        "account password real row action and explicit preview required",
+        "account password exact reviewed identity and revision",
+        "account password actual WPF confirm",
+        "account password mismatch denies rotation without writes",
+        "account password verified receipt and cleared secrets",
+        "account password credential hash and salt rotate without identity change",
+        "account password exactly one rotation audit receipt and prior session remains revoked",
+        "account password refreshed grid rejects old revision and clears review",
+        "account password old credentials denied after rotation",
+        "account password new credentials authenticate with unchanged role",
+        "account password final logout durable and review scrubbed",
+        "NATIVE ACCOUNT PASSWORD ACCEPTANCE PASS",
+        "NATIVE ACCOUNT PASSWORD PROBE PASS: credential rotation and identity preservation",
         "account roles exact permitted role choices",
         "account roles rejects ordinary-admin elevation in native review",
         "account roles canonical service denies escalation without writes",
@@ -1339,7 +1357,7 @@ def check(files: dict[str, str]) -> list[str]:
             return ""
         return native.split(opening, 1)[1].split("\n            }\n            elseif (", 1)[0].split("\n            }\n            else {", 1)[0]
     # Matrix completeness is a packaging prerequisite, not an optional fast path.
-    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles]"
+    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles, account-password]"
     if native.count(matrix_shape) != 1 or re.search(r"(?m)^\s*(?:include|exclude|max-parallel):", native):
         problems.append("All native scenarios must run on both architectures without exclusions")
     if "      fail-fast: false" not in native or "    timeout-minutes: 30" not in native:
@@ -1351,6 +1369,7 @@ def check(files: dict[str, str]) -> list[str]:
         ("site-commits", "--site-commits", 720000, ("$output.Contains('NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout')", "$output.Contains('NATIVE SITE RENAME RETIREMENT COMMIT ACCEPTANCE PASS')", "$output.Contains('NATIVE ROSTER LAYOUT REVIEW ACCEPTANCE PASS')")),
         ("roster-commits", "--roster-commits", 720000, ("$output.Contains('NATIVE ROSTER COMMITS PROBE PASS: independent encrypted roster layout and durable logout')", "$output.Contains('NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS')")),
         ("populated-roster-commits", "--populated-roster-commits", 720000, ("$output.Contains('NATIVE POPULATED ROSTER PROBE PASS: preserved values and durable logout')", "$output.Contains('NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS')", "$output.Contains('NATIVE POPULATED ROSTER VALUES ACCEPTANCE PASS')")),
+        ("account-password", "--account-password", 720000, ("$output.Contains('NATIVE ACCOUNT PASSWORD PROBE PASS: credential rotation and identity preservation')", "$output.Contains('NATIVE ACCOUNT PASSWORD ACCEPTANCE PASS')")),
         ("account-roles", "--account-roles", 720000, ("$output.Contains('NATIVE ACCOUNT ROLES PROBE PASS: constrained creation and durable logout')", "$output.Contains('NATIVE ORDINARY ADMIN ACCOUNT ACCEPTANCE PASS')")),
         ("account-commit", "--account-commit", 720000, ("$output.Contains('NATIVE ACCOUNT COMMIT PROBE PASS: real credentials role denial and durable logout')", "$output.Contains('NATIVE ACCOUNT CREATE COMMIT ACCEPTANCE PASS')")),
         ("account-review", "--account-review", 720000, ("$output.Contains('NATIVE ACCOUNT REVIEW PROBE PASS: founder protection and durable logout')", "$output.Contains('NATIVE ACCOUNT CREATE REVIEW ACCEPTANCE PASS')")),
@@ -1410,7 +1429,7 @@ def check(files: dict[str, str]) -> list[str]:
             problems.append("Missing mandatory isolated storage evidence: " + token)
     for token in (
         "  native-acceptance:\n",
-        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles]",
+        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles, account-password]",
         "NATIVE_SCENARIO: ${{ matrix.scenario }}",
         "runtime: [win-x86, win-x64]",
         "if ($env:NATIVE_SCENARIO -eq 'primary') {",
@@ -1999,6 +2018,27 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeAccountCreateReviewAsync(presenter, bulkVm, db, accountPassword);"),
         ("windows_probe", "await RunBulkAsync(app, accountRolesOnly: true);"),
         ("windows_probe", "await ProbeAccountRolesAsync(presenter, bulkVm, db, services, backend);"),
+        ("windows_probe", "await RunBulkAsync(app, accountPasswordOnly: true);"),
+        ("windows_probe", "await ProbeAccountPasswordAsync(presenter, bulkVm, db, services, backend, secret);"),
+        ("windows_probe", "account password original credentials authenticate"),
+        ("windows_probe", "account password founder self modification denied"),
+        ("windows_probe", "account password stale row rejected"),
+        ("windows_probe", "account password real row action and explicit preview required"),
+        ("windows_probe", "account password exact reviewed identity and revision"),
+        ("windows_probe", "account password actual WPF confirm"),
+        ("windows_probe", "account password mismatch denies rotation without writes"),
+        ("windows_probe", "account password verified receipt and cleared secrets"),
+        ("windows_probe", "account password credential hash and salt rotate without identity change"),
+        ("windows_probe", "account password exactly one rotation audit receipt and prior session remains revoked"),
+        ("windows_probe", "account password refreshed grid rejects old revision and clears review"),
+        ("windows_probe", "account password old credentials denied after rotation"),
+        ("windows_probe", "account password new credentials authenticate with unchanged role"),
+        ("windows_probe", "account password final logout durable and review scrubbed"),
+        ("windows_probe", "NATIVE ACCOUNT PASSWORD ACCEPTANCE PASS"),
+        ("windows_probe", "NATIVE ACCOUNT PASSWORD PROBE PASS: credential rotation and identity preservation"),
+        ("release", "-ArgumentList '--account-password'"),
+        ("release", "NATIVE ACCOUNT PASSWORD ACCEPTANCE PASS"),
+        ("release", "NATIVE ACCOUNT PASSWORD PROBE PASS: credential rotation and identity preservation"),
         ("windows_probe", "account roles exact permitted role choices"),
         ("windows_probe", "account roles rejects ordinary-admin elevation in native review"),
         ("windows_probe", "account roles canonical service denies escalation without writes"),
@@ -2587,7 +2627,7 @@ if __name__ == "__main__":
         ("windows_probe", "if (actual != check.Expected)"),
         ("windows_probe", "matched = false;"),
         ("windows_probe", "return matched;"),
-        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles]"),
+        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles, account-password]"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-group') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'mixed-audited') {"),
@@ -3152,7 +3192,7 @@ if __name__ == "__main__":
         assert check(changed), "Package failure bypass not rejected: " + before
     # Removing a single independent leg or allowing a matrix exclusion must fail.
     for before, after in (
-        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
+        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles, account-password]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles, account-password]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
         ("elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {", "elseif ($env:NATIVE_SCENARIO -eq 'not-required') {"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 55"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging."),
