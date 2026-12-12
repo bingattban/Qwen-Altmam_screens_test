@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, siteCommitsOnly: true);
                     Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--account-commit" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, accountReviewOnly: true, accountCommit: true);
+                    Console.WriteLine("NATIVE ACCOUNT COMMIT PROBE PASS: real credentials role denial and durable logout");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--account-review" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, accountReviewOnly: true);
@@ -1785,7 +1790,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false, bool rosterExportCancel = false, bool accountReviewOnly = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false, bool rosterExportCancel = false, bool accountReviewOnly = false, bool accountCommit = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1853,7 +1858,12 @@ internal static class Program
                     "three real fixture persons");
                 if (accountReviewOnly)
                 {
-                    await ProbeAccountCreateReviewAsync(presenter, bulkVm, db);
+                    string? accountPassword = accountCommit
+                        ? "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12)) : null;
+                    if (accountCommit)
+                        await ProbeAccountCreateReviewAsync(presenter, bulkVm, db, accountPassword);
+                    else
+                        await ProbeAccountCreateReviewAsync(presenter, bulkVm, db);
                     await bulkVm.LogoutAsync();
                     Require(!bulkVm.IsAuthenticated && !bulkVm.Accounts.IsDataConnected &&
                         bulkVm.Accounts.Rows.Count == 0 && !bulkVm.Accounts.Create.IsOpen &&
@@ -1863,6 +1873,21 @@ internal static class Program
                         await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
                         await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
                         "account review durable logout scrubs identities");
+                    if (accountCommit)
+                    {
+                        Require(await bulkVm.LoginAsync("probe-supervisor-edited", accountPassword!) &&
+                            bulkVm.ActiveRole == UserRole.Supervisor && !bulkVm.CanManageAccounts &&
+                            !bulkVm.NavigateCommand.CanExecute(NativeScreen.Accounts) &&
+                            !bulkVm.Accounts.CanRead && bulkVm.Accounts.Rows.Count == 0,
+                            "account commit real supervisor credentials and user-management denial");
+                        await bulkVm.LogoutAsync();
+                        Require(!bulkVm.IsAuthenticated &&
+                            await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+                            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 2,
+                            "account commit supervisor durable logout");
+                        Console.WriteLine("NATIVE ACCOUNT CREATE COMMIT ACCEPTANCE PASS");
+                    }
                     return;
                 }
                 await RecordProbeOperatorActionAsync(bulkVm, "bulk initial selection");
@@ -2734,7 +2759,7 @@ internal static class Program
     }
 
     private static async Task ProbeAccountCreateReviewAsync(ContentControl presenter, NativeShellViewModel vm,
-        AlTamamDbContext db)
+        AlTamamDbContext db, string? creationPassword = null)
     {
         await RecordProbeOperatorActionAsync(vm, "account review");
         long users = await CountAsync(db, "SELECT COUNT(*) FROM Users;");
@@ -2803,6 +2828,84 @@ internal static class Program
         username.SetCurrentValue(TextBox.TextProperty, "probe-supervisor-edited");
         username.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
         Require(!create.HasPreview && !create.CanConfirm, "account review changed metadata revokes approval");
+        if (creationPassword is not null)
+        {
+            await RecordProbeOperatorActionAsync(vm, "account commit reviewed creation");
+            ExecuteBoundButton(presenter, create.PreviewCommand);
+            await WaitForAsync(() => create.CanConfirm &&
+                FindVisible<PasswordBox>(presenter, b =>
+                    System.Windows.Automation.AutomationProperties.GetName(b) == "كلمة مرور الحساب الجديد") is not null);
+            Require(create.Prepared is { } && create.Prepared.Username == "probe-supervisor-edited",
+                "account commit fresh explicit review");
+            var password = FindVisible<PasswordBox>(presenter, b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == "كلمة مرور الحساب الجديد")!;
+            var confirmation = FindVisible<PasswordBox>(presenter, b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == "تأكيد كلمة مرور الحساب الجديد")!;
+            var submit = FindVisible<Button>(presenter, b => Equals(b.Content, create.ConfirmLabel));
+            Require(submit is { IsEnabled: true }, "account commit actual confirm button");
+            password.Password = creationPassword;
+            confirmation.Password = creationPassword + "X";
+            submit!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+            await WaitForAsync(() => !create.IsBusy && password.Password.Length == 0 && confirmation.Password.Length == 0);
+            Require(create.Receipt is null && create.CanConfirm && !string.IsNullOrWhiteSpace(create.Error) &&
+                await CountAsync(db, "SELECT COUNT(*) FROM Users;") == users &&
+                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+                "account commit mismatched password rejected without writes");
+            password.Password = creationPassword;
+            confirmation.Password = creationPassword;
+            submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+            await WaitForAsync(() => !create.IsBusy && create.Receipt is not null);
+            var receipt = create.Receipt!;
+            Require(receipt.Username == "probe-supervisor-edited" && receipt.PersonId == person.PersonId &&
+                receipt.Role == UserRole.Supervisor && receipt.UserId != founder.UserId &&
+                !create.CanConfirm && !create.HasUnverifiedCommit && create.Prepared is null &&
+                password.Password.Length == 0 && confirmation.Password.Length == 0,
+                "account commit verified receipt and password controls scrubbed");
+            // A second routed click is not permission to create another account.
+            submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+            using (var connection = db.CreateOpenConnection())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = """
+                    SELECT COUNT(*) FROM Users
+                    WHERE UserId=$id AND LinkedPersonId=$person AND Username=$name AND Role=$role
+                      AND CreatedByUserId=$creator AND ActiveFlag=1 AND RowVersion=1
+                      AND length(CredentialHash)>0 AND length(PasswordSalt)>0;
+                    """;
+                command.Parameters.AddWithValue("$id", receipt.UserId);
+                command.Parameters.AddWithValue("$person", person.PersonId);
+                command.Parameters.AddWithValue("$name", receipt.Username);
+                command.Parameters.AddWithValue("$role", (int)UserRole.Supervisor);
+                command.Parameters.AddWithValue("$creator", founder.UserId);
+                Require(Convert.ToInt64(await command.ExecuteScalarAsync()) == 1,
+                    "account commit independent durable user identity");
+                command.CommandText = "SELECT COUNT(*) FROM UserRoleHistory WHERE UserId=$id AND OldRole IS NULL AND NewRole=$role AND ChangedByUserId=$creator;";
+                Require(Convert.ToInt64(await command.ExecuteScalarAsync()) == 1,
+                    "account commit immutable role history");
+            }
+            Require(await CountAsync(db, "SELECT COUNT(*) FROM Users;") == users + 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_CREATE';") == 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='CreateUserAccount';") == 1 &&
+                await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == persons &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0,
+                "account commit exactly one audit receipt and no roster mutation");
+            ExecuteBoundButton(presenter, accounts.CloseCreateCommand);
+            await WaitForAsync(() => !create.IsOpen && accounts.IsDataConnected && !accounts.IsLoading);
+            EnterText(presenter, "بحث حسابات المستخدمين", receipt.Username);
+            ExecuteBoundButton(presenter, accounts.SearchCommand);
+            await WaitForAsync(() => accounts.IsDataConnected && !accounts.IsLoading && accounts.Rows.Count == 1);
+            var created = accounts.Rows.Single();
+            Require(created.UserId == receipt.UserId && created.PersonId == person.PersonId &&
+                created.ServiceNumberA == "923451" && created.Role == UserRole.Supervisor &&
+                created.Active && created.CanModify && created.Revision == 1 &&
+                ReferenceEquals(grid.Items[0], created) && create.Receipt is null && create.People.Count == 0,
+                "account commit canonical refreshed grid and scrubbed review");
+            Console.WriteLine("NATIVE ACCOUNT CREATE REVIEW ACCEPTANCE PASS");
+            return;
+        }
         ExecuteBoundButton(presenter, accounts.CloseCreateCommand);
         await WaitForAsync(() => !create.IsOpen);
         Require(create.Prepared is null && create.Receipt is null && create.People.Count == 0 &&
