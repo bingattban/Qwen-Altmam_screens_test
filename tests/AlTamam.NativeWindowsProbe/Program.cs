@@ -47,6 +47,11 @@ internal static class Program
                     await RunBulkAsync(app, siteCommitsOnly: true);
                     Console.WriteLine("NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout");
                 }
+                else if (startup.Args.SequenceEqual(new[] { "--account-review" }, StringComparer.Ordinal))
+                {
+                    await RunBulkAsync(app, accountReviewOnly: true);
+                    Console.WriteLine("NATIVE ACCOUNT REVIEW PROBE PASS: founder protection and durable logout");
+                }
                 else if (startup.Args.SequenceEqual(new[] { "--roster-export-cancel" }, StringComparer.Ordinal))
                 {
                     await RunBulkAsync(app, rosterExportRoute: true, rosterExportCancel: true);
@@ -1780,7 +1785,7 @@ internal static class Program
         finally { Directory.Delete(folder, recursive: true); }
     }
 
-    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false, bool rosterExportCancel = false)
+    private static async Task RunBulkAsync(System.Windows.Application app, bool movementsOnly = false, bool combined = false, bool archiveRolesOnly = false, bool externalBatchOnly = false, bool siteCommitsOnly = false, bool rosterCommitsOnly = false, bool populatedRoster = false, bool importPreviewOnly = false, bool importCommit = false, bool importIssuesExport = false, bool rosterExportRoute = false, bool rosterExportCancel = false, bool accountReviewOnly = false)
     {
         foreach (string dictionary in new[] { "Themes/Light.xaml", "Themes/Controls.xaml", "Views/NativeSectionTemplates.xaml" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -1846,6 +1851,20 @@ internal static class Program
                         ("SELECT COUNT(*) FROM Persons;", 3),
                         ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_CREATE';", 3)),
                     "three real fixture persons");
+                if (accountReviewOnly)
+                {
+                    await ProbeAccountCreateReviewAsync(presenter, bulkVm, db);
+                    await bulkVm.LogoutAsync();
+                    Require(!bulkVm.IsAuthenticated && !bulkVm.Accounts.IsDataConnected &&
+                        bulkVm.Accounts.Rows.Count == 0 && !bulkVm.Accounts.Create.IsOpen &&
+                        bulkVm.Accounts.Create.People.Count == 0 && bulkVm.Accounts.Create.Prepared is null &&
+                        !bulkVm.NavigateCommand.CanExecute(NativeScreen.Accounts) &&
+                        await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        "account review durable logout scrubs identities");
+                    return;
+                }
                 await RecordProbeOperatorActionAsync(bulkVm, "bulk initial selection");
                 Require(bulkVm.NavigateCommand.CanExecute(NativeScreen.DailyAttendance), "bulk daily navigation authorized");
                 bulkVm.NavigateCommand.Execute(NativeScreen.DailyAttendance);
@@ -2712,6 +2731,87 @@ internal static class Program
             }
         }
         finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static async Task ProbeAccountCreateReviewAsync(ContentControl presenter, NativeShellViewModel vm,
+        AlTamamDbContext db)
+    {
+        await RecordProbeOperatorActionAsync(vm, "account review");
+        long users = await CountAsync(db, "SELECT COUNT(*) FROM Users;");
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long persons = await CountAsync(db, "SELECT COUNT(*) FROM Persons;");
+        Require(users == 1 && persons == 3, "account review canonical fixture");
+        var accounts = vm.Accounts;
+        const string gridName = "كشف حسابات المستخدمين للقراءة فقط";
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.Accounts), "account review founder navigation");
+        vm.NavigateCommand.Execute(NativeScreen.Accounts);
+        await WaitForAsync(() => accounts.IsDataConnected && !accounts.IsLoading &&
+            FindNamedGrid(presenter, gridName) is { IsLoaded: true, IsVisible: true });
+        var grid = FindNamedGrid(presenter, gridName)!;
+        RequireGrid(grid, new[] { "الرقم", "اسم المستخدم", "الاسم", "الرقم (ع)", "الصلاحية", "الحالة",
+            "صلاحية الإدارة", "أنشئ بواسطة", "تاريخ الإنشاء UTC", "إدارة الحساب" }, 10, 1);
+        var founder = accounts.Rows.Single();
+        Require(grid.FlowDirection == FlowDirection.RightToLeft && founder.Username == vm.Username &&
+            founder.Role == UserRole.GeneralAdministration && founder.PersonId is null && !founder.CanModify &&
+            !accounts.ChangePasswordCommand.CanExecute(founder) && !accounts.DeactivateCommand.CanExecute(founder) &&
+            !accounts.ReactivateCommand.CanExecute(founder), "account review protects founder identity");
+        EnterText(presenter, "بحث حسابات المستخدمين", "no-such-probe-user-923451");
+        ExecuteBoundButton(presenter, accounts.SearchCommand);
+        await WaitForAsync(() => accounts.IsDataConnected && !accounts.IsLoading);
+        Require(accounts.Total == 0 && accounts.Rows.Count == 0 && grid.Items.Count == 0 &&
+            !accounts.DeactivateCommand.CanExecute(founder), "account review empty search rejects stale row");
+        EnterText(presenter, "بحث حسابات المستخدمين", vm.Username);
+        ExecuteBoundButton(presenter, accounts.SearchCommand);
+        await WaitForAsync(() => accounts.IsDataConnected && !accounts.IsLoading && accounts.Rows.Count == 1);
+        Require(accounts.Rows.Single().UserId == founder.UserId && grid.Items.Count == 1,
+            "account review exact founder search");
+        ExecuteBoundButton(presenter, accounts.OpenCreateCommand);
+        var create = accounts.Create;
+        await WaitForAsync(() => create.IsOpen &&
+            FindVisible<NativeAccountCreateView>(presenter, _ => true) is not null);
+        Require(create.RoleChoices.Select(r => r.Value).SequenceEqual(new[] { UserRole.OrdinaryAdministration, UserRole.Supervisor }) &&
+            !create.CanConfirm && create.Receipt is null, "account review excludes founding role");
+        ExecuteBoundButton(presenter, create.PreviewCommand);
+        Require(!create.HasPreview && !create.CanConfirm, "account review incomplete intent denied");
+        EnterText(presenter, "بحث فرد نشط لإنشاء الحساب", "923451");
+        ExecuteBoundButton(presenter, create.SearchCommand);
+        await WaitForAsync(() => !create.IsSearching);
+        Require(create.People.Count == 1 && create.People.Single().ServiceNumberA == "923451",
+            "account review exact active person search");
+        var person = create.People.Single();
+        var picker = FindVisible<ComboBox>(presenter, box =>
+            System.Windows.Automation.AutomationProperties.GetName(box) == "اختر فردا نشطا");
+        Require(picker is { IsEnabled: true }, "account review bound person picker");
+        picker!.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedItemProperty, person);
+        picker.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedItemProperty)!.UpdateSource();
+        var role = FindVisible<ComboBox>(presenter, box =>
+            box.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)?.ParentBinding.Path.Path == "Role");
+        Require(role is { IsEnabled: true }, "account review bound role picker");
+        role!.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, UserRole.Supervisor);
+        role.GetBindingExpression(System.Windows.Controls.Primitives.Selector.SelectedValueProperty)!.UpdateSource();
+        var username = FindVisible<TextBox>(presenter, box =>
+            box.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "Username");
+        Require(username is { IsEnabled: true }, "account review bound username field");
+        username!.SetCurrentValue(TextBox.TextProperty, "probe-supervisor");
+        username.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        ExecuteBoundButton(presenter, create.PreviewCommand);
+        Require(create.HasPreview && create.CanConfirm && create.Prepared is { } intent &&
+            intent.Person.PersonId == person.PersonId && intent.Role == UserRole.Supervisor &&
+            intent.Username == "probe-supervisor" && create.Receipt is null,
+            "account review exact native creation intent");
+        username.SetCurrentValue(TextBox.TextProperty, "probe-supervisor-edited");
+        username.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        Require(!create.HasPreview && !create.CanConfirm, "account review changed metadata revokes approval");
+        ExecuteBoundButton(presenter, accounts.CloseCreateCommand);
+        await WaitForAsync(() => !create.IsOpen);
+        Require(create.Prepared is null && create.Receipt is null && create.People.Count == 0 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Users;") == users &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == persons,
+            "account review canceled without durable business writes");
+        Console.WriteLine("NATIVE ACCOUNT CREATE REVIEW ACCEPTANCE PASS");
     }
 
     private static async Task ProbeRosterExportCancelAsync(ContentControl presenter, NativeShellViewModel vm,

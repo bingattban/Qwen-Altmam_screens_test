@@ -631,6 +631,18 @@ def check(files: dict[str, str]) -> list[str]:
         "await RunBulkAsync(app, rosterExportRoute: true);",
         "await RunBulkAsync(app, rosterExportRoute: true, rosterExportCancel: true);",
         "await ProbeRosterExportCancelAsync(presenter, bulkVm, db, outputFolder);",
+        "await RunBulkAsync(app, accountReviewOnly: true);",
+        "await ProbeAccountCreateReviewAsync(presenter, bulkVm, db);",
+        "account review protects founder identity",
+        "account review empty search rejects stale row",
+        "account review excludes founding role",
+        "account review exact active person search",
+        "account review exact native creation intent",
+        "account review changed metadata revokes approval",
+        "account review canceled without durable business writes",
+        "account review durable logout scrubs identities",
+        "NATIVE ACCOUNT CREATE REVIEW ACCEPTANCE PASS",
+        "NATIVE ACCOUNT REVIEW PROBE PASS: founder protection and durable logout",
         "roster cancel native stop command revokes preview and denies false success",
         "stopObserved = true;",
         "NATIVE EXPORT STOP: observed=",
@@ -1295,7 +1307,7 @@ def check(files: dict[str, str]) -> list[str]:
             return ""
         return native.split(opening, 1)[1].split("\n            }\n            elseif (", 1)[0].split("\n            }\n            else {", 1)[0]
     # Matrix completeness is a packaging prerequisite, not an optional fast path.
-    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel]"
+    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review]"
     if native.count(matrix_shape) != 1 or re.search(r"(?m)^\s*(?:include|exclude|max-parallel):", native):
         problems.append("All native scenarios must run on both architectures without exclusions")
     if "      fail-fast: false" not in native or "    timeout-minutes: 30" not in native:
@@ -1307,6 +1319,7 @@ def check(files: dict[str, str]) -> list[str]:
         ("site-commits", "--site-commits", 720000, ("$output.Contains('NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout')", "$output.Contains('NATIVE SITE RENAME RETIREMENT COMMIT ACCEPTANCE PASS')", "$output.Contains('NATIVE ROSTER LAYOUT REVIEW ACCEPTANCE PASS')")),
         ("roster-commits", "--roster-commits", 720000, ("$output.Contains('NATIVE ROSTER COMMITS PROBE PASS: independent encrypted roster layout and durable logout')", "$output.Contains('NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS')")),
         ("populated-roster-commits", "--populated-roster-commits", 720000, ("$output.Contains('NATIVE POPULATED ROSTER PROBE PASS: preserved values and durable logout')", "$output.Contains('NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS')", "$output.Contains('NATIVE POPULATED ROSTER VALUES ACCEPTANCE PASS')")),
+        ("account-review", "--account-review", 720000, ("$output.Contains('NATIVE ACCOUNT REVIEW PROBE PASS: founder protection and durable logout')", "$output.Contains('NATIVE ACCOUNT CREATE REVIEW ACCEPTANCE PASS')")),
         ("roster-export-cancel", "--roster-export-cancel", 720000, ("$output.Contains('NATIVE ROSTER EXPORT CANCEL PROBE PASS: rollback no-clobber and durable logout')", "$output.Contains('NATIVE ROSTER EXPORT CANCEL ROLLBACK ACCEPTANCE PASS')")),
         ("roster-export-route", "--roster-export-route", 720000, ("$output.Contains('NATIVE ROSTER EXPORT ROUTE PROBE PASS: scoped workbook and durable logout')", "$output.Contains('NATIVE ROSTER EXPORT ROUTE ACCEPTANCE PASS')")),
         ("import-issues-export", "--import-issues-export", 720000, ("$output.Contains('NATIVE IMPORT ISSUES EXPORT PROBE PASS: saved evidence workbook and durable logout')", "$output.Contains('NATIVE EXCEL IMPORT COMMIT OUTCOME ACCEPTANCE PASS')", "$output.Contains('NATIVE IMPORT ISSUES XLSX ACCEPTANCE PASS')")),
@@ -1363,7 +1376,7 @@ def check(files: dict[str, str]) -> list[str]:
             problems.append("Missing mandatory isolated storage evidence: " + token)
     for token in (
         "  native-acceptance:\n",
-        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel]",
+        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review]",
         "NATIVE_SCENARIO: ${{ matrix.scenario }}",
         "runtime: [win-x86, win-x64]",
         "if ($env:NATIVE_SCENARIO -eq 'primary') {",
@@ -1946,6 +1959,21 @@ if __name__ == "__main__":
         ("windows_probe", "await RunBulkAsync(app, rosterExportRoute: true);"),
         ("windows_probe", "await RunBulkAsync(app, rosterExportRoute: true, rosterExportCancel: true);"),
         ("windows_probe", "await ProbeRosterExportCancelAsync(presenter, bulkVm, db, outputFolder);"),
+        ("windows_probe", "await RunBulkAsync(app, accountReviewOnly: true);"),
+        ("windows_probe", "await ProbeAccountCreateReviewAsync(presenter, bulkVm, db);"),
+        ("windows_probe", "account review protects founder identity"),
+        ("windows_probe", "account review empty search rejects stale row"),
+        ("windows_probe", "account review excludes founding role"),
+        ("windows_probe", "account review exact active person search"),
+        ("windows_probe", "account review exact native creation intent"),
+        ("windows_probe", "account review changed metadata revokes approval"),
+        ("windows_probe", "account review canceled without durable business writes"),
+        ("windows_probe", "account review durable logout scrubs identities"),
+        ("windows_probe", "NATIVE ACCOUNT CREATE REVIEW ACCEPTANCE PASS"),
+        ("windows_probe", "NATIVE ACCOUNT REVIEW PROBE PASS: founder protection and durable logout"),
+        ("release", "-ArgumentList '--account-review'"),
+        ("release", "NATIVE ACCOUNT CREATE REVIEW ACCEPTANCE PASS"),
+        ("release", "NATIVE ACCOUNT REVIEW PROBE PASS: founder protection and durable logout"),
         ("windows_probe", "roster cancel native stop command revokes preview and denies false success"),
         ("windows_probe", "stopObserved = true;"),
         ("windows_probe", "NATIVE EXPORT STOP: observed="),
@@ -2487,7 +2515,7 @@ if __name__ == "__main__":
         ("windows_probe", "if (actual != check.Expected)"),
         ("windows_probe", "matched = false;"),
         ("windows_probe", "return matched;"),
-        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel]"),
+        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review]"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-group') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'mixed-audited') {"),
@@ -3052,7 +3080,7 @@ if __name__ == "__main__":
         assert check(changed), "Package failure bypass not rejected: " + before
     # Removing a single independent leg or allowing a matrix exclusion must fail.
     for before, after in (
-        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
+        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
         ("elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {", "elseif ($env:NATIVE_SCENARIO -eq 'not-required') {"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 55"),
         ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging."),
