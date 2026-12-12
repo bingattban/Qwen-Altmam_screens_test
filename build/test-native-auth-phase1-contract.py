@@ -1405,7 +1405,6 @@ def check(files: dict[str, str]) -> list[str]:
     for token in (
         "$scenarios = @($env:NATIVE_SCENARIOS -split '\\+')",
         'foreach ($scenario in $scenarios) {',
-        '$env:NATIVE_SCENARIO = $scenario',
         '$probe = Join-Path $env:RUNNER_TEMP ("altamam-native-probe-" + [Guid]::NewGuid().ToString("N"))',
         'if ($LASTEXITCODE -ne 0) { throw \'Native WPF probe publish failed\' }',
         '$passedScenarios.Add($scenario)',
@@ -1417,6 +1416,14 @@ def check(files: dict[str, str]) -> list[str]:
     ):
         if native.count(token) != 1:
             problems.append("Native batch isolation or fail-closed evidence missing: " + token)
+    # Match the complete executable assignment, not a prefix: $scenarios[0]
+    # and $scenario + ... must never be accepted as the current case.
+    native_lines = [line.strip() for line in native.splitlines()]
+    scenario_assignment = "$env:NATIVE_SCENARIO = $scenario"
+    if native_lines.count(scenario_assignment) != 1:
+        problems.append("Native batch must assign the exact current scenario")
+    if len(re.findall(r"(?mi)^\s*\$env:NATIVE_SCENARIO\s*=", native)) != 1:
+        problems.append("Native batch scenario assignment must not be overridden")
     if "      fail-fast: false" not in native or "    timeout-minutes: 30" not in native:
         problems.append("Independent native scenarios require fail-fast false and bounded jobs")
     for scenario, argument, bound, markers in (
@@ -3285,6 +3292,9 @@ if __name__ == "__main__":
         ("crash-group+account-commit", "crash-group+account-review"),
         ("foreach ($scenario in $scenarios) {", "foreach ($scenario in @($scenarios[0])) {"),
         ("$env:NATIVE_SCENARIO = $scenario", "$env:NATIVE_SCENARIO = $scenarios[0]"),
+        ("$env:NATIVE_SCENARIO = $scenario", "$env:NATIVE_SCENARIO = $scenario + '-wrong'"),
+        ("$env:NATIVE_SCENARIO = $scenario", "# $env:NATIVE_SCENARIO = $scenario"),
+        ("$env:NATIVE_SCENARIO = $scenario", "$env:NATIVE_SCENARIO = $scenario\n          $env:NATIVE_SCENARIO = $scenarios[0]"),
         ("$passedScenarios.Add($scenario)", "# missing pass evidence"),
         ("$failedScenarios.Add($scenario)", "# ignored scenario failure"),
         ('throw "Native acceptance batch failed:', 'Write-Host "Native acceptance batch failed:'),
