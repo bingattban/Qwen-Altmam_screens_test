@@ -2769,13 +2769,16 @@ internal static class Program
             Require(excel.CanConfirm, "roster cancel reviewed filename");
         }
         await ReviewAsync("cancel-before-write.xlsx");
-        bool stopIssued = false;
-        // Deterministic command cancellation at the first exporting notification,
-        // before any backend work. No timing-dependent UI thread race.
+        bool stopIssued = false, stopObserved = false;
+        // Monthly scope notifications can synchronously reenter Excel.Notify().
+        // Unsubscribing does not remove an already captured invocation-list entry.
+        // Latch the first observation before executing the stop command, so an
+        // outer notification cannot overwrite the successful stop evidence.
         System.ComponentModel.PropertyChangedEventHandler? stop = null;
         stop = (_, e) =>
         {
-            if (e.PropertyName != nameof(NativeMonthlyExcelExportViewModel.IsExporting) || !excel.IsExporting) return;
+            if (stopObserved || e.PropertyName != nameof(NativeMonthlyExcelExportViewModel.IsExporting) || !excel.IsExporting) return;
+            stopObserved = true;
             excel.PropertyChanged -= stop;
             stopIssued = excel.CancelExportCommand.CanExecute(null);
             if (stopIssued) excel.CancelExportCommand.Execute(null);
@@ -2787,7 +2790,8 @@ internal static class Program
             await WaitForAsync(() => !excel.IsBusy);
         }
         finally { excel.PropertyChanged -= stop; }
-        Require(stopIssued && excel.IsCancelRequested && !excel.IsExporting &&
+        Console.WriteLine($"NATIVE EXPORT STOP: observed={stopObserved}; issued={stopIssued}; requested={excel.IsCancelRequested}; exporting={excel.IsExporting}; receipt={excel.Receipt is not null}; result={excel.HasResultFiles}; preview={excel.Preview is not null}; confirm={excel.CanConfirm}; stopEnabled={excel.CancelExportCommand.CanExecute(null)}; error={excel.Error}");
+        Require(stopObserved && stopIssued && excel.IsCancelRequested && !excel.IsExporting &&
             excel.Receipt is null && !excel.HasResultFiles && excel.Preview is null && !excel.CanConfirm &&
             !excel.CancelExportCommand.CanExecute(null) && !string.IsNullOrWhiteSpace(excel.Error),
             "roster cancel native stop command revokes preview and denies false success");
