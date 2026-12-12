@@ -1388,9 +1388,42 @@ def check(files: dict[str, str]) -> list[str]:
             return ""
         return native.split(opening, 1)[1].split("\n            }\n            elseif (", 1)[0].split("\n            }\n            else {", 1)[0]
     # Matrix completeness is a packaging prerequisite, not an optional fast path.
-    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles, account-password, account-lifecycle]"
+    matrix_shape = "        runtime: [win-x86, win-x64]\n        scenario: [primary, bulk, movements, return, archive-roles, external-batch, account-lifecycle, roster-commits, storage, mixed-audited, crash-individual+account-review, crash-group+account-commit, mixed-reverse+account-roles, site-commits+populated-roster-commits, import-preview+import-commit, import-issues-export+roster-export-cancel, roster-export-route+account-password]"
     if native.count(matrix_shape) != 1 or re.search(r"(?m)^\s*(?:include|exclude|max-parallel):", native):
         problems.append("All native scenarios must run on both architectures without exclusions")
+    # Batching changes runner allocation only. Every original case remains mandatory
+    # exactly once per architecture; no alternative branch or subset can package.
+    expected_cases = ["primary","bulk","movements","return","crash-individual","crash-group","mixed-audited","mixed-reverse","storage","archive-roles","external-batch","site-commits","roster-commits","populated-roster-commits","import-preview","import-commit","import-issues-export","roster-export-route","roster-export-cancel","account-review","account-commit","account-roles","account-password","account-lifecycle"]
+    batches = re.search(r"(?m)^        scenario: \[([^\n]+)\]$", native)
+    actual_batches = batches.group(1).split(", ") if batches else []
+    actual_cases = [case for batch in actual_batches for case in batch.split("+")]
+    if sorted(actual_cases) != sorted(expected_cases) or len(actual_batches) != 17 or any(len(batch.split("+")) not in (1, 2) for batch in actual_batches):
+        problems.append("Native batch coverage must contain all 24 cases exactly once")
+    for heavy in ("primary", "bulk", "movements", "return", "archive-roles", "external-batch", "account-lifecycle", "roster-commits", "storage", "mixed-audited"):
+        if heavy not in actual_batches:
+            problems.append("Heavy or runner-sensitive native scenario must remain standalone: " + heavy)
+    for token in (
+        "$scenarios = @($env:NATIVE_SCENARIOS -split '\\+')",
+        'foreach ($scenario in $scenarios) {',
+        '$probe = Join-Path $env:RUNNER_TEMP ("altamam-native-probe-" + [Guid]::NewGuid().ToString("N"))',
+        'if ($LASTEXITCODE -ne 0) { throw \'Native WPF probe publish failed\' }',
+        '$passedScenarios.Add($scenario)',
+        '$failedScenarios.Add($scenario)',
+        '$failedScenarios.Count -ne 0 -or $passedScenarios.Count -ne $scenarios.Count -or ($passedScenarios -join \'+\') -cne ($scenarios -join \'+\')',
+        'throw "Native acceptance batch failed:',
+        'Remove-Item Env:ALTAMAM_TEST_OPPOSITE_PROBE -ErrorAction SilentlyContinue',
+        'NATIVE CASE ELAPSED:',
+    ):
+        if native.count(token) != 1:
+            problems.append("Native batch isolation or fail-closed evidence missing: " + token)
+    # Match the complete executable assignment, not a prefix: $scenarios[0]
+    # and $scenario + ... must never be accepted as the current case.
+    native_lines = [line.strip() for line in native.splitlines()]
+    scenario_assignment = "$env:NATIVE_SCENARIO = $scenario"
+    if native_lines.count(scenario_assignment) != 1:
+        problems.append("Native batch must assign the exact current scenario")
+    if len(re.findall(r"(?mi)^\s*\$env:NATIVE_SCENARIO\s*=", native)) != 1:
+        problems.append("Native batch scenario assignment must not be overridden")
     if "      fail-fast: false" not in native or "    timeout-minutes: 30" not in native:
         problems.append("Independent native scenarios require fail-fast false and bounded jobs")
     for scenario, argument, bound, markers in (
@@ -1461,8 +1494,8 @@ def check(files: dict[str, str]) -> list[str]:
             problems.append("Missing mandatory isolated storage evidence: " + token)
     for token in (
         "  native-acceptance:\n",
-        "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles, account-password, account-lifecycle]",
-        "NATIVE_SCENARIO: ${{ matrix.scenario }}",
+        "scenario: [primary, bulk, movements, return, archive-roles, external-batch, account-lifecycle, roster-commits, storage, mixed-audited, crash-individual+account-review, crash-group+account-commit, mixed-reverse+account-roles, site-commits+populated-roster-commits, import-preview+import-commit, import-issues-export+roster-export-cancel, roster-export-route+account-password]",
+        "NATIVE_SCENARIOS: ${{ matrix.scenario }}",
         "runtime: [win-x86, win-x64]",
         "if ($env:NATIVE_SCENARIO -eq 'primary') {",
         "elseif ($env:NATIVE_SCENARIO -eq 'bulk') {",
@@ -2689,7 +2722,7 @@ if __name__ == "__main__":
         ("windows_probe", "if (actual != check.Expected)"),
         ("windows_probe", "matched = false;"),
         ("windows_probe", "return matched;"),
-        ("release", "scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles, account-password, account-lifecycle]"),
+        ("release", "scenario: [primary, bulk, movements, return, archive-roles, external-batch, account-lifecycle, roster-commits, storage, mixed-audited, crash-individual+account-review, crash-group+account-commit, mixed-reverse+account-roles, site-commits+populated-roster-commits, import-preview+import-commit, import-issues-export+roster-export-cancel, roster-export-route+account-password]"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'crash-group') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'mixed-audited') {"),
@@ -2773,7 +2806,7 @@ if __name__ == "__main__":
         ("release", "NATIVE PROBE CHECKPOINT: movement fixture published real prior individual and group workbooks"),
         ("release", "NATIVE MOVEMENTS PROBE PASS: independent encrypted movement history and durable logout"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'movements') {"),
-        ("release", "NATIVE_SCENARIO: ${{ matrix.scenario }}"),
+        ("release", "NATIVE_SCENARIOS: ${{ matrix.scenario }}"),
         ("release", "needs: [preflight, build-test, verify-full-test-shards, webview-e2e, native-acceptance]"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'bulk') {"),
         ("release", "elseif ($env:NATIVE_SCENARIO -eq 'return') {"),
@@ -3254,10 +3287,20 @@ if __name__ == "__main__":
         assert check(changed), "Package failure bypass not rejected: " + before
     # Removing a single independent leg or allowing a matrix exclusion must fail.
     for before, after in (
-        ("        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles, account-password, account-lifecycle]", "        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles, account-password, account-lifecycle]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual"),
+        ("        scenario: [primary, bulk, movements, return, archive-roles, external-batch, account-lifecycle, roster-commits, storage, mixed-audited, crash-individual+account-review, crash-group+account-commit, mixed-reverse+account-roles, site-commits+populated-roster-commits, import-preview+import-commit, import-issues-export+roster-export-cancel, roster-export-route+account-password]", "        scenario: [primary, bulk, movements, return, archive-roles, external-batch, account-lifecycle, roster-commits, storage, mixed-audited, crash-individual+account-review, crash-group+account-commit, mixed-reverse+account-roles, site-commits+populated-roster-commits, import-preview+import-commit, import-issues-export+roster-export-cancel, roster-export-route+account-password]\n        exclude:\n          - runtime: win-x86\n            scenario: crash-individual+account-review"),
+        ("crash-individual+account-review", "crash-individual"),
+        ("crash-group+account-commit", "crash-group+account-review"),
+        ("foreach ($scenario in $scenarios) {", "foreach ($scenario in @($scenarios[0])) {"),
+        ("$env:NATIVE_SCENARIO = $scenario", "$env:NATIVE_SCENARIO = $scenarios[0]"),
+        ("$env:NATIVE_SCENARIO = $scenario", "$env:NATIVE_SCENARIO = $scenario + '-wrong'"),
+        ("$env:NATIVE_SCENARIO = $scenario", "# $env:NATIVE_SCENARIO = $scenario"),
+        ("$env:NATIVE_SCENARIO = $scenario", "$env:NATIVE_SCENARIO = $scenario\n          $env:NATIVE_SCENARIO = $scenarios[0]"),
+        ("$passedScenarios.Add($scenario)", "# missing pass evidence"),
+        ("$failedScenarios.Add($scenario)", "# ignored scenario failure"),
+        ('throw "Native acceptance batch failed:', 'Write-Host "Native acceptance batch failed:'),
         ("elseif ($env:NATIVE_SCENARIO -eq 'crash-individual') {", "elseif ($env:NATIVE_SCENARIO -eq 'not-required') {"),
-        ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 55"),
-        ("    # Each independent fixture gets its own runner; all matrix legs gate packaging.\n    timeout-minutes: 30", "    # Each independent fixture gets its own runner; all matrix legs gate packaging."),
+        ("    # Heavy cases stay standalone; short pairs use separate processes and fresh fixtures on one runner.\n    timeout-minutes: 30", "    # Heavy cases stay standalone; short pairs use separate processes and fresh fixtures on one runner.\n    timeout-minutes: 55"),
+        ("    # Heavy cases stay standalone; short pairs use separate processes and fresh fixtures on one runner.\n    timeout-minutes: 30", "    # Heavy cases stay standalone; short pairs use separate processes and fresh fixtures on one runner."),
         ("if ($LASTEXITCODE -ne 0) { throw 'FAT32 VHD acceptance failed' }", "# ignored FAT32 failure"),
     ):
         changed = files.copy()

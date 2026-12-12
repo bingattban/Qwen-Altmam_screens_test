@@ -517,16 +517,16 @@ jobs:
     # Independent temporary SQLCipher fixtures; all matrix legs must pass before packaging.
     name: Native WPF acceptance (${{ matrix.runtime }} / ${{ matrix.scenario }})
     runs-on: windows-latest
-    # Each independent fixture gets its own runner; all matrix legs gate packaging.
+    # Heavy cases stay standalone; short pairs use separate processes and fresh fixtures on one runner.
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         runtime: [win-x86, win-x64]
-        scenario: [primary, bulk, movements, return, crash-individual, crash-group, mixed-audited, mixed-reverse, storage, archive-roles, external-batch, site-commits, roster-commits, populated-roster-commits, import-preview, import-commit, import-issues-export, roster-export-route, roster-export-cancel, account-review, account-commit, account-roles, account-password, account-lifecycle]
+        scenario: [primary, bulk, movements, return, archive-roles, external-batch, account-lifecycle, roster-commits, storage, mixed-audited, crash-individual+account-review, crash-group+account-commit, mixed-reverse+account-roles, site-commits+populated-roster-commits, import-preview+import-commit, import-issues-export+roster-export-cancel, roster-export-route+account-password]
     env:
       RUNTIME: ${{ matrix.runtime }}
-      NATIVE_SCENARIO: ${{ matrix.scenario }}
+      NATIVE_SCENARIOS: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -537,6 +537,16 @@ jobs:
       - name: Real native Windows WPF login and encrypted dashboard acceptance probe
         shell: pwsh
         run: |
+          $scenarios = @($env:NATIVE_SCENARIOS -split '\+')
+          if ($scenarios.Count -lt 1 -or $scenarios.Count -gt 2 -or @($scenarios | Select-Object -Unique).Count -ne $scenarios.Count) {
+            throw 'Invalid native acceptance batch'
+          }
+          $failedScenarios = [System.Collections.Generic.List[string]]::new()
+          $passedScenarios = [System.Collections.Generic.List[string]]::new()
+          foreach ($scenario in $scenarios) {
+          $env:NATIVE_SCENARIO = $scenario
+          $scenarioWatch = [System.Diagnostics.Stopwatch]::StartNew()
+          Write-Host "NATIVE CASE START: $env:RUNTIME / $scenario"
           $probe = Join-Path $env:RUNNER_TEMP ("altamam-native-probe-" + [Guid]::NewGuid().ToString("N"))
           $process = $null
           $originalPrimaryZone = $null
@@ -1212,14 +1222,28 @@ jobs:
               }
             }
             else { throw 'Unknown native acceptance scenario' }
+            $passedScenarios.Add($scenario)
+            Write-Host "NATIVE CASE PASS: $env:RUNTIME / $scenario"
+          }
+          catch {
+            $failedScenarios.Add($scenario)
+            Write-Host "NATIVE CASE FAIL: $env:RUNTIME / $scenario : $_"
           }
           finally {
             if ($null -ne $process -and -not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
             if ($originalPrimaryZone -and (Get-TimeZone).Id -ne $originalPrimaryZone) {
               Set-TimeZone -Id $originalPrimaryZone -ErrorAction Stop
             }
-            if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -Recurse -Force }
+            if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction Stop }
+            Remove-Item Env:ALTAMAM_TEST_OPPOSITE_PROBE -ErrorAction SilentlyContinue
+            $scenarioWatch.Stop()
+            Write-Host "NATIVE CASE ELAPSED: $env:RUNTIME / $scenario / $([Math]::Round($scenarioWatch.Elapsed.TotalSeconds, 1)) seconds"
           }
+          }
+          if ($failedScenarios.Count -ne 0 -or $passedScenarios.Count -ne $scenarios.Count -or ($passedScenarios -join '+') -cne ($scenarios -join '+')) {
+            throw "Native acceptance batch failed: $($failedScenarios -join ', '); passed $($passedScenarios.Count) of $($scenarios.Count)"
+          }
+          Write-Host "NATIVE BATCH PASS: $env:RUNTIME / $env:NATIVE_SCENARIOS"
   package:
     # HARD DEPENDENCY: no test success => no Portable/Installer output.
     name: Publish and package (${{ matrix.arch }}) after tests
