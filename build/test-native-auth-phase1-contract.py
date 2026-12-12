@@ -641,6 +641,13 @@ def check(files: dict[str, str]) -> list[str]:
         "await ProbeAccountPasswordAsync(presenter, bulkVm, db, services, backend, secret);",
         "await RunBulkAsync(app, accountLifecycleOnly: true);",
         "await ProbeAccountLifecycleAsync(presenter, bulkVm, db, services, backend, secret);",
+        "account eligibility real competing active account",
+        "account eligibility competing account rejects native reactivation",
+        "account eligibility rejection preserves all durable counts",
+        "account eligibility refreshed original still disabled",
+        "account eligibility denied original login after rejection",
+        "account eligibility competing account remains usable",
+        "account eligibility final session revoked",
         "account lifecycle founder protected",
         "account lifecycle actual row action requires explicit preview",
         "account lifecycle non-password actions hide password controls",
@@ -1077,8 +1084,8 @@ def check(files: dict[str, str]) -> list[str]:
     primary_region, _, remainder = probe.partition("private static async Task RunBulkAsync")
     bulk_region, _, _ = remainder.partition("private static async Task RunArchivedReturnAsync")
     for region, groups, checks, label in (
-        (primary_region, 22, 79, "primary"),
-        (bulk_region, 24, 83, "bulk"),
+        (primary_region, 30, 99, "primary"),
+        (bulk_region, 99, 375, "bulk"),
     ):
         if region.count("await CountsMatchAsync(db,") != groups:
             problems.append(f"{label}: grouped readback count changed")
@@ -1087,6 +1094,10 @@ def check(files: dict[str, str]) -> list[str]:
         # not a (sql, expected_count) tuple in CountsMatchAsync.
         if len(re.findall(r'(?<!\w)\("SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
             problems.append(f"{label}: grouped SQL assertion count changed")
+    # Include interpolated SQL in the preserved grouped readback inventory.
+    for region, checks, label in ((primary_region, 105, "primary"), (bulk_region, 407, "bulk")):
+        if len(re.findall(r'(?<!\w)\(\$?"SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
+            problems.append(f"{label}: total grouped SQL assertion count changed")
     status_region = primary_region.split("private static async Task ProbeStatusCatalogueCommitsAsync", 1)[-1].split("private static async Task ProbePersonnelWritesAsync", 1)[0]
     # Keep independent scalar checks mandatory without counting them as grouped tuples.
     status_checks = re.findall(r'await CountForStatusAsync\("(SELECT COUNT\(\*\)[^"\n]*\$id[^"\n]*)", (createdId|original\.StatusId|protectedRow\.StatusId)\) == ([01])\b', status_region)
@@ -2043,6 +2054,13 @@ if __name__ == "__main__":
         ("windows_probe", "await ProbeAccountPasswordAsync(presenter, bulkVm, db, services, backend, secret);"),
         ("windows_probe", "await RunBulkAsync(app, accountLifecycleOnly: true);"),
         ("windows_probe", "await ProbeAccountLifecycleAsync(presenter, bulkVm, db, services, backend, secret);"),
+        ("windows_probe", "account eligibility real competing active account"),
+        ("windows_probe", "account eligibility competing account rejects native reactivation"),
+        ("windows_probe", "account eligibility rejection preserves all durable counts"),
+        ("windows_probe", "account eligibility refreshed original still disabled"),
+        ("windows_probe", "account eligibility denied original login after rejection"),
+        ("windows_probe", "account eligibility competing account remains usable"),
+        ("windows_probe", "account eligibility final session revoked"),
         ("windows_probe", "account lifecycle founder protected"),
         ("windows_probe", "account lifecycle actual row action requires explicit preview"),
         ("windows_probe", "account lifecycle non-password actions hide password controls"),
