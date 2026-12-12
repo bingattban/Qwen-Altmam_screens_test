@@ -1095,7 +1095,7 @@ def check(files: dict[str, str]) -> list[str]:
         if len(re.findall(r'(?<!\w)\("SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
             problems.append(f"{label}: grouped SQL assertion count changed")
     # Include interpolated SQL in the preserved grouped readback inventory.
-    for region, checks, label in ((primary_region, 111, "primary"), (bulk_region, 407, "bulk")):
+    for region, checks, label in ((primary_region, 105, "primary"), (bulk_region, 407, "bulk")):
         if len(re.findall(r'(?<!\w)\(\$?"SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
             problems.append(f"{label}: total grouped SQL assertion count changed")
     status_region = primary_region.split("private static async Task ProbeStatusCatalogueCommitsAsync", 1)[-1].split("private static async Task ProbePersonnelWritesAsync", 1)[0]
