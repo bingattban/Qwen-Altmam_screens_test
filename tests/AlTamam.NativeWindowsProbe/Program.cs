@@ -567,10 +567,11 @@ internal static class Program
         Require(!status.IsOpen && status.Statuses.Count == 0 && !status.HasDraft &&
             !status.CanConfirm && !status.EditCommand.CanExecute(row) && status.Receipt is null,
             "status close scrubs catalogue and denies stale row");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusDefinitions;") == definitions &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusDefinitions WHERE ActiveFlag=1;") == active &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusNameHistory;") == history &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM AttendanceStatusDefinitions;", definitions),
+                ("SELECT COUNT(*) FROM AttendanceStatusDefinitions WHERE ActiveFlag=1;", active),
+                ("SELECT COUNT(*) FROM AttendanceStatusNameHistory;", history),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits)),
             "status preview and cancel preserve definitions history and audit");
         Console.WriteLine("NATIVE STATUS CATALOGUE REVIEW ACCEPTANCE PASS");
     }
@@ -775,9 +776,10 @@ internal static class Program
             await command.ExecuteNonQueryAsync();
         }
 
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusDefinitions;") == definitionCount + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceStatusNameHistory;") == historyCount + 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == auditCount + 3 &&
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM AttendanceStatusDefinitions;", definitionCount + 1),
+                ("SELECT COUNT(*) FROM AttendanceStatusNameHistory;", historyCount + 2),
+                ("SELECT COUNT(*) FROM AuditEvents;", auditCount + 3)) &&
             await SnapshotAsync("SELECT * FROM AttendanceRecords ORDER BY rowid;") == attendance &&
             await SnapshotAsync("SELECT * FROM AttendanceRevisions ORDER BY rowid;") == revisions,
             "status mutations preserve complete attendance and revision snapshots with three exact audits");
@@ -1238,8 +1240,9 @@ internal static class Program
             "unified lookup close scrubs results and denies stale search");
         Require(dashboardPage.IsDataConnected && dashboardPage.TotalForce == 1 &&
             dashboardPage.Rows.Count == 1 && dashboardPage.Rows[0].PersonId == personId &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == lookupAuditBaseline,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;", 1),
+                ("SELECT COUNT(*) FROM AuditEvents;", lookupAuditBaseline)),
             "unified lookup remains independent of roster and durable attendance and audit");
         Console.WriteLine("NATIVE UNIFIED PERSON LOOKUP ACCEPTANCE PASS");
 
@@ -1356,8 +1359,9 @@ internal static class Program
         await WaitForAsync(() => !review.IsBusy);
         Require(review.IsCompleted && !review.HasUnverifiedCommit && review.CommittedCount == 1 &&
             !review.ConfirmCommand.CanExecute(null), "permission verified receipt");
-        Require(await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-LEAVE' AND StartLocalDate='{start}' AND EndLocalDate='{leaveEnd}' AND EndedAtUtc IS NOT NULL;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-PERMISSION' AND StartLocalDate='{start}' AND EndLocalDate='{permissionEnd}' AND EndedAtUtc IS NULL;") == 1 &&
+        Require(await CountsMatchAsync(db,
+                ($"SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-LEAVE' AND StartLocalDate='{start}' AND EndLocalDate='{leaveEnd}' AND EndedAtUtc IS NOT NULL;", 1),
+                ($"SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-PERMISSION' AND StartLocalDate='{start}' AND EndLocalDate='{permissionEnd}' AND EndedAtUtc IS NULL;", 1)) &&
             await CountsMatchAsync(db,
                 ("SELECT COUNT(*) FROM AttendanceDateRanges;", 2),
                 ("SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NULL;", 1),
@@ -1457,15 +1461,16 @@ internal static class Program
             !removal.AccountSuspensionAcknowledged && !removal.ConfirmCommand.CanExecute(null) &&
             admin.Rows.Count == 1 && admin.Rows[0].PersonId == person.PersonId,
             "archive close scrubs blocked review without removing active identity");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE ActiveFlag=1 AND OrganizationalStatus=1;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NULL;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-PERMISSION' AND RevisionNumber=4;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == movements &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons WHERE ActiveFlag=1 AND OrganizationalStatus=1;", 1),
+                ("SELECT COUNT(*) FROM Persons;", 1),
+                ("SELECT COUNT(*) FROM PersonAssignments WHERE ValidToLocalDate IS NULL;", 1),
+                ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-PERMISSION' AND RevisionNumber=4;", 1),
+                ("SELECT COUNT(*) FROM AttendanceRevisions;", 3),
+                ("SELECT COUNT(*) FROM AttendanceDateRanges;", 2),
+                ("SELECT COUNT(*) FROM PersonnelMovements;", movements),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts)),
             "archive blocked preview leaves personnel attendance movements audits and receipts unchanged");
         Console.WriteLine("NATIVE ROSTER ARCHIVE SAME DAY GUARD ACCEPTANCE PASS");
     }
@@ -1565,15 +1570,17 @@ internal static class Program
             Require(run.BusinessDate == clock.Day && !run.WasAlreadyCompleted &&
                 !run.BlockedClosedDay && run.CopiedCount == 1 && run.DefaultedCount == 0 &&
                 run.FailedCount == 0, "active permission propagated on inclusive range day");
-            Require(await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceRecords WHERE AttendanceLocalDate='{iso}' AND StatusId='STS-PERMISSION' AND Source='08h-auto' AND CreatedByUserId='USR-SYSTEM' AND RevisionNumber=1;") == 1 &&
-                await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceRecords WHERE AttendanceLocalDate='{iso}' AND StatusId='STS-LEAVE';") == 0,
+            Require(await CountsMatchAsync(db,
+                    ($"SELECT COUNT(*) FROM AttendanceRecords WHERE AttendanceLocalDate='{iso}' AND StatusId='STS-PERMISSION' AND Source='08h-auto' AND CreatedByUserId='USR-SYSTEM' AND RevisionNumber=1;", 1),
+                    ($"SELECT COUNT(*) FROM AttendanceRecords WHERE AttendanceLocalDate='{iso}' AND StatusId='STS-LEAVE';", 0)),
                 "automatic attendance uses active permission not ended leave");
             var restarted = new AutoAttendanceService(db, clock);
             var replay = await restarted.RunForDateAsync(clock.Day, isCatchUp: false);
             Require(replay.WasAlreadyCompleted && replay.JobKey == run.JobKey &&
                 (await restarted.RunPendingAsync()).Count == 0 &&
-                await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceRecords WHERE AttendanceLocalDate='{iso}';") == 1 &&
-                await CountAsync(db, $"SELECT COUNT(*) FROM AutoAttendanceRuns WHERE BusinessDate='{iso}';") == 1,
+                await CountsMatchAsync(db,
+                    ($"SELECT COUNT(*) FROM AttendanceRecords WHERE AttendanceLocalDate='{iso}';", 1),
+                    ($"SELECT COUNT(*) FROM AutoAttendanceRuns WHERE BusinessDate='{iso}';", 1)),
                 "scheduler restart and replay never duplicate records or ledger");
         }
 
@@ -1735,8 +1742,9 @@ internal static class Program
                     !autoRegister.SearchCommand.CanExecute(null) && !autoRegister.CloseCommand.CanExecute(null),
                     "automatic register close scrubs state and disables commands");
                 Require(vm.Dashboard.IsDataConnected && vm.Dashboard.TotalForce == 0 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == registerAudits,
+                    await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AttendanceRecords;", 0),
+                        ("SELECT COUNT(*) FROM AuditEvents;", registerAudits)),
                     "automatic register read and invalid search preserve durable records and audit");
                 Console.WriteLine("NATIVE AUTO REGISTER EMPTY ACCEPTANCE PASS");
                 await RecordProbeOperatorActionAsync(vm, "open daily and monthly rosters");
@@ -1900,8 +1908,9 @@ internal static class Program
                         bulkVm.Accounts.Create.People.Count == 0 && bulkVm.Accounts.Create.Prepared is null &&
                         !bulkVm.NavigateCommand.CanExecute(NativeScreen.Accounts) &&
                         await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0),
+                            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", 1)),
                         "account review durable logout scrubs identities");
                     if (accountCommit)
                     {
@@ -1913,8 +1922,9 @@ internal static class Program
                         await bulkVm.LogoutAsync();
                         Require(!bulkVm.IsAuthenticated &&
                             await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 2,
+                            await CountsMatchAsync(db,
+                                ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0),
+                                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", 2)),
                             "account commit supervisor durable logout");
                         Console.WriteLine("NATIVE ACCOUNT CREATE COMMIT ACCEPTANCE PASS");
                     }
@@ -2021,8 +2031,9 @@ internal static class Program
                         !bulkVm.MonthlyAttendance.Excel.IsOpen && bulkVm.MonthlyAttendance.Excel.Receipt is null &&
                         !bulkVm.OpenRosterExportCommand.CanExecute(null) &&
                         await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0),
+                            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", 1)),
                         "roster export route durable logout scrubs scope");
                     return;
                 }
@@ -2048,8 +2059,9 @@ internal static class Program
                         bulkVm.Administration.ImportHistory.Batches.Count == 0 && bulkVm.Administration.ImportHistory.SelectedDetail is null &&
                         bulkVm.Administration.ImportHistory.ExportReceipt is null && !bulkVm.Administration.ImportHistory.CanExport &&
                         await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0),
+                            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", 1)),
                         "import preview durable logout scrubs review");
                     return;
                 }
@@ -2070,8 +2082,9 @@ internal static class Program
                         bulkVm.Administration.Rows.Count == 0 && !bulkVm.Administration.ColumnLayout.IsOpen &&
                         bulkVm.Administration.ColumnLayout.Rows.Count == 0 &&
                         await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0),
+                            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", 1)),
                         "roster commits logout revokes session and scrubs layout");
                     return;
                 }
@@ -2094,8 +2107,9 @@ internal static class Program
                     Require(!bulkVm.IsAuthenticated && !bulkVm.Administration.IsDataConnected &&
                         bulkVm.Administration.Rows.Count == 0 && bulkVm.Administration.SiteCatalog.Sites.Count == 0 &&
                         await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0),
+                            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", 1)),
                         "site commits logout revokes session and scrubs directory");
                     return;
                 }
@@ -2115,8 +2129,9 @@ internal static class Program
                     Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                         daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
                         await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce) is null &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0),
+                            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", 1)),
                         "external batch partition durable founder logout and scrubbed attendance");
                     return;
                 }
@@ -2139,8 +2154,9 @@ internal static class Program
                     await ProbeArchiveRoleSessionAsync(presenter, bulkVm, db, services, backend, operations);
                     Require(!bulkVm.IsAuthenticated && !daily.IsDataConnected && daily.Rows.Count == 0 &&
                         daily.SelectedCount == 0 && !daily.ReviewSelectedCommand.CanExecute(null) &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 3,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0),
+                            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", 3)),
                         "archive partition three durable logouts and scrubbed attendance");
                     return;
                 }
@@ -2179,9 +2195,10 @@ internal static class Program
                 {
                     await RecordProbeOperatorActionAsync(bulkVm, "prepare populated automatic register fixture");
                     string autoDate = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                    Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 0,
+                    Require(await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;", 2),
+                            ("SELECT COUNT(*) FROM AttendanceRecords;", 2),
+                            ("SELECT COUNT(*) FROM AutoAttendanceRuns;", 0)),
                         "populated register fixture retains two reviewed manual records");
                     using (var autoConnection = db.CreateOpenConnection())
                     using (var autoCommand = autoConnection.CreateCommand())
@@ -2279,12 +2296,13 @@ internal static class Program
                     Require(populatedRegister.Rows.Count == 0 && populatedRegister.SelectedCount == 0 &&
                         populatedRegister.SearchDraft.Length == 0 && !populatedRegister.ReviewSelectedCommand.CanExecute(null) &&
                         autoDashboard.TotalForce == 3 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE Source='08h-auto' AND StatusId='STS-PRESENT' AND RevisionNumber=1;") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == autoAudits,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AttendanceRecords;", 3),
+                            ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;", 2),
+                            ("SELECT COUNT(*) FROM AttendanceRecords WHERE Source='08h-auto' AND StatusId='STS-PRESENT' AND RevisionNumber=1;", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRevisions;", 2),
+                            ("SELECT COUNT(*) FROM AutoAttendanceRuns;", 1),
+                            ("SELECT COUNT(*) FROM AuditEvents;", autoAudits)),
                         "populated register close clears selection and preserves durable records");
                     Console.WriteLine("NATIVE AUTO REGISTER POPULATED ACCEPTANCE PASS");
                     // Extend the already accepted populated register, only
@@ -2317,9 +2335,10 @@ internal static class Program
                     ExecuteBoundButton(populatedView, autoReview.CancelCommand);
                     await WaitForAsync(() => !autoReview.IsOpen && !autoReview.IsBusy);
                     Require(!autoReview.HasPreview && !autoReview.ConfirmCommand.CanExecute(null) &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE Source='08h-auto' AND StatusId='STS-PRESENT' AND RevisionNumber=1;") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == revisionAllAudits,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AttendanceRecords WHERE Source='08h-auto' AND StatusId='STS-PRESENT' AND RevisionNumber=1;", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRevisions;", 2),
+                            ("SELECT COUNT(*) FROM AuditEvents;", revisionAllAudits)),
                         "automatic revision cancelled preview leaves records and audit unchanged");
                     Require(populatedRegister.SelectedCount == 1 && populatedRegister.ReviewSelectedCommand.CanExecute(null),
                         "automatic revision cancellation retains explicitly selected row");
@@ -2332,8 +2351,9 @@ internal static class Program
                     Require(autoReview.HasPreview && autoReview.PreviewPersons.Count == 1 &&
                         autoReview.PreviewPersons[0].PersonId == autoId &&
                         autoReview.PreviewPersons[0].PreviousStatusId == "STS-PRESENT" &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == revisionAllAudits,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AttendanceRevisions;", 2),
+                            ("SELECT COUNT(*) FROM AuditEvents;", revisionAllAudits)),
                         "automatic revision fresh preview is read only and bound to same identity");
                     string correctedStatusName = autoReview.TargetStatusName;
                     ExecuteBoundButton(populatedView, autoReview.ConfirmCommand);
@@ -2342,16 +2362,18 @@ internal static class Program
                         autoReview.CommittedCount == 1 && autoReview.AuditEventId.StartsWith("AUD-", StringComparison.Ordinal) &&
                         !autoReview.ConfirmCommand.CanExecute(null) && !autoReview.HasPreview,
                         "automatic revision confirmed receipt is single use");
-                    Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.Source='manual' AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2 AND a.IdempotencyKey LIKE 'AUTO08H-%';") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 1,
+                    Require(await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.Source='manual' AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2 AND a.IdempotencyKey LIKE 'AUTO08H-%';", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;", 2),
+                            ("SELECT COUNT(*) FROM AttendanceRecords;", 3),
+                            ("SELECT COUNT(*) FROM AutoAttendanceRuns;", 1)),
                         "automatic revision durable row preserves automatic origin and manual correction");
-                    Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.BeforeStatusId='STS-PRESENT' AND r.AfterStatusId='STS-ABSENT';") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents a JOIN Persons p ON p.PersonId=a.TargetEntityId WHERE p.CurrentServiceNumberA='923453' AND a.OperationCode='ATTENDANCE_REVISE' AND a.ActorUsernameSnapshot='bulk-founder';") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == revisionAudits + 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == revisionAllAudits + 1,
+                    Require(await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AttendanceRevisions r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.BeforeStatusId='STS-PRESENT' AND r.AfterStatusId='STS-ABSENT';", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRevisions;", 3),
+                            ("SELECT COUNT(*) FROM AuditEvents a JOIN Persons p ON p.PersonId=a.TargetEntityId WHERE p.CurrentServiceNumberA='923453' AND a.OperationCode='ATTENDANCE_REVISE' AND a.ActorUsernameSnapshot='bulk-founder';", 1),
+                            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';", revisionAudits + 1),
+                            ("SELECT COUNT(*) FROM AuditEvents;", revisionAllAudits + 1)),
                         "automatic revision durable history and audit identify only selected person");
                     ExecuteBoundButton(populatedView, autoReview.CancelCommand);
                     await WaitForAsync(() => !autoReview.IsOpen && !populatedRegister.IsLoading &&
@@ -2371,8 +2393,9 @@ internal static class Program
                         autoDashboard.Counters.Single(x => x.StatusId == "__AUTO_PREPARED__").Count == 1 &&
                         autoDashboard.Counters.Single(x => x.StatusId == "STS-ABSENT").Count == 3 &&
                         populatedRegister.Rows.Count == 0 && !populatedRegister.ReviewSelectedCommand.CanExecute(null) &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == revisionAllAudits + 1,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AttendanceRevisions;", 3),
+                            ("SELECT COUNT(*) FROM AuditEvents;", revisionAllAudits + 1)),
                         "automatic revision close and dashboard refresh reconcile revised totals");
                     Console.WriteLine("NATIVE AUTO REGISTER REVISION ACCEPTANCE PASS");
                     await RecordProbeOperatorActionAsync(bulkVm, "bounded leave from automatic attendance register");
@@ -2380,8 +2403,9 @@ internal static class Program
                     long leaveRevisionAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';");
                     var leaveToday = DateOnly.ParseExact(autoDate, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToDateTime(TimeOnly.MinValue);
                     string autoLeaveEnd = leaveToday.AddDays(3).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                    Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3,
+                    Require(await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AttendanceDateRanges;", 0),
+                            ("SELECT COUNT(*) FROM AttendanceRevisions;", 3)),
                         "automatic leave starts without any existing ranges");
                     // RefreshAsync replaces Counters and WPF recreates the item
                     // containers asynchronously. Wait for the current visual tree,
@@ -2444,10 +2468,11 @@ internal static class Program
                         autoReview.PreviewMessage.Contains(autoDate, StringComparison.Ordinal) &&
                         autoReview.PreviewMessage.Contains(autoLeaveEnd, StringComparison.Ordinal),
                         "automatic leave fresh preview matches inclusive dates and original identity");
-                    Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 3 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 3 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == leaveAudits,
+                    Require(await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AttendanceDateRanges;", 0),
+                            ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;", 3),
+                            ("SELECT COUNT(*) FROM AttendanceRevisions;", 3),
+                            ("SELECT COUNT(*) FROM AuditEvents;", leaveAudits)),
                         "automatic leave preview leaves durable records unchanged");
                     string autoLeaveLabel = autoReview.TargetStatusName;
                     ExecuteBoundButton(populatedView, autoReview.ConfirmCommand);
@@ -2456,16 +2481,17 @@ internal static class Program
                         autoReview.CommittedCount == 1 && autoReview.AuditEventId.StartsWith("AUD-", StringComparison.Ordinal) &&
                         !autoReview.HasPreview && !autoReview.ConfirmCommand.CanExecute(null),
                         "automatic leave confirmed exactly once with verified receipt");
-                    Require(await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.StatusId='STS-LEAVE' AND r.StartLocalDate='{autoDate}' AND r.EndLocalDate='{autoLeaveEnd}' AND r.EndedAtUtc IS NULL;") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.StatusId='STS-LEAVE' AND a.RevisionNumber=3 AND a.Source='manual' AND a.IdempotencyKey LIKE 'AUTO08H-%';") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.BeforeStatusId='STS-ABSENT' AND r.AfterStatusId='STS-LEAVE';") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 4 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == leaveRevisionAudits + 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == leaveAudits + 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 1,
+                    Require(await CountsMatchAsync(db,
+                            ($"SELECT COUNT(*) FROM AttendanceDateRanges r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.StatusId='STS-LEAVE' AND r.StartLocalDate='{autoDate}' AND r.EndLocalDate='{autoLeaveEnd}' AND r.EndedAtUtc IS NULL;", 1),
+                            ("SELECT COUNT(*) FROM AttendanceDateRanges;", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.StatusId='STS-LEAVE' AND a.RevisionNumber=3 AND a.Source='manual' AND a.IdempotencyKey LIKE 'AUTO08H-%';", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;", 2),
+                            ("SELECT COUNT(*) FROM AttendanceRecords;", 3),
+                            ("SELECT COUNT(*) FROM AttendanceRevisions r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.BeforeStatusId='STS-ABSENT' AND r.AfterStatusId='STS-LEAVE';", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRevisions;", 4),
+                            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';", leaveRevisionAudits + 1),
+                            ("SELECT COUNT(*) FROM AuditEvents;", leaveAudits + 1),
+                            ("SELECT COUNT(*) FROM AutoAttendanceRuns;", 1)),
                         "automatic leave durable range and history match approved person and dates");
                     ExecuteBoundButton(populatedView, autoReview.CancelCommand);
                     await WaitForAsync(() => !autoReview.IsOpen && !populatedRegister.IsLoading &&
@@ -2484,8 +2510,9 @@ internal static class Program
                         autoDashboard.Counters.Single(x => x.StatusId == "STS-ABSENT").Count == 2 &&
                         autoDashboard.Counters.Single(x => x.StatusId == "STS-LEAVE").Count == 1 &&
                         populatedRegister.Rows.Count == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == leaveAudits + 1,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AttendanceDateRanges;", 1),
+                            ("SELECT COUNT(*) FROM AuditEvents;", leaveAudits + 1)),
                         "automatic leave refresh reconciles register and dashboard totals");
                     Console.WriteLine("NATIVE AUTO REGISTER BOUNDED LEAVE ACCEPTANCE PASS");
 
@@ -2527,11 +2554,12 @@ internal static class Program
                         autoReview.PreviewMessage.Contains(autoDate, StringComparison.Ordinal) &&
                         autoReview.PreviewMessage.Contains(autoPermissionEnd, StringComparison.Ordinal),
                         "automatic permission preview matches original identity and inclusive replacement dates");
-                    Require(await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-LEAVE' AND StartLocalDate='{autoDate}' AND EndLocalDate='{autoLeaveEnd}' AND EndedAtUtc IS NULL;") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-LEAVE' AND RevisionNumber=3;") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 4 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == permissionAudits,
+                    Require(await CountsMatchAsync(db,
+                            ($"SELECT COUNT(*) FROM AttendanceDateRanges WHERE StatusId='STS-LEAVE' AND StartLocalDate='{autoDate}' AND EndLocalDate='{autoLeaveEnd}' AND EndedAtUtc IS NULL;", 1),
+                            ("SELECT COUNT(*) FROM AttendanceDateRanges;", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-LEAVE' AND RevisionNumber=3;", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRevisions;", 4),
+                            ("SELECT COUNT(*) FROM AuditEvents;", permissionAudits)),
                         "automatic permission preview preserves active leave without durable writes");
                     string autoPermissionLabel = autoReview.TargetStatusName;
                     ExecuteBoundButton(populatedView, autoReview.ConfirmCommand);
@@ -2540,18 +2568,19 @@ internal static class Program
                         autoReview.CommittedCount == 1 && autoReview.AuditEventId.StartsWith("AUD-", StringComparison.Ordinal) &&
                         !autoReview.HasPreview && !autoReview.ConfirmCommand.CanExecute(null),
                         "automatic permission confirmed exactly once with verified receipt");
-                    Require(await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.StatusId='STS-LEAVE' AND r.StartLocalDate='{autoDate}' AND r.EndLocalDate='{autoLeaveEnd}' AND r.EndedAtUtc IS NOT NULL;") == 1 &&
-                        await CountAsync(db, $"SELECT COUNT(*) FROM AttendanceDateRanges r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.StatusId='STS-PERMISSION' AND r.StartLocalDate='{autoDate}' AND r.EndLocalDate='{autoPermissionEnd}' AND r.EndedAtUtc IS NULL;") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NULL;") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.StatusId='STS-PERMISSION' AND a.RevisionNumber=4 AND a.Source='manual' AND a.IdempotencyKey LIKE 'AUTO08H-%';") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.BeforeStatusId='STS-LEAVE' AND r.AfterStatusId='STS-PERMISSION';") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 5 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';") == permissionRevisionAudits + 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == permissionAudits + 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 1,
+                    Require(await CountsMatchAsync(db,
+                            ($"SELECT COUNT(*) FROM AttendanceDateRanges r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.StatusId='STS-LEAVE' AND r.StartLocalDate='{autoDate}' AND r.EndLocalDate='{autoLeaveEnd}' AND r.EndedAtUtc IS NOT NULL;", 1),
+                            ($"SELECT COUNT(*) FROM AttendanceDateRanges r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.StatusId='STS-PERMISSION' AND r.StartLocalDate='{autoDate}' AND r.EndLocalDate='{autoPermissionEnd}' AND r.EndedAtUtc IS NULL;", 1),
+                            ("SELECT COUNT(*) FROM AttendanceDateRanges;", 2),
+                            ("SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NULL;", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.StatusId='STS-PERMISSION' AND a.RevisionNumber=4 AND a.Source='manual' AND a.IdempotencyKey LIKE 'AUTO08H-%';", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;", 2),
+                            ("SELECT COUNT(*) FROM AttendanceRecords;", 3),
+                            ("SELECT COUNT(*) FROM AttendanceRevisions r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.BeforeStatusId='STS-LEAVE' AND r.AfterStatusId='STS-PERMISSION';", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRevisions;", 5),
+                            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_REVISE';", permissionRevisionAudits + 1),
+                            ("SELECT COUNT(*) FROM AuditEvents;", permissionAudits + 1),
+                            ("SELECT COUNT(*) FROM AutoAttendanceRuns;", 1)),
                         "automatic permission replaces only active leave and preserves durable history");
                     ExecuteBoundButton(populatedView, autoReview.CancelCommand);
                     await WaitForAsync(() => !autoReview.IsOpen && !populatedRegister.IsLoading &&
@@ -2572,8 +2601,9 @@ internal static class Program
                         autoDashboard.Counters.Single(x => x.StatusId == "STS-PERMISSION").Count == 1 &&
                         !autoDashboard.Counters.Any(x => x.StatusId == "STS-LEAVE" && x.Count != 0) &&
                         populatedRegister.Rows.Count == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == permissionAudits + 1,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AttendanceDateRanges;", 2),
+                            ("SELECT COUNT(*) FROM AuditEvents;", permissionAudits + 1)),
                         "automatic permission refresh reconciles register and dashboard totals");
                     Console.WriteLine("NATIVE AUTO REGISTER PERMISSION REPLACEMENT ACCEPTANCE PASS");
 
@@ -2613,8 +2643,9 @@ internal static class Program
                             recoveryReview.PreviewPersons[0].PersonId == autoId &&
                             recoveryReview.PreviewPersons[0].PreviousStatusId == "STS-PERMISSION" &&
                             recoveryBackend.PreviewCalls == 1 && recoveryBackend.CommitCalls.Count == 0 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == recoveryAudits &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == recoveryReceipts,
+                            await CountsMatchAsync(db,
+                                ("SELECT COUNT(*) FROM AuditEvents;", recoveryAudits),
+                                ("SELECT COUNT(*) FROM MutationReceipts;", recoveryReceipts)),
                             "automatic recovery preview is read only and identifies approved person");
                         ExecuteBoundButton(recoveryView, recoveryReview.ConfirmCommand);
                         await WaitForAsync(() => !recoveryReview.IsBusy);
@@ -2624,12 +2655,13 @@ internal static class Program
                             !recoveryReview.CanEditSelection && !string.IsNullOrWhiteSpace(recoveryReview.ErrorMessage) &&
                             recoveryBackend.CommitCalls.Count == 1 && recoveryBackend.FirstReceipt is not null,
                             "automatic recovery lost reply locks approved intent and requires explicit retry");
-                        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.StatusId='STS-PRESENT' AND a.RevisionNumber=5 AND a.Source='manual' AND a.IdempotencyKey LIKE 'AUTO08H-%';") == 1 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NULL;") == 0 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 6 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == recoveryAudits + 1 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == recoveryReceipts + 1,
+                        Require(await CountsMatchAsync(db,
+                                ("SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.StatusId='STS-PRESENT' AND a.RevisionNumber=5 AND a.Source='manual' AND a.IdempotencyKey LIKE 'AUTO08H-%';", 1),
+                                ("SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NULL;", 0),
+                                ("SELECT COUNT(*) FROM AttendanceDateRanges;", 2),
+                                ("SELECT COUNT(*) FROM AttendanceRevisions;", 6),
+                                ("SELECT COUNT(*) FROM AuditEvents;", recoveryAudits + 1),
+                                ("SELECT COUNT(*) FROM MutationReceipts;", recoveryReceipts + 1)),
                             "automatic recovery first commit is durable despite missing UI receipt");
                         // A dispatcher turn is not an operator confirmation.
                         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -2645,15 +2677,16 @@ internal static class Program
                             !recoveryReview.ConfirmCommand.CanExecute(null) && recoveryReview.CommittedCount == 1 &&
                             recoveryReview.AuditEventId == recoveryBackend.FirstReceipt!.AuditEventId,
                             "automatic recovery explicit retry reuses exact token and operation and original audit receipt");
-                        Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;") == 2 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.BeforeStatusId='STS-PERMISSION' AND r.AfterStatusId='STS-PRESENT';") == 1 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 6 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NOT NULL;") == 2 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 1 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == recoveryAudits + 1 &&
-                            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == recoveryReceipts + 1,
+                        Require(await CountsMatchAsync(db,
+                                ("SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;", 2),
+                                ("SELECT COUNT(*) FROM AttendanceRecords;", 3),
+                                ("SELECT COUNT(*) FROM AttendanceRevisions r JOIN Persons p ON p.PersonId=r.PersonId WHERE p.CurrentServiceNumberA='923453' AND r.BeforeStatusId='STS-PERMISSION' AND r.AfterStatusId='STS-PRESENT';", 1),
+                                ("SELECT COUNT(*) FROM AttendanceRevisions;", 6),
+                                ("SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NOT NULL;", 2),
+                                ("SELECT COUNT(*) FROM AttendanceDateRanges;", 2),
+                                ("SELECT COUNT(*) FROM AutoAttendanceRuns;", 1),
+                                ("SELECT COUNT(*) FROM AuditEvents;", recoveryAudits + 1),
+                                ("SELECT COUNT(*) FROM MutationReceipts;", recoveryReceipts + 1)),
                             "automatic recovery replay does not duplicate durable history audit or receipt");
                         ExecuteBoundButton(recoveryView, recoveryReview.CancelCommand);
                         await WaitForAsync(() => !recoveryReview.IsOpen && !recoveryRegister.IsLoading &&
@@ -2712,10 +2745,11 @@ internal static class Program
                         autoReview.PreviewPersons[0].PreviousStatusId == "STS-PRESENT" &&
                         populatedRegister.SelectedCount == 1 && autoReview.RangeStartDate.HasValue &&
                         autoReview.RangeEndDate.HasValue && backend.LastIssued is not null &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == logoutAudits &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == logoutReceipts &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 6,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AuditEvents;", logoutAudits),
+                            ("SELECT COUNT(*) FROM MutationReceipts;", logoutReceipts),
+                            ("SELECT COUNT(*) FROM AttendanceDateRanges;", 2),
+                            ("SELECT COUNT(*) FROM AttendanceRevisions;", 6)),
                         "automatic logout starts with real uncommitted bounded approval and no durable mutation");
                     var staleConfirm = autoReview.ConfirmCommand;
                     var stalePreview = autoReview.PreviewCommand;
@@ -2737,8 +2771,9 @@ internal static class Program
                         !staleConfirm.CanExecute(null) && !stalePreview.CanExecute(null),
                         "automatic logout clears approval identity dates and stale commands");
                     Require(await new BridgeSharedServices(db).ResolveSessionAsync(logoutNonce) is null &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 1,
+                        await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 0),
+                            ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';", 1)),
                         "automatic logout independently verifies durable session revocation");
                     // Even cached commands and direct stale asynchronous calls
                     // must not reopen or execute the discarded approval.
@@ -2753,15 +2788,16 @@ internal static class Program
                         !autoReview.IsOpen && !autoReview.HasPreview && autoReview.PreviewPersons.Count == 0 &&
                         autoDashboard.Rows.Count == 0 && autoDashboard.Counters.Count == 0,
                         "automatic logout stale calls cannot restore private data or approval");
-                    Require(await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.StatusId='STS-PRESENT' AND a.RevisionNumber=5 AND a.Source='manual' AND a.IdempotencyKey LIKE 'AUTO08H-%';") == 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 6 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges;") == 2 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NULL;") == 0 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == logoutReceipts &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == logoutAudits + 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AutoAttendanceRuns;") == 1,
+                    Require(await CountsMatchAsync(db,
+                            ("SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.StatusId='STS-PRESENT' AND a.RevisionNumber=5 AND a.Source='manual' AND a.IdempotencyKey LIKE 'AUTO08H-%';", 1),
+                            ("SELECT COUNT(*) FROM AttendanceRecords a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.StatusId='STS-ABSENT' AND a.RevisionNumber=2;", 2),
+                            ("SELECT COUNT(*) FROM AttendanceRecords;", 3),
+                            ("SELECT COUNT(*) FROM AttendanceRevisions;", 6),
+                            ("SELECT COUNT(*) FROM AttendanceDateRanges;", 2),
+                            ("SELECT COUNT(*) FROM AttendanceDateRanges WHERE EndedAtUtc IS NULL;", 0),
+                            ("SELECT COUNT(*) FROM MutationReceipts;", logoutReceipts),
+                            ("SELECT COUNT(*) FROM AuditEvents;", logoutAudits + 1),
+                            ("SELECT COUNT(*) FROM AutoAttendanceRuns;", 1)),
                         "automatic logout leaves all attendance history and receipts unchanged");
                     Console.WriteLine("NATIVE AUTO REGISTER LOGOUT PRIVACY ACCEPTANCE PASS");
 
@@ -2898,18 +2934,20 @@ internal static class Program
         ExecuteBoundButton(presenter, accounts.CloseLifecycleCommand);
         await WaitForAsync(() => !review.IsOpen);
         Require(await ReadUserAsync() == before &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits)),
             "account lifecycle canceled deactivate writes nothing");
         await OpenActionAsync(row, NativeAccountAction.Deactivate, accounts.DeactivateCommand);
         ExecuteBoundButton(presenter, review.PreviewCommand);
         await ConfirmAsync(row, false);
         var disabled = await ReadUserAsync();
         Require(disabled.Identity == before.Identity && disabled.Revision == 2 && !disabled.Active &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_DEACTIVATE';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='DeactivateUserAccount';") == 1 &&
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM AuditEvents;", audits + 1),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_DEACTIVATE';", 1),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 1),
+                ("SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='DeactivateUserAccount';", 1)) &&
             await services.ResolveSessionAsync(priorNonce) is null,
             "account lifecycle deactivation preserves account and prior session revocation");
         var disabledRow = accounts.Rows.Single();
@@ -2944,8 +2982,9 @@ internal static class Program
         reason.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
         Require(!review.CanConfirm && !review.HasPreview &&
             await ReadUserAsync() == disabled &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM AuditEvents;", audits),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 1)),
             "account lifecycle changed reason revokes approval without writes");
         ExecuteBoundButton(presenter, review.PreviewCommand);
         Require(review.Prepared?.Reason == "اعتماد إعادة التفعيل بعد التحقق",
@@ -2953,14 +2992,15 @@ internal static class Program
         await ConfirmAsync(row, true);
         var restored = await ReadUserAsync();
         Require(restored.Identity == before.Identity && restored.Active && restored.Revision == 3 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Users;") == users &&
-            await CountAsync(db, "SELECT COUNT(*) FROM UserRoleHistory;") == history &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_REACTIVATE';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ReactivateUserAccount';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 3 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0 &&
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Users;", users),
+                ("SELECT COUNT(*) FROM UserRoleHistory;", history),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits + 1),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_REACTIVATE';", 1),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 2),
+                ("SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ReactivateUserAccount';", 1),
+                ("SELECT COUNT(*) FROM Persons;", 3),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", 0)) &&
             await services.ResolveSessionAsync(priorNonce) is null,
             "account lifecycle exact two state commits preserve identity credentials history and revoked session");
         await vm.LogoutAsync();
@@ -2975,6 +3015,66 @@ internal static class Program
             await services.ResolveSessionAsync(freshNonce) is null &&
             await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
             "account lifecycle durable final logout and scrub");
+        // Keep the successful lifecycle evidence above. Extend this same isolated
+        // process with a real competing active account instead of another runner.
+        await OpenFounderCatalogueAsync();
+        row = accounts.Rows.Single();
+        Require(row.Active && row.Revision == 3, "account eligibility reactivated source");
+        await OpenActionAsync(row, NativeAccountAction.Deactivate, accounts.DeactivateCommand);
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await ConfirmAsync(row, false);
+        var blocked = await ReadUserAsync();
+        var principal = await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce);
+        Require(principal is not null && original.PersonId is not null,
+            "account eligibility canonical founder principal and person");
+        string replacementPassword = "CcX789" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+        var replacement = await new UserAccountManagementService(db).CreateAsync(new System.Text.Json.Nodes.JsonObject
+        {
+            ["personId"] = original.PersonId, ["username"] = "probe-replacement-supervisor",
+            ["role"] = UserRole.Supervisor.ToString(), ["password"] = replacementPassword,
+            ["passwordConfirmation"] = replacementPassword, ["operationId"] = Guid.NewGuid().ToString("N")
+        }, principal!, CancellationToken.None);
+        Require(replacement.Success, "account eligibility real competing active account");
+        long blockedUsers = await CountAsync(db, "SELECT COUNT(*) FROM Users;");
+        long blockedAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long blockedReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        row = accounts.Rows.Single();
+        Require(!row.Active && row.Revision == 4 && blockedUsers == users + 1,
+            "account eligibility original remains disabled with competing account");
+        await OpenActionAsync(row, NativeAccountAction.Reactivate, accounts.ReactivateCommand);
+        var blockedReason = FindVisible<TextBox>(presenter, b =>
+            b.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "Reason")!;
+        blockedReason.SetCurrentValue(TextBox.TextProperty, "مراجعة أهلية الحساب الأصلي");
+        blockedReason.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await WaitForAsync(() => review.CanConfirm &&
+            FindVisible<Button>(presenter, b => Equals(b.Content, review.ConfirmLabel)) is { IsEnabled: true });
+        var blockedSubmit = FindVisible<Button>(presenter, b => Equals(b.Content, review.ConfirmLabel))!;
+        blockedSubmit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, blockedSubmit));
+        await WaitForAsync(() => !review.IsBusy && review.NeedsReload);
+        Require(review.Receipt is null && review.Prepared is null && !review.CanConfirm &&
+            !review.HasUnverifiedCommit && !string.IsNullOrWhiteSpace(review.Error) &&
+            await ReadUserAsync() == blocked,
+            "account eligibility competing account rejects native reactivation");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM Users;") == blockedUsers &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == blockedAudits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == blockedReceipts &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Users WHERE Username='probe-replacement-supervisor' AND ActiveFlag=1;") == 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 3,
+            "account eligibility rejection preserves all durable counts");
+        ExecuteBoundButton(presenter, accounts.CloseLifecycleCommand);
+        await WaitForAsync(() => !review.IsOpen && accounts.IsDataConnected && !accounts.IsLoading &&
+            accounts.Rows.Count == 1 && accounts.Rows.Single().Revision == 4);
+        Require(!accounts.Rows.Single().Active && review.Receipt is null,
+            "account eligibility refreshed original still disabled");
+        await vm.LogoutAsync();
+        Require(!await vm.LoginAsync(username, password) && !vm.IsAuthenticated,
+            "account eligibility denied original login after rejection");
+        Require(await vm.LoginAsync("probe-replacement-supervisor", replacementPassword) &&
+            vm.ActiveRole == UserRole.Supervisor, "account eligibility competing account remains usable");
+        await vm.LogoutAsync();
+        Require(!vm.IsAuthenticated && await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
+            "account eligibility final session revoked");
         Console.WriteLine("NATIVE ACCOUNT LIFECYCLE ACCEPTANCE PASS");
     }
 
@@ -3068,8 +3168,9 @@ internal static class Program
         await WaitForAsync(() => !review.IsBusy && password.Password.Length == 0 && confirmation.Password.Length == 0);
         Require(review.Receipt is null && review.CanConfirm && !string.IsNullOrWhiteSpace(review.Error) &&
             await ReadCredentialAsync() == before &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits)),
             "account password mismatch denies rotation without writes");
         password.Password = confirmation.Password = newPassword;
         submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
@@ -3082,14 +3183,15 @@ internal static class Program
         var after = await ReadCredentialAsync();
         Require(after.Hash != before.Hash && after.Salt != before.Salt && after.Identity == before.Identity,
             "account password credential hash and salt rotate without identity change");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Users;") == users &&
-            await CountAsync(db, "SELECT COUNT(*) FROM UserRoleHistory;") == history &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ChangeUserPassword';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_PASSWORD_CHANGE';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 3 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0 &&
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Users;", users),
+                ("SELECT COUNT(*) FROM UserRoleHistory;", history),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 1),
+                ("SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ChangeUserPassword';", 1),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits + 1),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_PASSWORD_CHANGE';", 1),
+                ("SELECT COUNT(*) FROM Persons;", 3),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", 0)) &&
             await services.ResolveSessionAsync(priorNonce) is null,
             "account password exactly one rotation audit receipt and prior session remains revoked");
         ExecuteBoundButton(presenter, accounts.CloseLifecycleCommand);
@@ -3185,9 +3287,10 @@ internal static class Program
                     ["operationId"] = Guid.NewGuid().ToString("N")
                 }, actor!, CancellationToken.None);
                 Require(!rejected.Success && rejected.Code == BridgeErrorCodes.Unauthorized &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM Users;") == users &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+                    await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM Users;", users),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", receipts),
+                        ("SELECT COUNT(*) FROM AuditEvents;", audits)),
                     "account roles canonical service denies escalation without writes");
             }
             role.SetCurrentValue(System.Windows.Controls.Primitives.Selector.SelectedValueProperty, targetRole);
@@ -3276,11 +3379,12 @@ internal static class Program
             Require(Convert.ToInt64(await command.ExecuteScalarAsync()) == 1,
                 "account roles durable ordinary-admin attribution");
         }
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Users;") == initialUsers + 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == initialReceipts + 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_CREATE';") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 3 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Users;", initialUsers + 2),
+                ("SELECT COUNT(*) FROM MutationReceipts;", initialReceipts + 2),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_CREATE';", 2),
+                ("SELECT COUNT(*) FROM Persons;", 3),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", 0)),
             "account roles exactly two account commits and no attendance mutation");
         await LogoutAndVerifyAsync();
         Require(await vm.LoginAsync(supervisor.Username, supervisorPassword) &&
@@ -3383,9 +3487,10 @@ internal static class Program
             submit!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
             await WaitForAsync(() => !create.IsBusy && password.Password.Length == 0 && confirmation.Password.Length == 0);
             Require(create.Receipt is null && create.CanConfirm && !string.IsNullOrWhiteSpace(create.Error) &&
-                await CountAsync(db, "SELECT COUNT(*) FROM Users;") == users &&
-                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
-                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+                await CountsMatchAsync(db,
+                    ("SELECT COUNT(*) FROM Users;", users),
+                    ("SELECT COUNT(*) FROM MutationReceipts;", receipts),
+                    ("SELECT COUNT(*) FROM AuditEvents;", audits)),
                 "account commit mismatched password rejected without writes");
             password.Password = creationPassword;
             confirmation.Password = creationPassword;
@@ -3419,13 +3524,14 @@ internal static class Program
                 Require(Convert.ToInt64(await command.ExecuteScalarAsync()) == 1,
                     "account commit immutable role history");
             }
-            Require(await CountAsync(db, "SELECT COUNT(*) FROM Users;") == users + 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_CREATE';") == 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='CreateUserAccount';") == 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == persons &&
-                await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 0,
+            Require(await CountsMatchAsync(db,
+                    ("SELECT COUNT(*) FROM Users;", users + 1),
+                    ("SELECT COUNT(*) FROM AuditEvents;", audits + 1),
+                    ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_CREATE';", 1),
+                    ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 1),
+                    ("SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='CreateUserAccount';", 1),
+                    ("SELECT COUNT(*) FROM Persons;", persons),
+                    ("SELECT COUNT(*) FROM AttendanceRecords;", 0)),
                 "account commit exactly one audit receipt and no roster mutation");
             ExecuteBoundButton(presenter, accounts.CloseCreateCommand);
             await WaitForAsync(() => !create.IsOpen && accounts.IsDataConnected && !accounts.IsLoading);
@@ -3444,10 +3550,11 @@ internal static class Program
         ExecuteBoundButton(presenter, accounts.CloseCreateCommand);
         await WaitForAsync(() => !create.IsOpen);
         Require(create.Prepared is null && create.Receipt is null && create.People.Count == 0 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Users;") == users &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == persons,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Users;", users),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts),
+                ("SELECT COUNT(*) FROM Persons;", persons)),
             "account review canceled without durable business writes");
         Console.WriteLine("NATIVE ACCOUNT CREATE REVIEW ACCEPTANCE PASS");
     }
@@ -3682,9 +3789,10 @@ internal static class Program
         Require(Directory.GetFiles(outputFolder).Length == 2 && Directory.GetFiles(outputFolder, "*.part").Length == 0 &&
             File.ReadAllText(sentinel) == "keep prior files" &&
             await new OutputDirectorySettings(db).GetAsync() == configured &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 3 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons;", 3),
+                ("SELECT COUNT(*) FROM AttendanceRecords WHERE StatusId='STS-ABSENT' AND RevisionNumber=2;", 2),
+                ("SELECT COUNT(*) FROM AttendanceRevisions;", 2)),
             "roster export preserves attendance prior files and global output preference");
         ExecuteBoundButton(presenter, excel.CloseCommand);
         Require(!excel.IsOpen && excel.Receipt is null && !excel.HasResultFiles && !excel.CanConfirm,
@@ -4413,8 +4521,9 @@ internal static class Program
         long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
         long auditImports = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_IMPORT';");
         long auditSites = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='SITE_CREATE';");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA IN ('934561','934562');") == 0 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Sites WHERE VisibleName='موقع استيراد تجريبي';") == 0 &&
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA IN ('934561','934562');", 0),
+                ("SELECT COUNT(*) FROM Sites WHERE VisibleName='موقع استيراد تجريبي';", 0)) &&
             batches == 0 && issues == 0, "native import commit fresh isolated fixture");
         ExecuteBoundButton(presenter, admin.OpenExcelImportCommand);
         await WaitForAsync(() => import.IsOpen && import.CanSelect &&
@@ -4446,8 +4555,9 @@ internal static class Program
             Check(nameof(NativeExcelPersonnelImportViewModel.ApproveCreatingSites), true);
             Check(nameof(NativeExcelPersonnelImportViewModel.AcknowledgeSimilarNames), true);
             Require(import.CanCommit && await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == persons &&
-                await CountAsync(db, "SELECT COUNT(*) FROM ImportBatches;") == batches &&
-                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+                await CountsMatchAsync(db,
+                    ("SELECT COUNT(*) FROM ImportBatches;", batches),
+                    ("SELECT COUNT(*) FROM MutationReceipts;", receipts)),
                 "native import commit approval is nonmutating");
             ExecuteBoundButton(presenter, import.CommitCommand);
             await WaitForAsync(() => !import.IsBusy);
@@ -4457,15 +4567,16 @@ internal static class Program
                 receipt.CustomUpdatedCount == 0 && import.ReceiptSummary.Contains(receipt.ImportBatchId, StringComparison.Ordinal),
                 "native import commit verified receipt and duplicate confirmation denied");
             import.CommitCommand.Execute(null);
-            Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == persons + 2 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM Sites;") == sites + 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM ImportBatches;") == batches + 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM ImportIssues;") == issues + 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_IMPORT';") == auditImports + 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='SITE_CREATE';") == auditSites + 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM Persons p JOIN PersonAssignments a ON a.PersonId=p.PersonId JOIN Sites s ON s.SiteId=a.SiteId WHERE p.CurrentServiceNumberA IN ('934561','934562') AND p.ActiveFlag=1 AND p.RowVersion=1 AND a.ValidToLocalDate IS NULL AND s.VisibleName='موقع استيراد تجريبي';") == 2 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM ImportIssues WHERE RawServiceNumberA='923451' AND RowNumber=3 AND IssueReasonArabic<>'';") == 1,
+            Require(await CountsMatchAsync(db,
+                    ("SELECT COUNT(*) FROM Persons;", persons + 2),
+                    ("SELECT COUNT(*) FROM Sites;", sites + 1),
+                    ("SELECT COUNT(*) FROM ImportBatches;", batches + 1),
+                    ("SELECT COUNT(*) FROM ImportIssues;", issues + 1),
+                    ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 1),
+                    ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSONNEL_IMPORT';", auditImports + 1),
+                    ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='SITE_CREATE';", auditSites + 1),
+                    ("SELECT COUNT(*) FROM Persons p JOIN PersonAssignments a ON a.PersonId=p.PersonId JOIN Sites s ON s.SiteId=a.SiteId WHERE p.CurrentServiceNumberA IN ('934561','934562') AND p.ActiveFlag=1 AND p.RowVersion=1 AND a.ValidToLocalDate IS NULL AND s.VisibleName='موقع استيراد تجريبي';", 2),
+                    ("SELECT COUNT(*) FROM ImportIssues WHERE RawServiceNumberA='923451' AND RowNumber=3 AND IssueReasonArabic<>'';", 1)),
                 "native import commit exact people sites batch issues receipts and audit");
             foreach (string query in immutableQueries)
                 Require(await SnapshotAsync(query) == baseline[query], "native import commit preserves existing identity assignment attendance and values: " + query);
@@ -4509,9 +4620,10 @@ internal static class Program
                 "native import outcome refresh rejects stale selection and clears export approval");
             ExecuteBoundButton(presenter, history.CloseCommand);
             Require(!history.IsOpen && history.Batches.Count == 0 && history.SelectedDetail is null &&
-                await CountAsync(db, "SELECT COUNT(*) FROM ImportBatches;") == batches + 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM ImportIssues;") == issues + 1 &&
-                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
+                await CountsMatchAsync(db,
+                    ("SELECT COUNT(*) FROM ImportBatches;", batches + 1),
+                    ("SELECT COUNT(*) FROM ImportIssues;", issues + 1),
+                    ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 1)),
                 "native import outcome read-only and close scrubs history");
             Console.WriteLine("NATIVE EXCEL IMPORT COMMIT OUTCOME ACCEPTANCE PASS");
         }
@@ -4675,8 +4787,9 @@ internal static class Program
             await WaitForAsync(() => !layout.IsBusy);
             Require(!layout.HasUnverifiedCommit && !layout.CanConfirm && layout.Rows.Count == 0 &&
                 layout.ReviewNote.StartsWith("تم اعتماد التغيير", StringComparison.Ordinal) &&
-                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == expectedAudits &&
-                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == expectedReceipts,
+                await CountsMatchAsync(db,
+                    ("SELECT COUNT(*) FROM AuditEvents;", expectedAudits),
+                    ("SELECT COUNT(*) FROM MutationReceipts;", expectedReceipts)),
                 "roster commit verified receipt and exactly one audit and receipt: " + layout.Error);
             ExecuteBoundButton(presenter, layout.CloseCommand);
             Require(!layout.IsOpen && layout.Rows.Count == 0 && !layout.HasDraft,
@@ -4695,8 +4808,9 @@ internal static class Program
         var created = layout.Rows.Single(row => row.Caption == original);
         Require(created.Active && created.Visible && !created.IsSystemProtected && created.FieldType == 1 &&
             created.DisplayOrder == activeBefore + 1 && created.StoredValueCount == 0 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions;") == definitions + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions WHERE ArabicCaption='عمود اعتماد تجريبي' AND ActiveFlag=1 AND VisibleFlag=1;") == 1,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM CustomFieldDefinitions;", definitions + 1),
+                ("SELECT COUNT(*) FROM CustomFieldDefinitions WHERE ArabicCaption='عمود اعتماد تجريبي' AND ActiveFlag=1 AND VisibleFlag=1;", 1)),
             "roster commit create persists exactly one custom definition");
         long expectedValues = 0;
         if (populated)
@@ -4764,15 +4878,17 @@ internal static class Program
             retired.TechnicalKey == created.TechnicalKey && retired.Snapshot != edited.Snapshot &&
             retired.StoredValueCount == expectedValues && layout.Rows.Count(row => row.Active) == activeBefore &&
             !layout.EditCommand.CanExecute(retired) && !layout.DeactivateCommand.CanExecute(retired) &&
-            await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions;") == definitions + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions WHERE ArabicCaption='عمود اعتماد معدل' AND ActiveFlag=0 AND VisibleFlag=0;") == 1,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM CustomFieldDefinitions;", definitions + 1),
+                ("SELECT COUNT(*) FROM CustomFieldDefinitions WHERE ArabicCaption='عمود اعتماد معدل' AND ActiveFlag=0 AND VisibleFlag=0;", 1)),
             "roster commit retirement retains historical identity without deletion");
         Require(await SnapshotAsync("SELECT * FROM CustomFieldValues ORDER BY rowid;") == valuesBefore &&
             await SnapshotAsync("SELECT * FROM AttendanceRecords ORDER BY rowid;") == attendanceBefore &&
             await SnapshotAsync("SELECT * FROM CustomFieldDefinitions WHERE IsSystemProtected=1 ORDER BY DisplayOrder;") == protectedBefore &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ROSTER_COLUMN_CREATE';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ROSTER_COLUMN_EDIT';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ROSTER_COLUMN_DEACTIVATE';") == 1,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ROSTER_COLUMN_CREATE';", 1),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ROSTER_COLUMN_EDIT';", 1),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ROSTER_COLUMN_DEACTIVATE';", 1)),
             "roster commit preserves attendance values and protected definitions with exact operation audits");
         ExecuteBoundButton(presenter, layout.CloseCommand);
         Console.WriteLine("NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS");
@@ -4830,9 +4946,10 @@ internal static class Program
         ExecuteBoundButton(presenter, layout.CloseCommand);
         Require(!layout.IsOpen && layout.Rows.Count == 0 && !layout.EditCommand.CanExecute(system),
             "roster layout close rejects stale row");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldDefinitions;") == definitions &&
-            await CountAsync(db, "SELECT COUNT(*) FROM CustomFieldValues;") == values &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM CustomFieldDefinitions;", definitions),
+                ("SELECT COUNT(*) FROM CustomFieldValues;", values),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits)),
             "roster layout review preserves definitions values and audit");
         Console.WriteLine("NATIVE ROSTER LAYOUT REVIEW ACCEPTANCE PASS");
     }
@@ -4950,11 +5067,12 @@ internal static class Program
         Require(catalog.Receipt is { Revision: 2 } renamed && renamed.SiteId == siteId &&
             renamed.Name == newName && !catalog.HasUnverifiedCommit && !catalog.CanConfirm,
             "site actual rename receipt preserves stable identity: " + catalog.Error);
-        Require(await CountAsync(db, $"SELECT COUNT(*) FROM Sites WHERE SiteId='{siteId}' AND VisibleName='{newName}' AND ActiveFlag=1 AND RowVersion=2;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM SiteNameHistory WHERE SiteId='{siteId}' AND VisibleNameSnapshot='{oldName}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM SiteNameHistory WHERE SiteId='{siteId}' AND VisibleNameSnapshot='{newName}' AND ValidFromLocalDate='{today}' AND ValidToLocalDate IS NULL;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId='{siteId}' AND OperationCode='SITE_RENAME';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;") == assignments,
+        Require(await CountsMatchAsync(db,
+                ($"SELECT COUNT(*) FROM Sites WHERE SiteId='{siteId}' AND VisibleName='{newName}' AND ActiveFlag=1 AND RowVersion=2;", 1),
+                ($"SELECT COUNT(*) FROM SiteNameHistory WHERE SiteId='{siteId}' AND VisibleNameSnapshot='{oldName}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';", 1),
+                ($"SELECT COUNT(*) FROM SiteNameHistory WHERE SiteId='{siteId}' AND VisibleNameSnapshot='{newName}' AND ValidFromLocalDate='{today}' AND ValidToLocalDate IS NULL;", 1),
+                ($"SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId='{siteId}' AND OperationCode='SITE_RENAME';", 1),
+                ("SELECT COUNT(*) FROM PersonAssignments;", assignments)),
             "site rename durable history intervals and assignment preservation");
         ExecuteBoundButton(view, catalog.CloseCommand);
         await WaitForAsync(() => !catalog.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
@@ -4974,8 +5092,9 @@ internal static class Program
         Require(retirement.Preview is { Eligible: true, ActiveCount: 1 } preview &&
             preview.SiteId == siteId && preview.Revision == 2 && preview.SiteName == newName &&
             preview.EffectiveDate == today && preview.DestinationSiteId == "SITE-UNSPECIFIED" && !retirement.CanConfirm &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;") == assignments &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM PersonAssignments;", assignments),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits + 1)),
             "site actual retirement preview exact prior assignment and no writes");
         await WaitForAsync(() => FindVisible<CheckBox>(retireView, x =>
             System.Windows.Automation.AutomationProperties.GetName(x) ==
@@ -4992,12 +5111,13 @@ internal static class Program
             retired.SiteId == siteId && retired.SiteName == newName && retired.EffectiveDate == today &&
             retired.DestinationSiteId == "SITE-UNSPECIFIED" && !retirement.HasUnverifiedCommit && !retirement.CanConfirm,
             "site actual retirement verified atomic receipt: " + retirement.Error);
-        Require(await CountAsync(db, $"SELECT COUNT(*) FROM Sites WHERE SiteId='{siteId}' AND VisibleName='{newName}' AND ActiveFlag=0 AND RowVersion=3;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE AssignmentId='ASG-SITE-COMMIT-PROBE' AND PersonId='{personId}' AND SiteId='{siteId}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{personId}' AND SiteId='SITE-UNSPECIFIED' AND ValidFromLocalDate='{today}' AND ValidToLocalDate IS NULL;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM Persons WHERE PersonId='{personId}' AND CurrentServiceNumberA='925903' AND ActiveFlag=1 AND OrganizationalStatus=1 AND RowVersion=2;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId='{siteId}' AND OperationCode='SITE_RETIRE';") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId='{personId}' AND OperationCode='SITE_RETIRE_PERSON_REASSIGNED';") == 1,
+        Require(await CountsMatchAsync(db,
+                ($"SELECT COUNT(*) FROM Sites WHERE SiteId='{siteId}' AND VisibleName='{newName}' AND ActiveFlag=0 AND RowVersion=3;", 1),
+                ($"SELECT COUNT(*) FROM PersonAssignments WHERE AssignmentId='ASG-SITE-COMMIT-PROBE' AND PersonId='{personId}' AND SiteId='{siteId}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';", 1),
+                ($"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{personId}' AND SiteId='SITE-UNSPECIFIED' AND ValidFromLocalDate='{today}' AND ValidToLocalDate IS NULL;", 1),
+                ($"SELECT COUNT(*) FROM Persons WHERE PersonId='{personId}' AND CurrentServiceNumberA='925903' AND ActiveFlag=1 AND OrganizationalStatus=1 AND RowVersion=2;", 1),
+                ($"SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId='{siteId}' AND OperationCode='SITE_RETIRE';", 1),
+                ($"SELECT COUNT(*) FROM AuditEvents WHERE TargetEntityId='{personId}' AND OperationCode='SITE_RETIRE_PERSON_REASSIGNED';", 1)),
             "site retirement durable dated reassignment and exact audits");
         ExecuteBoundButton(retireView, retirement.CloseCommand);
         // Retirement's committed-close event refreshes the parent directory.
@@ -5040,13 +5160,14 @@ internal static class Program
             admin.Rows[0].Active && admin.Rows[0].Revision == 2,
             "site retirement refreshed destination shows exactly one reassigned active identity");
         await admin.SelectSiteAsync("");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Sites;") == sites &&
-            await CountAsync(db, "SELECT COUNT(*) FROM SiteNameHistory;") == history + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == people &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;") == assignments + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 3 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == movements &&
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Sites;", sites),
+                ("SELECT COUNT(*) FROM SiteNameHistory;", history + 1),
+                ("SELECT COUNT(*) FROM Persons;", people),
+                ("SELECT COUNT(*) FROM PersonAssignments;", assignments + 1),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits + 3),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 2),
+                ("SELECT COUNT(*) FROM PersonnelMovements;", movements)) &&
             await SnapshotAsync("SELECT * FROM AttendanceRecords ORDER BY rowid;") == attendance &&
             await SnapshotAsync("SELECT * FROM AttendanceRevisions ORDER BY rowid;") == revisions &&
             await SnapshotAsync("SELECT * FROM PersonIdentityHistory ORDER BY rowid;") == identities,
@@ -5138,12 +5259,13 @@ internal static class Program
         ExecuteBoundButton(view, catalog.CloseCommand);
         Require(!catalog.IsOpen && !catalog.RenameCommand.CanExecute(row) && !catalog.RetireCommand.CanExecute(row),
             "site cancelled catalogue rejects stale row");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Sites;") == definitions &&
-            await CountAsync(db, "SELECT COUNT(*) FROM SiteNameHistory;") == history &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;") == assignments &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == records &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Sites WHERE VisibleName='موقع الاختبار الثاني' AND ActiveFlag=1 AND RowVersion=1;") == 1,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Sites;", definitions),
+                ("SELECT COUNT(*) FROM SiteNameHistory;", history),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits),
+                ("SELECT COUNT(*) FROM PersonAssignments;", assignments),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", records),
+                ("SELECT COUNT(*) FROM Sites WHERE VisibleName='موقع الاختبار الثاني' AND ActiveFlag=1 AND RowVersion=1;", 1)),
             "site rename and retirement reviews preserve canonical definitions history assignments attendance and audits");
     }
 
@@ -5199,9 +5321,10 @@ internal static class Program
         Require(!catalog.IsReviewing && !catalog.CanConfirm, "site changed name revokes review");
         ExecuteBoundButton(presenter, catalog.CancelDraftCommand);
         Require(!catalog.HasDraft && catalog.DraftName == "" && !catalog.CanConfirm &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Sites;") == siteCount &&
-            await CountAsync(db, "SELECT COUNT(*) FROM SiteNameHistory;") == siteHistory &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == siteAudits,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Sites;", siteCount),
+                ("SELECT COUNT(*) FROM SiteNameHistory;", siteHistory),
+                ("SELECT COUNT(*) FROM AuditEvents;", siteAudits)),
             "site cancelled review preserves definitions history and audit");
         ExecuteBoundButton(presenter, catalog.CreateCommand);
         await WaitForAsync(() => catalog.IsCreating && FindVisible<TextBox>(presenter, field =>
@@ -5664,8 +5787,9 @@ internal static class Program
         // attendance row may still appear in the temporal dashboard roster.
         // The standalone search must not change that roster or its totals.
         await RecordProbeOperatorActionAsync(vm, "unified lookup externally transferred person");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA='923452' AND ActiveFlag=0 AND OrganizationalStatus=2;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923452' AND a.ValidToLocalDate IS NULL;") == 0,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA='923452' AND ActiveFlag=0 AND OrganizationalStatus=2;", 1),
+                ("SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923452' AND a.ValidToLocalDate IS NULL;", 0)),
             "external lookup begins with durable inactive identity and closed assignment");
         vm.NavigateCommand.Execute(NativeScreen.Dashboard);
         var externalDashboard = vm.Dashboard;
@@ -5708,12 +5832,13 @@ internal static class Program
             externalDashboard.TotalForce == externalForce && externalDashboard.TotalRows == externalTotal &&
             externalDashboard.Rows.Select(x => x.PersonId).SequenceEqual(externalRosterIds),
             "external lookup close scrubs private results and preserves dashboard snapshot");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA='923452' AND ActiveFlag=0 AND OrganizationalStatus=2;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=2;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == 3 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == externalAudits,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA='923452' AND ActiveFlag=0 AND OrganizationalStatus=2;", 1),
+                ("SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=2;", 1),
+                ("SELECT COUNT(*) FROM PersonnelMovements;", 2),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", 3),
+                ("SELECT COUNT(*) FROM AttendanceRevisions;", 2),
+                ("SELECT COUNT(*) FROM AuditEvents;", externalAudits)),
             "external lookup preserves durable movement attendance revisions and audit");
         Console.WriteLine("NATIVE EXTERNAL PERSON LOOKUP ACCEPTANCE PASS");
         vm.NavigateCommand.Execute(NativeScreen.Administration);
@@ -6143,9 +6268,10 @@ internal static class Program
         }
         long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
         long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
-        Require(await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{id}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate IS NULL;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM Users WHERE UserId='{accountId}' AND LinkedPersonId='{id}' AND ActiveFlag=1 AND RowVersion=1;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM UserSessions WHERE UserId='{accountId}' AND RevokedFlag=0;") == 1,
+        Require(await CountsMatchAsync(db,
+                ($"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{id}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate IS NULL;", 1),
+                ($"SELECT COUNT(*) FROM Users WHERE UserId='{accountId}' AND LinkedPersonId='{id}' AND ActiveFlag=1 AND RowVersion=1;", 1),
+                ($"SELECT COUNT(*) FROM UserSessions WHERE UserId='{accountId}' AND RevokedFlag=0;", 1)),
             "eligible archive fixture has prior assignment and active linked account session");
         async Task<string[]> ReadHistoricalAttendanceAsync()
         {
@@ -6209,8 +6335,9 @@ internal static class Program
             preview.Candidates.Count == 1 && preview.Candidates[0].Member.PersonId == id &&
             preview.Candidates[0].Member.Revision == 1 && preview.Candidates[0].Blocker is null &&
             preview.Candidates[0].AttendanceDays == 1 && !removal.CanConfirm &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM AuditEvents;", audits),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts)),
             "eligible archive canonical preview approves scope without writing business evidence: " + removal.Error);
         string token = removal.Preview!.PreviewToken;
         await WaitForAsync(() => FindVisible<DataGrid>(presenter, g => ReferenceEquals(g.ItemsSource, removal.Candidates)) is { IsReadOnly: true });
@@ -6229,16 +6356,18 @@ internal static class Program
             receipt.PreviewToken == token && receipt.ArchivedPersonIds.SequenceEqual(new[] { id }) &&
             !removal.HasUnverifiedCommit && !removal.ConfirmCommand.CanExecute(null),
             "eligible archive canonical receipt confirms one identity exactly once: " + removal.Error);
-        Require(await CountAsync(db, $"SELECT COUNT(*) FROM Persons WHERE PersonId='{id}' AND OrganizationalStatus=4 AND ActiveFlag=0 AND RowVersion=2;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{id}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{id}';") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId='{id}';") == 1,
+        Require(await CountsMatchAsync(db,
+                ($"SELECT COUNT(*) FROM Persons WHERE PersonId='{id}' AND OrganizationalStatus=4 AND ActiveFlag=0 AND RowVersion=2;", 1),
+                ($"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{id}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';", 1),
+                ($"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{id}';", 1),
+                ($"SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId='{id}';", 1)),
             "eligible archive closes assignment prospectively and retains original identity history");
-        Require(await CountAsync(db, $"SELECT COUNT(*) FROM Users WHERE UserId='{accountId}' AND LinkedPersonId='{id}' AND ActiveFlag=0 AND RowVersion=2;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM UserSessions WHERE UserId='{accountId}' AND RevokedFlag=1;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND' AND TargetEntityId='{accountId}';") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE' AND TargetEntityId='{id}';") == 1,
+        Require(await CountsMatchAsync(db,
+                ($"SELECT COUNT(*) FROM Users WHERE UserId='{accountId}' AND LinkedPersonId='{id}' AND ActiveFlag=0 AND RowVersion=2;", 1),
+                ($"SELECT COUNT(*) FROM UserSessions WHERE UserId='{accountId}' AND RevokedFlag=1;", 1),
+                ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 1),
+                ($"SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND' AND TargetEntityId='{accountId}';", 1),
+                ($"SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE' AND TargetEntityId='{id}';", 1)),
             "eligible archive atomically suspends linked account and revokes only its session");
         Require(await sessionVerifier.ResolveSessionAsync(nonce) is null,
             "eligible archive previously resolvable nonce is rejected after suspension");
@@ -6247,8 +6376,9 @@ internal static class Program
         Require(deniedPrincipal is null && deniedFailure is { Success: false } &&
             deniedFailure.ErrorCode == BridgeErrorCodes.Unauthorized &&
             deniedFailure.MessageAr == "الحساب معطّل." &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM UserSessions WHERE UserId='{accountId}';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 1 &&
+            await CountsMatchAsync(db,
+                ($"SELECT COUNT(*) FROM UserSessions WHERE UserId='{accountId}';", 1),
+                ("SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;", 1)) &&
             vm.IsAuthenticated,
             "eligible archive correct password cannot sign in after linked account suspension");
         Require((await ReadHistoricalAttendanceAsync()).SequenceEqual(historicalAttendance, StringComparer.Ordinal),
@@ -6262,12 +6392,13 @@ internal static class Program
         Require(admin.Rows[0].PersonId == id && !admin.Rows[0].Active && admin.Rows[0].StatusName == "مؤرشف" &&
             admin.Rows[0].Revision == 2 && !admin.OpenRemovalCommand.CanExecute(null),
             "eligible archive archived roster retains exact original identity");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == personnel + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == movements &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons;", personnel + 1),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", attendance + 1),
+                ("SELECT COUNT(*) FROM AttendanceRevisions;", revisions),
+                ("SELECT COUNT(*) FROM PersonnelMovements;", movements),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits + 2),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 1)),
             "eligible archive preserves prior attendance and movements and writes exact audits and receipt");
         Console.WriteLine("NATIVE ROSTER ARCHIVE ELIGIBLE ACCOUNT ACCEPTANCE PASS");
         Console.WriteLine("NATIVE ROSTER ARCHIVE HISTORICAL ATTENDANCE AUTH ACCEPTANCE PASS");
@@ -6326,8 +6457,9 @@ internal static class Program
             }
             transaction.Commit();
         }
-        Require(await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId LIKE 'PER-ARCHIVE-BATCH-%' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate IS NULL;") == 2 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{blocked}' AND ValidFromLocalDate='{today}' AND ValidToLocalDate IS NULL;") == 1,
+        Require(await CountsMatchAsync(db,
+                ($"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId LIKE 'PER-ARCHIVE-BATCH-%' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate IS NULL;", 2),
+                ($"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{blocked}' AND ValidFromLocalDate='{today}' AND ValidToLocalDate IS NULL;", 1)),
             "mixed archive fixture independently proves two eligible and one same-day assignment");
         var admin = vm.Administration;
         await admin.SelectStatusAsync(1);
@@ -6369,10 +6501,11 @@ internal static class Program
         Require(removal.IdentityReviewed && removal.AccountSuspensionAcknowledged &&
             !removal.ConfirmCommand.CanExecute(null), "mixed archive acknowledgements cannot authorize partial batch");
         await removal.ConfirmAsync();
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId LIKE 'PER-ARCHIVE-BATCH-%' AND ActiveFlag=1 AND RowVersion=1;") == 3 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE PersonId LIKE 'PER-ARCHIVE-BATCH-%' AND ValidToLocalDate IS NULL;") == 3 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons WHERE PersonId LIKE 'PER-ARCHIVE-BATCH-%' AND ActiveFlag=1 AND RowVersion=1;", 3),
+                ("SELECT COUNT(*) FROM PersonAssignments WHERE PersonId LIKE 'PER-ARCHIVE-BATCH-%' AND ValidToLocalDate IS NULL;", 3),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts)),
             "mixed archive blocked batch leaves every member and durable write count unchanged");
         removal.Options.Single(x => x.PersonId == blocked).IsSelected = false;
         Require(removal.SelectedCount == 2 && !removal.HasPreview && !removal.IdentityReviewed &&
@@ -6394,11 +6527,12 @@ internal static class Program
         Require(removal.Receipt is { } receipt && receipt.PreviewToken == token && receipt.BusinessDate == today &&
             receipt.ArchivedPersonIds.SequenceEqual(ordered) && !removal.HasUnverifiedCommit && !removal.CanConfirm,
             "mixed archive verified receipt contains both and only approved members");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId IN ('PER-ARCHIVE-BATCH-1','PER-ARCHIVE-BATCH-2') AND OrganizationalStatus=4 AND ActiveFlag=0 AND RowVersion=2;") == 2 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId IN ('PER-ARCHIVE-BATCH-1','PER-ARCHIVE-BATCH-2') AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';") == 2 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM Persons WHERE PersonId='{blocked}' AND OrganizationalStatus=1 AND ActiveFlag=1 AND RowVersion=1;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{blocked}' AND ValidFromLocalDate='{today}' AND ValidToLocalDate IS NULL;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId LIKE 'PER-ARCHIVE-BATCH-%';") == 3,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons WHERE PersonId IN ('PER-ARCHIVE-BATCH-1','PER-ARCHIVE-BATCH-2') AND OrganizationalStatus=4 AND ActiveFlag=0 AND RowVersion=2;", 2),
+                ($"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId IN ('PER-ARCHIVE-BATCH-1','PER-ARCHIVE-BATCH-2') AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';", 2),
+                ($"SELECT COUNT(*) FROM Persons WHERE PersonId='{blocked}' AND OrganizationalStatus=1 AND ActiveFlag=1 AND RowVersion=1;", 1),
+                ($"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{blocked}' AND ValidFromLocalDate='{today}' AND ValidToLocalDate IS NULL;", 1),
+                ("SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId LIKE 'PER-ARCHIVE-BATCH-%';", 3)),
             "mixed archive commits both eligible members and preserves excluded individual and history");
         ExecuteBoundButton(presenter, removal.CloseCommand);
         await WaitForAsync(() => !removal.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
@@ -6408,13 +6542,14 @@ internal static class Program
         await WaitForAsync(() => admin.IsDataConnected && !admin.IsLoading && admin.Rows.Count == 2);
         Require(admin.Rows.Select(x => x.PersonId).ToHashSet(StringComparer.Ordinal).SetEquals(eligible) &&
             admin.Rows.All(x => !x.Active && x.Revision == 2), "mixed archive archived roster reconciles both approved identities");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == originalPeople + 3 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == movements &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE' AND TargetEntityId IN ('PER-ARCHIVE-BATCH-1','PER-ARCHIVE-BATCH-2');") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons;", originalPeople + 3),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", attendance),
+                ("SELECT COUNT(*) FROM AttendanceRevisions;", revisions),
+                ("SELECT COUNT(*) FROM PersonnelMovements;", movements),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits + 2),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE' AND TargetEntityId IN ('PER-ARCHIVE-BATCH-1','PER-ARCHIVE-BATCH-2');", 2),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 1)),
             "mixed archive writes exactly two audits and one atomic receipt without changing attendance or movement history");
         Console.WriteLine("NATIVE ROSTER ARCHIVE MIXED BATCH ACCEPTANCE PASS");
     }
@@ -6547,15 +6682,16 @@ internal static class Program
             "archive role supervisor direct adapter commit denied");
         await ExpectDeniedAsync(async () => { await adapter.PreviewRosterRemovalAsync(supervisor with { Role = UserRole.GeneralAdministration }, members); },
             "archive role forged privileged role cannot override stored supervisor role");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-ROLE-PROBE' AND ActiveFlag=1 AND RowVersion=1 AND OrganizationalStatus=1;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='PER-ARCHIVE-ROLE-PROBE' AND ValidToLocalDate IS NULL;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId='PER-ARCHIVE-ROLE-PROBE';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE';") == archiveAudits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND';") == suspensionAudits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == movements,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-ROLE-PROBE' AND ActiveFlag=1 AND RowVersion=1 AND OrganizationalStatus=1;", 1),
+                ("SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='PER-ARCHIVE-ROLE-PROBE' AND ValidToLocalDate IS NULL;", 1),
+                ("SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId='PER-ARCHIVE-ROLE-PROBE';", 1),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE';", archiveAudits),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND';", suspensionAudits),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", attendance),
+                ("SELECT COUNT(*) FROM AttendanceRevisions;", revisions),
+                ("SELECT COUNT(*) FROM PersonnelMovements;", movements)),
             "archive role rejected attempts preserve roster history and mutation evidence");
         await vm.LogoutAsync();
         Require(await services.ResolveSessionAsync(supervisor.SessionNonce, CancellationToken.None) is null &&
@@ -6626,8 +6762,9 @@ internal static class Program
         try { await adapter.CommitRosterRemovalAsync(actor, oldPreview, reasonText, Guid.NewGuid().ToString("N")); }
         catch (InvalidDataException) { staleRejected = true; }
         Require(staleRejected && await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE';") == archiveAudits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-ROLE-PROBE' AND ActiveFlag=1 AND RowVersion=1;") == 1,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE';", archiveAudits),
+                ("SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-ROLE-PROBE' AND ActiveFlag=1 AND RowVersion=1;", 1)),
             "ordinary archive refuses previous founder approval without writes");
         await RecordProbeOperatorActionAsync(vm, "ordinary administrator native archive");
         Require(vm.NavigateCommand.CanExecute(NativeScreen.Administration), "ordinary archive authorized navigation");
@@ -6672,16 +6809,17 @@ internal static class Program
         Require(removal.Receipt is { } receipt && receipt.PreviewToken == token && receipt.BusinessDate == today &&
             receipt.ArchivedPersonIds.SequenceEqual(new[] { target }) && !removal.HasUnverifiedCommit &&
             !removal.CanConfirm, "ordinary archive verified exact canonical receipt");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-ROLE-PROBE' AND OrganizationalStatus=4 AND ActiveFlag=0 AND RowVersion=2;") == 1 &&
-            await CountAsync(db, $"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{target}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId='PER-ARCHIVE-ROLE-PROBE';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Users WHERE UserId='USR-ARCHIVE-ORDINARY-PROBE' AND ActiveFlag=1 AND RowVersion=1;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE';") == archiveAudits + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND';") == suspensionAudits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == movements &&
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons WHERE PersonId='PER-ARCHIVE-ROLE-PROBE' AND OrganizationalStatus=4 AND ActiveFlag=0 AND RowVersion=2;", 1),
+                ($"SELECT COUNT(*) FROM PersonAssignments WHERE PersonId='{target}' AND ValidFromLocalDate='{prior}' AND ValidToLocalDate='{today}';", 1),
+                ("SELECT COUNT(*) FROM PersonIdentityHistory WHERE PersonId='PER-ARCHIVE-ROLE-PROBE';", 1),
+                ("SELECT COUNT(*) FROM Users WHERE UserId='USR-ARCHIVE-ORDINARY-PROBE' AND ActiveFlag=1 AND RowVersion=1;", 1),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 1),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='PERSON_ARCHIVE';", archiveAudits + 1),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND';", suspensionAudits),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", attendance),
+                ("SELECT COUNT(*) FROM AttendanceRevisions;", revisions),
+                ("SELECT COUNT(*) FROM PersonnelMovements;", movements)) &&
             await services.ResolveSessionAsync(actor.SessionNonce, CancellationToken.None) is not null,
             "ordinary archive exact durable write preserves actor and historical records");
         ExecuteBoundButton(presenter, removal.CloseCommand);
@@ -6836,9 +6974,10 @@ internal static class Program
         var changed = bulk.Options.First(x => x.IsSelected);
         changed.IsSelected = false;
         Require(!bulk.HasPreview && !bulk.ReviewAcknowledged && !bulk.CanConfirm &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == moves &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM PersonnelMovements;", moves),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits)),
             "bulk transfer selection change invalidates preview and consent without writes");
         changed.IsSelected = true;
         ExecuteBoundButton(presenter, bulk.PreviewCommand);
@@ -6859,15 +6998,16 @@ internal static class Program
         Require(bulk.Receipt is { Count: 2 } receipt && receipt.DestinationName == destinationName &&
             !bulk.HasUnverifiedCommit && !bulk.CanConfirm,
             "bulk transfer one verified two-person receipt: " + bulk.Error);
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == moves + 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE SiteIdAtEffectiveDate='SITE-UNSPECIFIED' AND StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements m JOIN Persons p ON p.PersonId=m.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND m.MovementType=1 AND m.SourceSiteId='SITE-UNSPECIFIED' AND m.DestinationSiteId=(SELECT SiteId FROM Sites WHERE VisibleName='موقع النقل الجماعي الاختباري');") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.ValidToLocalDate IS NULL AND a.SiteId=(SELECT SiteId FROM Sites WHERE VisibleName='موقع النقل الجماعي الاختباري');") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.ValidToLocalDate IS NULL AND a.SiteId='SITE-UNSPECIFIED';") == 1,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM PersonnelMovements;", moves + 2),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 1),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits + 2),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", attendance),
+                ("SELECT COUNT(*) FROM AttendanceRevisions;", revisions),
+                ("SELECT COUNT(*) FROM AttendanceRecords WHERE SiteIdAtEffectiveDate='SITE-UNSPECIFIED' AND StatusId='STS-ABSENT' AND RevisionNumber=2;", 2),
+                ("SELECT COUNT(*) FROM PersonnelMovements m JOIN Persons p ON p.PersonId=m.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND m.MovementType=1 AND m.SourceSiteId='SITE-UNSPECIFIED' AND m.DestinationSiteId=(SELECT SiteId FROM Sites WHERE VisibleName='موقع النقل الجماعي الاختباري');", 2),
+                ("SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.ValidToLocalDate IS NULL AND a.SiteId=(SELECT SiteId FROM Sites WHERE VisibleName='موقع النقل الجماعي الاختباري');", 2),
+                ("SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923453' AND a.ValidToLocalDate IS NULL AND a.SiteId='SITE-UNSPECIFIED';", 1)),
             "bulk transfer durable exact two movements one receipt and preserved attendance and excluded assignment");
         ExecuteBoundButton(presenter, bulk.CloseCommand);
         await WaitForAsync(() => !bulk.IsOpen && admin.IsDataConnected && !admin.IsLoading &&
@@ -6996,10 +7136,11 @@ internal static class Program
         await AcknowledgeBothAsync();
         EnterText(presenter, "اسم الجهة الخارجية المعتمدة", destination + " أخرى");
         Require(!bulk.HasPreview && !bulk.IdentityReviewed && !bulk.AccountSuspensionAcknowledged && !bulk.CanConfirm &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == moves &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Users WHERE UserId LIKE 'USR-EXTERNAL-BATCH-%' AND ActiveFlag=1;") == 3,
+            await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM PersonnelMovements;", moves),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits),
+                ("SELECT COUNT(*) FROM Users WHERE UserId LIKE 'USR-EXTERNAL-BATCH-%' AND ActiveFlag=1;", 3)),
             "external batch destination change invalidates both consents without writes");
         EnterText(presenter, "اسم الجهة الخارجية المعتمدة", destination);
         ExecuteBoundButton(presenter, bulk.PreviewCommand);
@@ -7014,21 +7155,22 @@ internal static class Program
         await WaitForAsync(() => !bulk.IsBusy);
         Require(bulk.Receipt is { Count: 2, IsExternal: true } receipt && receipt.DestinationName == destination &&
             !bulk.HasUnverifiedCommit && !bulk.CanConfirm, "external batch verified single two-person receipt: " + bulk.Error);
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == moves + 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 4 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='TRANSFER_EXTERNAL';") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND';") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA IN ('923451','923452') AND ActiveFlag=0 AND OrganizationalStatus=2;") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements m JOIN Persons p ON p.PersonId=m.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND m.MovementType=2 AND m.SourceSiteId='SITE-UNSPECIFIED' AND m.DestinationSiteId IS NULL AND m.DestinationExternalName='جهة النقل الجماعي الخارجي الاختبارية';") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.ValidToLocalDate IS NULL;") == 0 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Users WHERE UserId IN ('USR-EXTERNAL-BATCH-923451','USR-EXTERNAL-BATCH-923452') AND ActiveFlag=0 AND RowVersion=2;") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE UserId IN ('USR-EXTERNAL-BATCH-923451','USR-EXTERNAL-BATCH-923452') AND RevokedFlag=1;") == 2 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Users WHERE UserId='USR-EXTERNAL-BATCH-923453' AND ActiveFlag=1 AND RowVersion=1;") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM Persons p JOIN PersonAssignments a ON a.PersonId=p.PersonId WHERE p.CurrentServiceNumberA='923453' AND p.ActiveFlag=1 AND p.OrganizationalStatus=1 AND a.ValidToLocalDate IS NULL AND a.SiteId='SITE-UNSPECIFIED';") == 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords WHERE SiteIdAtEffectiveDate='SITE-UNSPECIFIED' AND StatusId='STS-ABSENT' AND RevisionNumber=2;") == 2,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM PersonnelMovements;", moves + 2),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 1),
+                ("SELECT COUNT(*) FROM AuditEvents;", audits + 4),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='TRANSFER_EXTERNAL';", 2),
+                ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='USER_LIFECYCLE_SUSPEND';", 2),
+                ("SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA IN ('923451','923452') AND ActiveFlag=0 AND OrganizationalStatus=2;", 2),
+                ("SELECT COUNT(*) FROM PersonnelMovements m JOIN Persons p ON p.PersonId=m.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND m.MovementType=2 AND m.SourceSiteId='SITE-UNSPECIFIED' AND m.DestinationSiteId IS NULL AND m.DestinationExternalName='جهة النقل الجماعي الخارجي الاختبارية';", 2),
+                ("SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA IN ('923451','923452') AND a.ValidToLocalDate IS NULL;", 0),
+                ("SELECT COUNT(*) FROM Users WHERE UserId IN ('USR-EXTERNAL-BATCH-923451','USR-EXTERNAL-BATCH-923452') AND ActiveFlag=0 AND RowVersion=2;", 2),
+                ("SELECT COUNT(*) FROM UserSessions WHERE UserId IN ('USR-EXTERNAL-BATCH-923451','USR-EXTERNAL-BATCH-923452') AND RevokedFlag=1;", 2),
+                ("SELECT COUNT(*) FROM Users WHERE UserId='USR-EXTERNAL-BATCH-923453' AND ActiveFlag=1 AND RowVersion=1;", 1),
+                ("SELECT COUNT(*) FROM Persons p JOIN PersonAssignments a ON a.PersonId=p.PersonId WHERE p.CurrentServiceNumberA='923453' AND p.ActiveFlag=1 AND p.OrganizationalStatus=1 AND a.ValidToLocalDate IS NULL AND a.SiteId='SITE-UNSPECIFIED';", 1),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", attendance),
+                ("SELECT COUNT(*) FROM AttendanceRevisions;", revisions),
+                ("SELECT COUNT(*) FROM AttendanceRecords WHERE SiteIdAtEffectiveDate='SITE-UNSPECIFIED' AND StatusId='STS-ABSENT' AND RevisionNumber=2;", 2)),
             "external batch atomic durable transfers and account suspensions preserve attendance and excluded person");
         foreach (string nonce in nonces)
             Require(await services.ResolveSessionAsync(nonce) is null, "external batch linked session no longer resolves");
@@ -7152,12 +7294,13 @@ internal static class Program
             Require(archive.SelectedDetail?.MovementId == stale.MovementId,
                 "movement archive populated detail ready for logout privacy");
         }
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendance &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRevisions;") == revisions &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonAssignments;") == assignments &&
-            await CountAsync(db, "SELECT COUNT(*) FROM PersonnelMovements;") == moves,
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM AuditEvents;", audits),
+                ("SELECT COUNT(*) FROM MutationReceipts;", receipts),
+                ("SELECT COUNT(*) FROM AttendanceRecords;", attendance),
+                ("SELECT COUNT(*) FROM AttendanceRevisions;", revisions),
+                ("SELECT COUNT(*) FROM PersonAssignments;", assignments),
+                ("SELECT COUNT(*) FROM PersonnelMovements;", moves)),
             "movement archive filters and detail leave all durable counts unchanged");
         if (!external)
         {
