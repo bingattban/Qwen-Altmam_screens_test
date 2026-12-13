@@ -249,6 +249,19 @@ def check(files: dict[str, str]) -> list[str]:
         "audit refreshed identity denies stale row instance",
         "audit detail and filter operations preserve original evidence and overlays",
         "audit navigation away scrubs loaded detail",
+        "await ProbeAuditDescriptionAcceptanceAsync(window, vm, db);",
+        "audit edit explicit review locks navigation and search",
+        "audit edit missing reason rejects preview",
+        "audit edit exact explicit preview",
+        "audit edit changed reason revokes approval",
+        "audit edit preview and cancellation preserve durable evidence",
+        "audit edit canceled review clears intent",
+        "audit edit canonical receipt preserves raw evidence",
+        "audit edit exactly one overlay audit and receipt",
+        "audit edit independent SQLCipher hash unchanged",
+        "audit edit independent operation evidence exists",
+        "audit edit refreshed display rejects stale row",
+        "audit edit original description hash and chain preserved",
         "logout scrubs administrative account and audit data",
         "logout denies administrative navigation",
     ):
@@ -261,6 +274,7 @@ def check(files: dict[str, str]) -> list[str]:
         "NATIVE PROBE CHECKPOINT: founder accounts template and canonical row verified",
         "NATIVE PROBE CHECKPOINT: audit template and canonical login event verified",
         "NATIVE AUDIT DETAIL ACCEPTANCE PASS",
+        "NATIVE AUDIT DESCRIPTION ACCEPTANCE PASS",
     ):
         require("windows_probe", marker, "Missing administrative runtime marker")
         require("release", marker, "Release must require administrative runtime marker")
@@ -3247,6 +3261,10 @@ if __name__ == "__main__":
         ("release", "NATIVE PROBE CHECKPOINT: founder accounts template and canonical row verified"),
         ("release", "NATIVE PROBE CHECKPOINT: audit template and canonical login event verified"),
         ("release", "NATIVE AUDIT DETAIL ACCEPTANCE PASS"),
+        ("release", "NATIVE AUDIT DESCRIPTION ACCEPTANCE PASS"),
+        ("windows_probe", "audit edit preview and cancellation preserve durable evidence"),
+        ("windows_probe", "audit edit exactly one overlay audit and receipt"),
+        ("windows_probe", "audit edit original description hash and chain preserved"),
         ("windows_probe", "audit detail independently matches encrypted original event hash"),
         ("windows_probe", "audit filter edit invalidates old detail and stale row command"),
         ("windows_probe", "audit detail and filter operations preserve original evidence and overlays"),
