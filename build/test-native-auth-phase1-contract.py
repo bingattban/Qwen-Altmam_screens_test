@@ -1094,7 +1094,7 @@ def check(files: dict[str, str]) -> list[str]:
     bulk_region, _, _ = remainder.partition("private static async Task RunArchivedReturnAsync")
     for region, groups, checks, label in (
         (primary_region, 30, 99, "primary"),
-        (bulk_region, 99, 375, "bulk"),
+        (bulk_region, 101, 386, "bulk"),
     ):
         if region.count("await CountsMatchAsync(db,") != groups:
             problems.append(f"{label}: grouped readback count changed")
@@ -1104,7 +1104,7 @@ def check(files: dict[str, str]) -> list[str]:
         if len(re.findall(r'(?<!\w)\("SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
             problems.append(f"{label}: grouped SQL assertion count changed")
     # Include interpolated SQL in the preserved grouped readback inventory.
-    for region, checks, label in ((primary_region, 105, "primary"), (bulk_region, 407, "bulk")):
+    for region, checks, label in ((primary_region, 105, "primary"), (bulk_region, 418, "bulk")):
         if len(re.findall(r'(?<!\w)\(\$?"SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
             problems.append(f"{label}: total grouped SQL assertion count changed")
     status_region = primary_region.split("private static async Task ProbeStatusCatalogueCommitsAsync", 1)[-1].split("private static async Task ProbePersonnelWritesAsync", 1)[0]
@@ -1976,6 +1976,17 @@ if __name__ == "__main__":
         changed["windows_probe"], removed = re.subn(pattern, "true", changed["windows_probe"], count=1)
         assert removed == 1, "Missing SQL evidence mutation target"
         assert expected_issue in check(changed), "Removed SQL evidence was not rejected: " + expected_issue
+    # Phase 12K.7 adds two groups and eleven exact SQL/expected tuples.
+    # Removing a new SQL assertion must still fail the bulk inventory.
+    changed = files.copy()
+    new_tuple = "(\"SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA='923451' AND ActiveFlag=0 AND OrganizationalStatus=3;\", 1),"
+    # The same SQL is used elsewhere: scope the mutation to the new scenario.
+    before, sep, tail = changed["windows_probe"].partition("// Exercise roster eligibility independently of duplicate-account denial.")
+    assert sep and new_tuple in tail, "Missing inactive-roster SQL mutation target"
+    changed["windows_probe"] = before + sep + tail.replace(new_tuple, "", 1)
+    new_issues = check(changed)
+    assert "bulk: grouped SQL assertion count changed" in new_issues
+    assert "bulk: total grouped SQL assertion count changed" in new_issues
     for key,term in (
         ("login","{DynamicResource NativeAccentFill}"),
         ("theme_light",'x:Key="NativeAccentFill" Color="#0F766E"'),
