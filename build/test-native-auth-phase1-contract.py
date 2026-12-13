@@ -648,6 +648,15 @@ def check(files: dict[str, str]) -> list[str]:
         "account eligibility denied original login after rejection",
         "account eligibility competing account remains usable",
         "account eligibility final session revoked",
+        "inactive roster eligibility separation suspends all linked accounts",
+        "inactive roster eligibility canonical creation denied",
+        "inactive roster eligibility canonical reactivation denied",
+        "inactive roster eligibility active search positive control",
+        "inactive roster eligibility native search excludes separated person",
+        "inactive roster eligibility native reactivation denied",
+        "inactive roster eligibility rejected mutations preserve durable evidence",
+        "inactive roster eligibility both suspended credentials denied",
+        "NATIVE INACTIVE ROSTER ACCOUNT ELIGIBILITY PASS",
         "account lifecycle founder protected",
         "account lifecycle actual row action requires explicit preview",
         "account lifecycle non-password actions hide password controls",
@@ -1085,7 +1094,7 @@ def check(files: dict[str, str]) -> list[str]:
     bulk_region, _, _ = remainder.partition("private static async Task RunArchivedReturnAsync")
     for region, groups, checks, label in (
         (primary_region, 30, 99, "primary"),
-        (bulk_region, 99, 375, "bulk"),
+        (bulk_region, 101, 386, "bulk"),
     ):
         if region.count("await CountsMatchAsync(db,") != groups:
             problems.append(f"{label}: grouped readback count changed")
@@ -1095,7 +1104,7 @@ def check(files: dict[str, str]) -> list[str]:
         if len(re.findall(r'(?<!\w)\("SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
             problems.append(f"{label}: grouped SQL assertion count changed")
     # Include interpolated SQL in the preserved grouped readback inventory.
-    for region, checks, label in ((primary_region, 105, "primary"), (bulk_region, 407, "bulk")):
+    for region, checks, label in ((primary_region, 105, "primary"), (bulk_region, 418, "bulk")):
         if len(re.findall(r'(?<!\w)\(\$?"SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
             problems.append(f"{label}: total grouped SQL assertion count changed")
     status_region = primary_region.split("private static async Task ProbeStatusCatalogueCommitsAsync", 1)[-1].split("private static async Task ProbePersonnelWritesAsync", 1)[0]
@@ -1433,7 +1442,7 @@ def check(files: dict[str, str]) -> list[str]:
         ("site-commits", "--site-commits", 720000, ("$output.Contains('NATIVE SITE COMMITS PROBE PASS: independent encrypted site history and durable logout')", "$output.Contains('NATIVE SITE RENAME RETIREMENT COMMIT ACCEPTANCE PASS')", "$output.Contains('NATIVE ROSTER LAYOUT REVIEW ACCEPTANCE PASS')")),
         ("roster-commits", "--roster-commits", 720000, ("$output.Contains('NATIVE ROSTER COMMITS PROBE PASS: independent encrypted roster layout and durable logout')", "$output.Contains('NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS')")),
         ("populated-roster-commits", "--populated-roster-commits", 720000, ("$output.Contains('NATIVE POPULATED ROSTER PROBE PASS: preserved values and durable logout')", "$output.Contains('NATIVE ROSTER COLUMN COMMITS ACCEPTANCE PASS')", "$output.Contains('NATIVE POPULATED ROSTER VALUES ACCEPTANCE PASS')")),
-        ("account-lifecycle", "--account-lifecycle", 720000, ("$output.Contains('NATIVE ACCOUNT LIFECYCLE PROBE PASS: explicit deactivate reactivate and durable login')", "$output.Contains('NATIVE ACCOUNT LIFECYCLE ACCEPTANCE PASS')")),
+        ("account-lifecycle", "--account-lifecycle", 720000, ("$output.Contains('NATIVE ACCOUNT LIFECYCLE PROBE PASS: explicit deactivate reactivate and durable login')", "$output.Contains('NATIVE ACCOUNT LIFECYCLE ACCEPTANCE PASS')", "$output.Contains('NATIVE INACTIVE ROSTER ACCOUNT ELIGIBILITY PASS')")),
         ("account-password", "--account-password", 720000, ("$output.Contains('NATIVE ACCOUNT PASSWORD PROBE PASS: credential rotation and identity preservation')", "$output.Contains('NATIVE ACCOUNT PASSWORD ACCEPTANCE PASS')")),
         ("account-roles", "--account-roles", 720000, ("$output.Contains('NATIVE ACCOUNT ROLES PROBE PASS: constrained creation and durable logout')", "$output.Contains('NATIVE ORDINARY ADMIN ACCOUNT ACCEPTANCE PASS')")),
         ("account-commit", "--account-commit", 720000, ("$output.Contains('NATIVE ACCOUNT COMMIT PROBE PASS: real credentials role denial and durable logout')", "$output.Contains('NATIVE ACCOUNT CREATE COMMIT ACCEPTANCE PASS')")),
@@ -1967,6 +1976,17 @@ if __name__ == "__main__":
         changed["windows_probe"], removed = re.subn(pattern, "true", changed["windows_probe"], count=1)
         assert removed == 1, "Missing SQL evidence mutation target"
         assert expected_issue in check(changed), "Removed SQL evidence was not rejected: " + expected_issue
+    # Phase 12K.7 adds two groups and eleven exact SQL/expected tuples.
+    # Removing a new SQL assertion must still fail the bulk inventory.
+    changed = files.copy()
+    new_tuple = "(\"SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA='923451' AND ActiveFlag=0 AND OrganizationalStatus=3;\", 1),"
+    # The same SQL is used elsewhere: scope the mutation to the new scenario.
+    before, sep, tail = changed["windows_probe"].partition("// Exercise roster eligibility independently of duplicate-account denial.")
+    assert sep and new_tuple in tail, "Missing inactive-roster SQL mutation target"
+    changed["windows_probe"] = before + sep + tail.replace(new_tuple, "", 1)
+    new_issues = check(changed)
+    assert "bulk: grouped SQL assertion count changed" in new_issues
+    assert "bulk: total grouped SQL assertion count changed" in new_issues
     for key,term in (
         ("login","{DynamicResource NativeAccentFill}"),
         ("theme_light",'x:Key="NativeAccentFill" Color="#0F766E"'),
@@ -2094,6 +2114,15 @@ if __name__ == "__main__":
         ("windows_probe", "account eligibility denied original login after rejection"),
         ("windows_probe", "account eligibility competing account remains usable"),
         ("windows_probe", "account eligibility final session revoked"),
+        ("windows_probe", "inactive roster eligibility separation suspends all linked accounts"),
+        ("windows_probe", "inactive roster eligibility canonical creation denied"),
+        ("windows_probe", "inactive roster eligibility canonical reactivation denied"),
+        ("windows_probe", "inactive roster eligibility active search positive control"),
+        ("windows_probe", "inactive roster eligibility native search excludes separated person"),
+        ("windows_probe", "inactive roster eligibility native reactivation denied"),
+        ("windows_probe", "inactive roster eligibility rejected mutations preserve durable evidence"),
+        ("windows_probe", "inactive roster eligibility both suspended credentials denied"),
+        ("windows_probe", "NATIVE INACTIVE ROSTER ACCOUNT ELIGIBILITY PASS"),
         ("windows_probe", "account lifecycle founder protected"),
         ("windows_probe", "account lifecycle actual row action requires explicit preview"),
         ("windows_probe", "account lifecycle non-password actions hide password controls"),
@@ -2114,6 +2143,7 @@ if __name__ == "__main__":
         ("windows_probe", "NATIVE ACCOUNT LIFECYCLE PROBE PASS: explicit deactivate reactivate and durable login"),
         ("release", "-ArgumentList '--account-lifecycle'"),
         ("release", "NATIVE ACCOUNT LIFECYCLE ACCEPTANCE PASS"),
+        ("release", "NATIVE INACTIVE ROSTER ACCOUNT ELIGIBILITY PASS"),
         ("release", "NATIVE ACCOUNT LIFECYCLE PROBE PASS: explicit deactivate reactivate and durable login"),
         ("windows_probe", "account password original credentials authenticate"),
         ("windows_probe", "account password founder self modification denied"),

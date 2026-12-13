@@ -1169,7 +1169,8 @@ jobs:
               Write-Host $output
               if ($process.ExitCode -ne 0 -or -not $output -or
                   -not $output.Contains('NATIVE ACCOUNT LIFECYCLE PROBE PASS: explicit deactivate reactivate and durable login') -or
-                  -not $output.Contains('NATIVE ACCOUNT LIFECYCLE ACCEPTANCE PASS')) {
+                  -not $output.Contains('NATIVE ACCOUNT LIFECYCLE ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE INACTIVE ROSTER ACCOUNT ELIGIBILITY PASS')) {
                 throw "Native isolated account lifecycle probe failed: $errors"
               }
             }
