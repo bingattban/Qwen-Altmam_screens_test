@@ -3075,6 +3075,113 @@ internal static class Program
         await vm.LogoutAsync();
         Require(!vm.IsAuthenticated && await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
             "account eligibility final session revoked");
+        // Exercise roster eligibility independently of duplicate-account denial.
+        // A real canonical separation suspends the replacement; no active competing
+        // account remains to mask a missing inactive-person check.
+        await OpenFounderCatalogueAsync();
+        var exitActor = await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce);
+        Require(exitActor is not null && original.PersonId is not null,
+            "inactive roster eligibility authorized canonical actor");
+        var exitService = new PersonnelSeparationService(db);
+        var exitPreview = await exitService.PreviewAsync(new System.Text.Json.Nodes.JsonObject
+        {
+            ["personId"] = original.PersonId,
+            ["reason"] = "فصل اختباري للتحقق من أهلية الحساب",
+            ["businessDate"] = TimeProvider.System.GetLocalNow().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+        }, exitActor!, CancellationToken.None);
+        Require(exitPreview.Success, "inactive roster eligibility canonical separation preview: " + exitPreview.MessageAr);
+        await Task.Delay(TimeSpan.FromSeconds(6));
+        var exitReceipt = await exitService.CommitAsync(new System.Text.Json.Nodes.JsonObject
+        {
+            ["previewToken"] = RequiredReturnFixtureText(exitPreview, "previewToken", "account eligibility separation"),
+            ["operationId"] = Guid.NewGuid().ToString("N")
+        }, exitActor!, CancellationToken.None);
+        Require(exitReceipt.Success, "inactive roster eligibility canonical separation commit: " + exitReceipt.MessageAr);
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Persons WHERE CurrentServiceNumberA='923451' AND ActiveFlag=0 AND OrganizationalStatus=3;", 1),
+                ("SELECT COUNT(*) FROM Users u JOIN Persons p ON p.PersonId=u.LinkedPersonId WHERE p.CurrentServiceNumberA='923451' AND u.ActiveFlag=1;", 0),
+                ("SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=3;", 1),
+                ("SELECT COUNT(*) FROM PersonAssignments a JOIN Persons p ON p.PersonId=a.PersonId WHERE p.CurrentServiceNumberA='923451' AND a.ValidToLocalDate IS NULL;", 0)),
+            "inactive roster eligibility separation suspends all linked accounts");
+        var separatedUser = await ReadUserAsync();
+        Require(!separatedUser.Active, "inactive roster eligibility original remains disabled");
+        long exitUsers = await CountAsync(db, "SELECT COUNT(*) FROM Users;");
+        long exitAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long exitReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long exitHistory = await CountAsync(db, "SELECT COUNT(*) FROM UserRoleHistory;");
+        var accountService = new UserAccountManagementService(db);
+        var deniedCreate = await accountService.CreateAsync(new System.Text.Json.Nodes.JsonObject
+        {
+            ["personId"] = original.PersonId, ["username"] = "probe-inactive-roster",
+            ["role"] = UserRole.Supervisor.ToString(), ["password"] = replacementPassword,
+            ["passwordConfirmation"] = replacementPassword, ["operationId"] = Guid.NewGuid().ToString("N")
+        }, exitActor!, CancellationToken.None);
+        Require(!deniedCreate.Success && deniedCreate.MessageAr.Contains("فرد نشط", StringComparison.Ordinal),
+            "inactive roster eligibility canonical creation denied");
+        var deniedReactivate = await accountService.ReactivateAsync(new System.Text.Json.Nodes.JsonObject
+        {
+            ["userId"] = original.UserId, ["expectedRevision"] = separatedUser.Revision,
+            ["reason"] = "اختبار منع إعادة التفعيل بعد الفصل", ["operationId"] = Guid.NewGuid().ToString("N")
+        }, exitActor!, CancellationToken.None);
+        Require(!deniedReactivate.Success && deniedReactivate.MessageAr.Contains("القوة النشطة", StringComparison.Ordinal),
+            "inactive roster eligibility canonical reactivation denied");
+        // Refresh using actual native controls; use a new creation search with
+        // an active positive control so a broken/empty search cannot pass.
+        ExecuteBoundButton(presenter, accounts.OpenCreateCommand);
+        var exitCreate = accounts.Create;
+        await WaitForAsync(() => exitCreate.IsOpen &&
+            FindVisible<NativeAccountCreateView>(presenter, _ => true) is not null);
+        EnterText(presenter, "بحث فرد نشط لإنشاء الحساب", "923452");
+        ExecuteBoundButton(presenter, exitCreate.SearchCommand);
+        await WaitForAsync(() => !exitCreate.IsSearching);
+        Require(exitCreate.People.Count == 1 && exitCreate.People.Single().ServiceNumberA == "923452",
+            "inactive roster eligibility active search positive control");
+        EnterText(presenter, "بحث فرد نشط لإنشاء الحساب", "923451");
+        ExecuteBoundButton(presenter, exitCreate.SearchCommand);
+        await WaitForAsync(() => !exitCreate.IsSearching);
+        ExecuteBoundButton(presenter, exitCreate.PreviewCommand);
+        Require(exitCreate.People.Count == 0 && !exitCreate.HasPreview && !exitCreate.CanConfirm && exitCreate.Receipt is null,
+            "inactive roster eligibility native search excludes separated person");
+        ExecuteBoundButton(presenter, accounts.CloseCreateCommand);
+        await WaitForAsync(() => !exitCreate.IsOpen && accounts.IsDataConnected && !accounts.IsLoading);
+        EnterText(presenter, "بحث حسابات المستخدمين", username);
+        ExecuteBoundButton(presenter, accounts.SearchCommand);
+        await WaitForAsync(() => accounts.IsDataConnected && !accounts.IsLoading && accounts.Rows.Count == 1);
+        row = accounts.Rows.Single();
+        Require(row.UserId == original.UserId && !row.Active && row.Revision == separatedUser.Revision,
+            "inactive roster eligibility disabled account retained");
+        await OpenActionAsync(row, NativeAccountAction.Reactivate, accounts.ReactivateCommand);
+        var exitReason = FindVisible<TextBox>(presenter, b =>
+            b.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "Reason")!;
+        exitReason.SetCurrentValue(TextBox.TextProperty, "اختبار منع التفعيل بعد الفصل");
+        exitReason.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        ExecuteBoundButton(presenter, review.PreviewCommand);
+        await WaitForAsync(() => review.CanConfirm &&
+            FindVisible<Button>(presenter, b => Equals(b.Content, review.ConfirmLabel)) is { IsEnabled: true });
+        var exitSubmit = FindVisible<Button>(presenter, b => Equals(b.Content, review.ConfirmLabel))!;
+        exitSubmit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, exitSubmit));
+        await WaitForAsync(() => !review.IsBusy && review.NeedsReload);
+        Require(review.Receipt is null && review.Prepared is null && !review.CanConfirm &&
+            !review.HasUnverifiedCommit && !string.IsNullOrWhiteSpace(review.Error) &&
+            await ReadUserAsync() == separatedUser,
+            "inactive roster eligibility native reactivation denied");
+        Require(await CountsMatchAsync(db,
+                ("SELECT COUNT(*) FROM Users;", exitUsers),
+                ("SELECT COUNT(*) FROM AuditEvents;", exitAudits),
+                ("SELECT COUNT(*) FROM MutationReceipts;", exitReceipts),
+                ("SELECT COUNT(*) FROM UserRoleHistory;", exitHistory),
+                ("SELECT COUNT(*) FROM Persons;", 3),
+                ("SELECT COUNT(*) FROM PersonnelMovements WHERE MovementType=3;", 1),
+                ("SELECT COUNT(*) FROM Users u JOIN Persons p ON p.PersonId=u.LinkedPersonId WHERE p.CurrentServiceNumberA='923451' AND u.ActiveFlag=1;", 0)),
+            "inactive roster eligibility rejected mutations preserve durable evidence");
+        ExecuteBoundButton(presenter, accounts.CloseLifecycleCommand);
+        await WaitForAsync(() => !review.IsOpen && accounts.IsDataConnected && !accounts.IsLoading);
+        await vm.LogoutAsync();
+        Require(!await vm.LoginAsync(username, password) && !vm.IsAuthenticated &&
+            !await vm.LoginAsync("probe-replacement-supervisor", replacementPassword) && !vm.IsAuthenticated &&
+            await CountAsync(db, "SELECT COUNT(*) FROM UserSessions WHERE RevokedFlag=0;") == 0,
+            "inactive roster eligibility both suspended credentials denied");
+        Console.WriteLine("NATIVE INACTIVE ROSTER ACCOUNT ELIGIBILITY PASS");
         Console.WriteLine("NATIVE ACCOUNT LIFECYCLE ACCEPTANCE PASS");
     }
 
