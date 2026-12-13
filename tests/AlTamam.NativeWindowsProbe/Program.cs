@@ -521,8 +521,14 @@ internal static class Program
         await WaitForAsync(() => edit.CanConfirm &&
             FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, edit.ConfirmCommand)) is { IsEnabled: true });
         var submit = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, edit.ConfirmCommand))!;
-        submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
-        await WaitForAsync(() => !edit.IsBusy && edit.Receipt is not null);
+        // This WPF button uses ICommand, not a Click event handler. Raising the
+        // routed event alone does not invoke ButtonBase.OnClick's command dispatch.
+        Require(ReferenceEquals(submit.Command, edit.ConfirmCommand) &&
+            submit.Command.CanExecute(submit.CommandParameter), "audit edit actual bound confirmation enabled");
+        ExecuteBoundButton(presenter, edit.ConfirmCommand);
+        await WaitForAsync(() => !edit.IsBusy);
+        Require(edit.Receipt is not null && !edit.HasUnverifiedCommit && !edit.NeedsReload,
+            "audit edit confirmation must return verified receipt: " + edit.Error);
         var receipt = edit.Receipt!;
         Require(receipt.AuditEventId == original.AuditEventId && receipt.RawEvidenceUntouched &&
             receipt.Before.Description == original.Description &&
@@ -530,7 +536,9 @@ internal static class Program
             receipt.After.Description == description && receipt.After.Version == original.OverlayVersion + 1 &&
             !receipt.After.IsTombstoned && !edit.HasUnverifiedCommit && !edit.CanConfirm && edit.Prepared is null,
             "audit edit canonical receipt preserves raw evidence");
-        submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
+        Require(!edit.ConfirmCommand.CanExecute(submit.CommandParameter),
+            "audit edit duplicate confirmation disabled after receipt");
+        edit.ConfirmCommand.Execute(submit.CommandParameter);
         Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
             await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == overlays + 1 &&
             await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
