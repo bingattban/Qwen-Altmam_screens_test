@@ -239,6 +239,16 @@ def check(files: dict[str, str]) -> list[str]:
         "await vm.Audit.SearchAsync();",
         "displayed account is canonical row",
         "displayed audit is canonical row",
+        "await ProbeAuditDetailAcceptanceAsync(window, vm, db);",
+        "audit detail exact canonical row and verified chain",
+        "audit detail independently matches encrypted original event hash",
+        "audit detail hash is visible read-only without implicit mutation",
+        "audit detail explicit close scrubs evidence",
+        "audit filter edit invalidates old detail and stale row command",
+        "audit unmatched filter returns canonical empty grid",
+        "audit refreshed identity denies stale row instance",
+        "audit detail and filter operations preserve original evidence and overlays",
+        "audit navigation away scrubs loaded detail",
         "logout scrubs administrative account and audit data",
         "logout denies administrative navigation",
     ):
@@ -250,6 +260,7 @@ def check(files: dict[str, str]) -> list[str]:
         "NATIVE PROBE CHECKPOINT: administration personnel directory verified",
         "NATIVE PROBE CHECKPOINT: founder accounts template and canonical row verified",
         "NATIVE PROBE CHECKPOINT: audit template and canonical login event verified",
+        "NATIVE AUDIT DETAIL ACCEPTANCE PASS",
     ):
         require("windows_probe", marker, "Missing administrative runtime marker")
         require("release", marker, "Release must require administrative runtime marker")
@@ -3235,6 +3246,10 @@ if __name__ == "__main__":
         ("release", "NATIVE PROBE CHECKPOINT: administration personnel directory verified"),
         ("release", "NATIVE PROBE CHECKPOINT: founder accounts template and canonical row verified"),
         ("release", "NATIVE PROBE CHECKPOINT: audit template and canonical login event verified"),
+        ("release", "NATIVE AUDIT DETAIL ACCEPTANCE PASS"),
+        ("windows_probe", "audit detail independently matches encrypted original event hash"),
+        ("windows_probe", "audit filter edit invalidates old detail and stale row command"),
+        ("windows_probe", "audit detail and filter operations preserve original evidence and overlays"),
         ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.DailyAttendance);"),
         ("windows_probe", "vm.NavigateCommand.Execute(NativeScreen.MonthlyAttendance);"),
         ("windows_probe", "DateTime.DaysInMonth(period.Year, period.Month)"),

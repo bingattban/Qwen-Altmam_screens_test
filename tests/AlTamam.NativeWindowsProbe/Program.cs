@@ -369,6 +369,68 @@ internal static class Program
         Console.WriteLine("NATIVE PROBE CHECKPOINT: audit template and canonical login event verified");
     }
 
+    private static async Task ProbeAuditDetailAcceptanceAsync(Window window, NativeShellViewModel vm, AlTamamDbContext db)
+    {
+        var presenter = (ContentControl)window.Content;
+        var audit = vm.Audit;
+        var grid = FindNamedGrid(presenter, "كشف سجل العمليات للقراءة فقط")!;
+        var row = audit.Rows.Single();
+        long auditsBefore = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long receiptsBefore = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        long overlaysBefore = await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;");
+        async Task OpenCurrentDetailAsync()
+        {
+            var current = audit.Rows.Single();
+            grid.ScrollIntoView(current, grid.Columns.Last());
+            grid.UpdateLayout();
+            await WaitForAsync(() => FindVisible<Button>(grid, b =>
+                ReferenceEquals(b.Command, audit.OpenDetailCommand) &&
+                ReferenceEquals(b.CommandParameter, current)) is { IsEnabled: true });
+            ExecuteBoundButton(grid, audit.OpenDetailCommand);
+            await WaitForAsync(() => audit.IsDetailOpen && !audit.IsDetailLoading && audit.Detail is not null);
+            Require(ReferenceEquals(audit.DetailRow, current) &&
+                audit.Detail!.AuditEventId == current.AuditEventId && audit.Detail.ChainValid == true &&
+                string.IsNullOrWhiteSpace(audit.DetailError),
+                "audit detail exact canonical row and verified chain");
+            using var connection = db.CreateOpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT EventHash FROM AuditEvents WHERE AuditEventId=$id;";
+            command.Parameters.AddWithValue("$id", current.AuditEventId);
+            var durableHash = await command.ExecuteScalarAsync();
+            Require(durableHash is string hash && hash.Length == 64 && audit.Detail!.EventHash == hash,
+                "audit detail independently matches encrypted original event hash");
+            var hashField = FindVisible<TextBox>(presenter, t =>
+                t.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "Detail.EventHash");
+            Require(hashField is { IsReadOnly: true } && hashField.Text == audit.Detail!.EventHash &&
+                !audit.Edit.IsOpen && !audit.History.IsOpen,
+                "audit detail hash is visible read-only without implicit mutation");
+        }
+        await OpenCurrentDetailAsync();
+        ExecuteBoundButton(presenter, audit.CloseDetailCommand);
+        Require(!audit.IsDetailOpen && audit.Detail is null && audit.DetailRow is null &&
+            !audit.CloseDetailCommand.CanExecute(null), "audit detail explicit close scrubs evidence");
+        await OpenCurrentDetailAsync();
+        EnterText(presenter, "بحث عام في سجل العمليات", "probe-no-such-audit-12l1");
+        Require(!audit.IsDataConnected && audit.Rows.Count == 0 && audit.Detail is null &&
+            !audit.IsDetailOpen && !audit.OpenDetailCommand.CanExecute(row),
+            "audit filter edit invalidates old detail and stale row command");
+        ExecuteBoundButton(presenter, audit.SearchCommand);
+        await WaitForAsync(() => audit.IsDataConnected && !audit.IsLoading);
+        Require(audit.Total == 0 && audit.Rows.Count == 0 && grid.Items.Count == 0 &&
+            !audit.OpenDetailCommand.CanExecute(row), "audit unmatched filter returns canonical empty grid");
+        EnterText(presenter, "بحث عام في سجل العمليات", "");
+        ExecuteBoundButton(presenter, audit.SearchCommand);
+        await WaitForAsync(() => audit.IsDataConnected && !audit.IsLoading && audit.Rows.Count == 1);
+        Require(audit.Rows.Single().AuditEventId == row.AuditEventId &&
+            !audit.OpenDetailCommand.CanExecute(row), "audit refreshed identity denies stale row instance");
+        await OpenCurrentDetailAsync();
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == auditsBefore &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receiptsBefore &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == overlaysBefore,
+            "audit detail and filter operations preserve original evidence and overlays");
+        Console.WriteLine("NATIVE AUDIT DETAIL ACCEPTANCE PASS");
+    }
+
     private static T? FindVisible<T>(DependencyObject root, Func<T, bool> predicate) where T : FrameworkElement
     {
         if (root is T element && element.IsLoaded && element.IsVisible && predicate(element))
@@ -1751,8 +1813,11 @@ internal static class Program
                 await ProbeAttendanceAsync(window, vm);
                 await RecordProbeOperatorActionAsync(vm, "open administration and accounts");
                 await ProbeAdministrationAsync(window, vm);
+                await ProbeAuditDetailAcceptanceAsync(window, vm, db);
                 await RecordProbeOperatorActionAsync(vm, "open reports and settings");
                 await ProbeReportsAndSettingsAsync(window, vm);
+                Require(!vm.Audit.IsDataConnected && vm.Audit.Rows.Count == 0 && vm.Audit.Detail is null &&
+                    !vm.Audit.IsDetailOpen, "audit navigation away scrubs loaded detail");
                 TraceStage("starting personnel write acceptance");
                 await RecordProbeOperatorActionAsync(vm, "open personnel create");
                 await ProbePersonnelWritesAsync(window, vm, db);
