@@ -266,6 +266,16 @@ def check(files: dict[str, str]) -> list[str]:
         "logout denies administrative navigation",
     ):
         require("windows_probe", token, "Native administrative acceptance removed: "+token)
+    # Audit confirmation uses ICommand, unlike password-bearing Click handlers.
+    audit_edit_region = probe.split("private static async Task ProbeAuditDescriptionAcceptanceAsync", 1)[-1].split("private static T? FindVisible", 1)[0]
+    for token in ("ExecuteBoundButton(presenter, edit.ConfirmCommand);",
+                  "audit edit confirmation must return verified receipt:",
+                  "!edit.ConfirmCommand.CanExecute(submit.CommandParameter)",
+                  "edit.ConfirmCommand.Execute(submit.CommandParameter);"):
+        if token not in audit_edit_region:
+            problems.append("Audit confirmation must dispatch the bound command and verify its receipt: "+token)
+    if "RaiseEvent(" in audit_edit_region:
+        problems.append("Audit ICommand confirmation cannot be simulated with a bare routed Click event")
     admin=probe.find("await ProbeAdministrationAsync(window, vm);")
     if not start<admin<end:
         problems.append("Administrative runtime acceptance must follow attendance and precede logout")
@@ -3264,6 +3274,7 @@ if __name__ == "__main__":
         ("release", "NATIVE AUDIT DESCRIPTION ACCEPTANCE PASS"),
         ("windows_probe", "audit edit preview and cancellation preserve durable evidence"),
         ("windows_probe", "audit edit exactly one overlay audit and receipt"),
+        ("windows_probe", "ExecuteBoundButton(presenter, edit.ConfirmCommand);"),
         ("windows_probe", "audit edit original description hash and chain preserved"),
         ("windows_probe", "audit detail independently matches encrypted original event hash"),
         ("windows_probe", "audit filter edit invalidates old detail and stale row command"),
