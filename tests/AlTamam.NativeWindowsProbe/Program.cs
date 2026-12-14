@@ -431,6 +431,144 @@ internal static class Program
         Console.WriteLine("NATIVE AUDIT DETAIL ACCEPTANCE PASS");
     }
 
+    private static async Task ProbeAuditDescriptionAcceptanceAsync(Window window, NativeShellViewModel vm, AlTamamDbContext db)
+    {
+        var presenter = (ContentControl)window.Content;
+        var audit = vm.Audit;
+        Require(vm.NavigateCommand.CanExecute(NativeScreen.AuditLog), "audit edit founder navigation authorized");
+        vm.NavigateCommand.Execute(NativeScreen.AuditLog);
+        await WaitForAsync(() => audit.IsDataConnected && !audit.IsLoading &&
+            FindNamedGrid(presenter, "كشف سجل العمليات للقراءة فقط") is { IsLoaded: true, IsVisible: true });
+        EnterText(presenter, "رمز العملية", "AUTH_LOGIN_SUCCESS");
+        ExecuteBoundButton(presenter, audit.SearchCommand);
+        await WaitForAsync(() => audit.IsDataConnected && !audit.IsLoading && audit.Rows.Count == 1);
+        var grid = FindNamedGrid(presenter, "كشف سجل العمليات للقراءة فقط")!;
+        async Task OpenDetailAsync()
+        {
+            var current = audit.Rows.Single();
+            grid.ScrollIntoView(current, grid.Columns.Last());
+            grid.UpdateLayout();
+            await WaitForAsync(() => FindVisible<Button>(grid, b =>
+                ReferenceEquals(b.Command, audit.OpenDetailCommand) &&
+                ReferenceEquals(b.CommandParameter, current)) is { IsEnabled: true });
+            ExecuteBoundButton(grid, audit.OpenDetailCommand);
+            await WaitForAsync(() => audit.IsDetailOpen && !audit.IsDetailLoading && audit.Detail is not null);
+            Require(audit.Detail!.ChainValid && audit.Detail.AuditEventId == current.AuditEventId,
+                "audit edit canonical detail verified");
+        }
+        await OpenDetailAsync();
+        var original = audit.Rows.Single();
+        var detail = audit.Detail!;
+        string originalHash = detail.EventHash;
+        string raw = detail.RawDescription;
+        long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long overlays = await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;");
+        long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        var edit = audit.Edit;
+        const string description = "وصف عرض اختباري دون تغيير الدليل الأصلي";
+        const string reason = "سبب تعديل موثق للاختبار";
+        async Task OpenReviewAsync()
+        {
+            await WaitForAsync(() => audit.CanOpenEdit &&
+                FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, audit.OpenEditCommand)) is { IsEnabled: true });
+            ExecuteBoundButton(presenter, audit.OpenEditCommand);
+            await WaitForAsync(() => edit.IsOpen && FindVisible<TextBox>(presenter, t =>
+                t.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "Edit.Description") is { IsEnabled: true });
+            Require(!edit.IsHide && edit.Description == original.Description && !edit.CanConfirm &&
+                !audit.CanQuery && !vm.NavigateCommand.CanExecute(NativeScreen.Settings),
+                "audit edit explicit review locks navigation and search");
+        }
+        void SetField(string path, string value)
+        {
+            var field = FindVisible<TextBox>(presenter, t =>
+                t.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == path);
+            Require(field is { IsEnabled: true, IsReadOnly: false }, "audit edit realized input " + path);
+            field!.SetCurrentValue(TextBox.TextProperty, value);
+            field.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        }
+        async Task RequireUnchangedAsync()
+        {
+            Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == overlays &&
+                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+                "audit edit preview and cancellation preserve durable evidence");
+        }
+        await OpenReviewAsync();
+        SetField("Edit.Description", description);
+        ExecuteBoundButton(presenter, edit.PreviewCommand);
+        Require(!edit.HasPreview && !edit.CanConfirm && !string.IsNullOrWhiteSpace(edit.Error),
+            "audit edit missing reason rejects preview");
+        SetField("Edit.Reason", reason);
+        ExecuteBoundButton(presenter, edit.PreviewCommand);
+        Require(edit.Prepared is { } prepared && prepared.Description == description &&
+            prepared.Reason == reason && prepared.Row.AuditEventId == original.AuditEventId &&
+            edit.CanConfirm && edit.Receipt is null, "audit edit exact explicit preview");
+        SetField("Edit.Reason", reason + " معدل");
+        Require(!edit.HasPreview && !edit.CanConfirm, "audit edit changed reason revokes approval");
+        ExecuteBoundButton(presenter, edit.PreviewCommand);
+        Require(edit.CanConfirm, "audit edit renewed preview required");
+        await RequireUnchangedAsync();
+        ExecuteBoundButton(presenter, audit.CloseEditCommand);
+        await WaitForAsync(() => !edit.IsOpen);
+        Require(edit.Prepared is null && edit.Receipt is null && audit.IsDetailOpen,
+            "audit edit canceled review clears intent");
+        await RequireUnchangedAsync();
+
+        await OpenReviewAsync();
+        SetField("Edit.Description", description);
+        SetField("Edit.Reason", reason);
+        ExecuteBoundButton(presenter, edit.PreviewCommand);
+        await WaitForAsync(() => edit.CanConfirm &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, edit.ConfirmCommand)) is { IsEnabled: true });
+        var submit = FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, edit.ConfirmCommand))!;
+        // This WPF button uses ICommand, not a Click event handler. Raising the
+        // routed event alone does not invoke ButtonBase.OnClick's command dispatch.
+        Require(ReferenceEquals(submit.Command, edit.ConfirmCommand) &&
+            submit.Command.CanExecute(submit.CommandParameter), "audit edit actual bound confirmation enabled");
+        ExecuteBoundButton(presenter, edit.ConfirmCommand);
+        await WaitForAsync(() => !edit.IsBusy);
+        Require(edit.Receipt is not null && !edit.HasUnverifiedCommit && !edit.NeedsReload,
+            "audit edit confirmation must return verified receipt: " + edit.Error);
+        var receipt = edit.Receipt!;
+        Require(receipt.AuditEventId == original.AuditEventId && receipt.RawEvidenceUntouched &&
+            receipt.Before.Description == original.Description &&
+            receipt.Before.Version == original.OverlayVersion &&
+            receipt.After.Description == description && receipt.After.Version == original.OverlayVersion + 1 &&
+            !receipt.After.IsTombstoned && !edit.HasUnverifiedCommit && !edit.CanConfirm && edit.Prepared is null,
+            "audit edit canonical receipt preserves raw evidence");
+        Require(!edit.ConfirmCommand.CanExecute(submit.CommandParameter),
+            "audit edit duplicate confirmation disabled after receipt");
+        edit.ConfirmCommand.Execute(submit.CommandParameter);
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == overlays + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
+            "audit edit exactly one overlay audit and receipt");
+        using (var connection = db.CreateOpenConnection())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT EventHash FROM AuditEvents WHERE AuditEventId=$id;";
+            command.Parameters.AddWithValue("$id", original.AuditEventId);
+            Require((await command.ExecuteScalarAsync()) as string == originalHash,
+                "audit edit independent SQLCipher hash unchanged");
+            command.CommandText = "SELECT COUNT(*) FROM AuditEvents WHERE AuditEventId=$id;";
+            command.Parameters["$id"].Value = receipt.OperationAuditEventId;
+            Require(Convert.ToInt64(await command.ExecuteScalarAsync()) == 1,
+                "audit edit independent operation evidence exists");
+        }
+        ExecuteBoundButton(presenter, audit.CloseEditCommand);
+        await WaitForAsync(() => !edit.IsOpen && audit.IsDataConnected && !audit.IsLoading &&
+            audit.Rows.Count == 1 && audit.Rows.Single().OverlayVersion == original.OverlayVersion + 1);
+        var updated = audit.Rows.Single();
+        Require(updated.AuditEventId == original.AuditEventId && updated.Description == description &&
+            !updated.IsTombstoned && !audit.OpenDetailCommand.CanExecute(original) &&
+            edit.Prepared is null && edit.Receipt is null,
+            "audit edit refreshed display rejects stale row");
+        await OpenDetailAsync();
+        Require(audit.Detail!.EventHash == originalHash && audit.Detail.RawDescription == raw &&
+            audit.Detail.ChainValid, "audit edit original description hash and chain preserved");
+        Console.WriteLine("NATIVE AUDIT DESCRIPTION ACCEPTANCE PASS");
+    }
+
     private static T? FindVisible<T>(DependencyObject root, Func<T, bool> predicate) where T : FrameworkElement
     {
         if (root is T element && element.IsLoaded && element.IsVisible && predicate(element))
@@ -1828,6 +1966,8 @@ internal static class Program
                 await RecordProbeOperatorActionAsync(vm, "archive same-day assignment guard");
                 await ProbeSameDayRosterRemovalAsync((ContentControl)window.Content, vm, db);
                 await ProbeStatusCatalogueCommitsAsync((ContentControl)window.Content, vm, db);
+                await RecordProbeOperatorActionAsync(vm, "audit description acceptance");
+                await ProbeAuditDescriptionAcceptanceAsync(window, vm, db);
                 TraceStage("personnel, attendance and bounded range acceptance complete; logging out");
 
                 await vm.LogoutAsync();
