@@ -3797,6 +3797,64 @@ internal static class Program
                 ("SELECT COUNT(*) FROM Persons;", 3),
                 ("SELECT COUNT(*) FROM AttendanceRecords;", 0)),
             "account roles exactly two account commits and no attendance mutation");
+        // Phase 12L.5: verify actual role-scoped settings readback and reject
+        // supervisor attempts even if a caller bypasses the visible controls.
+        async Task ProbeSettingsRoleAsync(string actorName, UserRole role)
+        {
+            await RecordProbeOperatorActionAsync(vm, "settings role boundary read");
+            var settings = vm.Settings;
+            async Task<List<(string Key, string Value, string Updated)>> ReadSettingsRowsAsync()
+            {
+                using var connection = db.CreateOpenConnection();
+                using var command = connection.CreateCommand();
+                command.CommandText = "SELECT SettingKey,SettingValue,UpdatedAtUtc FROM AppSettings ORDER BY SettingKey;";
+                using var reader = await command.ExecuteReaderAsync();
+                var rows = new List<(string, string, string)>();
+                while (await reader.ReadAsync())
+                    rows.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+                return rows;
+            }
+            var before = await ReadSettingsRowsAsync();
+            long beforeAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+            long beforeReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+            Require(vm.NavigateCommand.CanExecute(NativeScreen.Settings), "settings roles authorized navigation");
+            vm.NavigateCommand.Execute(NativeScreen.Settings);
+            await WaitForAsync(() => ReferenceEquals(presenter.Content, settings) &&
+                settings.Overview.HasSnapshot && !settings.Overview.IsLoading &&
+                FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, settings.Overview.RefreshCommand)) is not null);
+            var snapshot = settings.Overview.Snapshot!;
+            bool ordinary = role == UserRole.OrdinaryAdministration;
+            Require(snapshot.Username == actorName && snapshot.Role == role &&
+                snapshot.HasAttendanceSettings == ordinary && !settings.IsReviewOpen &&
+                !settings.CanExportRecovery,
+                "settings roles canonical identity and restricted recovery");
+            Require(settings.OpenDueClockCommand.CanExecute(null) == ordinary &&
+                settings.OpenLockClockCommand.CanExecute(null) == ordinary &&
+                settings.OpenScheduleCommand.CanExecute(null) == ordinary,
+                "settings roles administrative clock and backup schedule gate");
+            if (!ordinary)
+            {
+                Require(!snapshot.HasDefaultStatusChoices &&
+                    !settings.OpenDefaultStatusCommand.CanExecute(null) &&
+                    !settings.OpenMonthlyExportCommand.CanExecute(null) &&
+                    !settings.OpenHistoricalCommand.CanExecute(null) &&
+                    !settings.OpenCatchUpCommand.CanExecute(null) &&
+                    !settings.EnablePolicyCommand.CanExecute(null) &&
+                    !settings.DisablePolicyCommand.CanExecute(null),
+                    "settings roles supervisor privileged commands denied");
+                settings.OpenClock(NativeAttendanceClockKind.Due);
+                settings.OpenSchedule();
+                settings.OpenDefaultStatus();
+                settings.OpenMonthlyExport();
+                Require(!settings.IsReviewOpen,
+                    "settings roles direct supervisor attempts open no review");
+            }
+            Require(before.SequenceEqual(await ReadSettingsRowsAsync()) &&
+                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == beforeAudits &&
+                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == beforeReceipts,
+                "settings roles reads and denied attempts preserve durable state");
+        }
+        await ProbeSettingsRoleAsync(admin.Username, UserRole.OrdinaryAdministration);
         // Phase 12L.4: reuse the real ordinary-admin and supervisor sessions.
         // The account-only count assertions above remain unchanged.
         var audit = vm.Audit;
@@ -3806,6 +3864,8 @@ internal static class Program
             await RecordProbeOperatorActionAsync(vm, "audit role boundary read");
             Require(vm.NavigateCommand.CanExecute(NativeScreen.AuditLog), "audit roles authorized ordinary read");
             vm.NavigateCommand.Execute(NativeScreen.AuditLog);
+            Require(!vm.Settings.Overview.HasSnapshot && !vm.Settings.IsReviewOpen,
+                "settings roles leaving route scrubs role-bound snapshot");
             await WaitForAsync(() => audit.IsDataConnected && !audit.IsLoading &&
                 FindNamedGrid(presenter, auditGridName) is { IsLoaded: true, IsVisible: true });
             EnterText(presenter, "رمز العملية", "AUTH_LOGIN_SUCCESS");
@@ -3888,7 +3948,9 @@ internal static class Program
             vm.ActiveRole == UserRole.Supervisor && !vm.CanManageAccounts &&
             !vm.NavigateCommand.CanExecute(NativeScreen.Accounts) && !accounts.CanRead,
             "account roles created supervisor cannot manage users");
+        await ProbeSettingsRoleAsync(supervisor.Username, UserRole.Supervisor);
         await OpenLoginAuditAsync(admin.Username);
+        Console.WriteLine("NATIVE SETTINGS ROLE BOUNDARIES ACCEPTANCE PASS");
         Require(audit.Rows.Count == 0 && !audit.CanIncludeTombstoned &&
             !audit.CanOpenHistory && !audit.OpenHistoryCommand.CanExecute(null) &&
             !audit.OpenDetailCommand.CanExecute(hiddenTarget),
