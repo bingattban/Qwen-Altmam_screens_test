@@ -3853,6 +3853,92 @@ internal static class Program
                 await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == beforeAudits &&
                 await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == beforeReceipts,
                 "settings roles reads and denied attempts preserve durable state");
+            if (ordinary)
+            {
+                // Disposable encrypted fixture: actual bound WPF reviews, not direct SQL writes.
+                var clock = settings.AttendanceClock;
+                async Task ProbeClockCommitAsync(NativeAttendanceClockKind kind,
+                    System.Windows.Input.ICommand open, string key)
+                {
+                    var previous = settings.Overview.Snapshot!.AttendanceSettings!;
+                    string old = kind == NativeAttendanceClockKind.Due ? previous.DueTime : previous.LockTime;
+                    string first = old == "06:10" ? "06:20" : "06:10";
+                    string second = old == "07:15" ? "07:25" : "07:15";
+                    var rows = await ReadSettingsRowsAsync();
+                    long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                    long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+                    long clockAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_CLOCK_SET';");
+                    long clockReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='SetAttendanceSchedule';");
+                    await WaitForAsync(() => FindVisible<Button>(presenter, b =>
+                        ReferenceEquals(b.Command, open)) is { IsEnabled: true });
+                    ExecuteBoundButton(presenter, open);
+                    await WaitForAsync(() => clock.IsOpen && FindVisible<TextBox>(presenter, t =>
+                        t.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "AttendanceClock.Time")
+                        is { IsEnabled: true });
+                    Require(clock.PreviousTime == old && !clock.CanConfirm,
+                        "clock commit opens exact saved time without approval");
+                    void SetTime(string value)
+                    {
+                        var field = FindVisible<TextBox>(presenter, t =>
+                            t.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "AttendanceClock.Time");
+                        Require(field is { IsEnabled: true, IsReadOnly: false }, "clock commit bound input");
+                        field!.SetCurrentValue(TextBox.TextProperty, value);
+                        field.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+                        Require(clock.Time == value, "clock commit binding updates draft");
+                    }
+                    SetTime("24:00");
+                    ExecuteBoundButton(presenter, clock.PreviewCommand);
+                    Require(!clock.HasPreview && !clock.CanConfirm, "clock commit rejects invalid time");
+                    SetTime(first);
+                    ExecuteBoundButton(presenter, clock.PreviewCommand);
+                    Require(clock.CanConfirm && clock.Prepared?.Time == first,
+                        "clock commit explicit preview");
+                    SetTime(second);
+                    Require(!clock.HasPreview && !clock.CanConfirm,
+                        "clock commit editing revokes approval");
+                    ExecuteBoundButton(presenter, clock.PreviewCommand);
+                    Require(clock.CanConfirm && clock.Prepared?.Time == second &&
+                        rows.SequenceEqual(await ReadSettingsRowsAsync()) &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+                        "clock commit preview performs no durable write");
+                    ExecuteBoundButton(presenter, settings.CloseClockCommand);
+                    await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading);
+                    Require(rows.SequenceEqual(await ReadSettingsRowsAsync()) &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+                        "clock commit cancel preserves durable state");
+                    ExecuteBoundButton(presenter, open);
+                    await WaitForAsync(() => clock.IsOpen && FindVisible<TextBox>(presenter, t =>
+                        t.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "AttendanceClock.Time")
+                        is { IsEnabled: true });
+                    SetTime(second);
+                    ExecuteBoundButton(presenter, clock.PreviewCommand);
+                    ExecuteBoundButton(presenter, clock.ConfirmCommand);
+                    await WaitForAsync(() => !clock.IsBusy);
+                    var expected = kind == NativeAttendanceClockKind.Due
+                        ? previous with { DueTime = second } : previous with { LockTime = second };
+                    Require(clock.Receipt == expected && !clock.CanConfirm && !clock.HasUnverifiedCommit,
+                        "clock commit verified receipt and no repeat: " + clock.Error);
+                    var saved = await ReadSettingsRowsAsync();
+                    Require(saved.Single(x => x.Key == key).Value == second &&
+                        rows.Where(x => x.Key != key).SequenceEqual(saved.Where(x => x.Key != key)) &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_CLOCK_SET';") == clockAudits + 1 &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='SetAttendanceSchedule';") == clockReceipts + 1,
+                        "clock commit exact independent SQLCipher row audit and receipt");
+                    ExecuteBoundButton(presenter, settings.CloseClockCommand);
+                    await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading &&
+                        settings.Overview.Snapshot?.AttendanceSettings == expected);
+                    Require(clock.Receipt is null && !clock.IsOpen,
+                        "clock commit refreshed canonical settings and cleared review");
+                }
+                await ProbeClockCommitAsync(NativeAttendanceClockKind.Due, settings.OpenDueClockCommand,
+                    "AutoAttendanceDueTimeLocal");
+                await ProbeClockCommitAsync(NativeAttendanceClockKind.Lock, settings.OpenLockClockCommand,
+                    "DailyAttendanceLockTimeLocal");
+            }
         }
         await ProbeSettingsRoleAsync(admin.Username, UserRole.OrdinaryAdministration);
         // Phase 12L.4: reuse the real ordinary-admin and supervisor sessions.
@@ -3974,6 +4060,10 @@ internal static class Program
         long deniedAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
         long deniedOverlays = await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;");
         long deniedReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        var deniedClock = await new AutoAttendancePolicyService(db).SetScheduleAsync(new System.Text.Json.Nodes.JsonObject
+        { ["dueTimeLocal"] = "09:42", ["operationId"] = Guid.NewGuid().ToString("N") }, supervisorPrincipal!, CancellationToken.None);
+        Require(!deniedClock.Success && deniedClock.Code == BridgeErrorCodes.Unauthorized,
+            "clock commit canonical supervisor write denied");
         var overlayService = new AuditOverlayService(db);
         System.Text.Json.Nodes.JsonObject DeniedPayload() => new()
         {
@@ -3996,6 +4086,7 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == deniedOverlays &&
             await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == deniedReceipts,
             "audit roles supervisor denied operations preserve durable evidence");
+        Console.WriteLine("NATIVE ATTENDANCE CLOCK COMMITS ACCEPTANCE PASS");
         Console.WriteLine("NATIVE AUDIT ROLE BOUNDARIES ACCEPTANCE PASS");
         await LogoutAndVerifyAsync();
         Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 3,
