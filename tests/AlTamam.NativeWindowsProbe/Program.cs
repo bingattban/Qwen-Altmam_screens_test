@@ -567,6 +567,105 @@ internal static class Program
         Require(audit.Detail!.EventHash == originalHash && audit.Detail.RawDescription == raw &&
             audit.Detail.ChainValid, "audit edit original description hash and chain preserved");
         Console.WriteLine("NATIVE AUDIT DESCRIPTION ACCEPTANCE PASS");
+
+        // Continue with the same real event and edited overlay; never delete raw evidence.
+        const string hideReason = "إخفاء اختباري مع حفظ السجل الأصلي";
+        Require(audit.CanOpenHide && audit.Detail is not null,
+            "audit hide available only for verified visible event");
+        ExecuteBoundButton(presenter, audit.OpenHideCommand);
+        await WaitForAsync(() => edit.IsOpen && edit.IsHide &&
+            FindVisible<TextBox>(presenter, t =>
+                t.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "Edit.Reason") is { IsEnabled: true });
+        Require(!edit.ShowDescriptionEditor && !edit.CanConfirm &&
+            FindVisible<TextBox>(presenter, t =>
+                t.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "Edit.Description") is null,
+            "audit hide cannot change description or bypass reason");
+        ExecuteBoundButton(presenter, edit.PreviewCommand);
+        Require(!edit.HasPreview && !edit.CanConfirm && !string.IsNullOrWhiteSpace(edit.Error),
+            "audit hide missing reason rejects preview");
+        SetField("Edit.Reason", hideReason);
+        ExecuteBoundButton(presenter, edit.PreviewCommand);
+        Require(edit.Prepared is { Hide: true } hideRequest &&
+            hideRequest.Row.AuditEventId == updated.AuditEventId &&
+            hideRequest.Description == description && hideRequest.Reason == hideReason && edit.CanConfirm,
+            "audit hide exact reviewed overlay and mandatory reason");
+        ExecuteBoundButton(presenter, audit.CloseEditCommand);
+        await WaitForAsync(() => !edit.IsOpen);
+        Require(edit.Prepared is null && edit.Receipt is null && audit.IsDetailOpen &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == overlays + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1,
+            "audit hide cancellation preserves edited overlay and evidence");
+        ExecuteBoundButton(presenter, audit.OpenHideCommand);
+        await WaitForAsync(() => edit.IsOpen && edit.IsHide);
+        SetField("Edit.Reason", hideReason);
+        ExecuteBoundButton(presenter, edit.PreviewCommand);
+        await WaitForAsync(() => edit.CanConfirm &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, edit.ConfirmCommand)) is { IsEnabled: true });
+        ExecuteBoundButton(presenter, edit.ConfirmCommand);
+        await WaitForAsync(() => !edit.IsBusy);
+        Require(edit.Receipt is not null && !edit.HasUnverifiedCommit && !edit.NeedsReload,
+            "audit hide confirmation must return verified receipt: " + edit.Error);
+        var hiddenReceipt = edit.Receipt!;
+        Require(hiddenReceipt.AuditEventId == original.AuditEventId && hiddenReceipt.RawEvidenceUntouched &&
+            hiddenReceipt.Before.Version == updated.OverlayVersion && !hiddenReceipt.Before.IsTombstoned &&
+            hiddenReceipt.After.Version == updated.OverlayVersion + 1 && hiddenReceipt.After.IsTombstoned &&
+            hiddenReceipt.Before.Description == description && hiddenReceipt.After.Description == description &&
+            !edit.CanConfirm && edit.Prepared is null,
+            "audit hide verified receipt changes visibility only");
+        edit.ConfirmCommand.Execute(null);
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == overlays + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 2,
+            "audit hide exactly one additional overlay audit and receipt");
+        ExecuteBoundButton(presenter, audit.CloseEditCommand);
+        await WaitForAsync(() => !edit.IsOpen && audit.IsDataConnected && !audit.IsLoading);
+        Require(audit.Rows.Count == 0 && audit.Total == 0 && !audit.IsDetailOpen &&
+            !audit.OpenDetailCommand.CanExecute(updated), "audit hide ordinary list excludes hidden event");
+        var hiddenFilter = FindVisible<CheckBox>(presenter, b => Equals(b.Content, "إظهار القيود المخفية"));
+        Require(hiddenFilter is { IsEnabled: true } && audit.CanIncludeTombstoned,
+            "audit hide founder explicit hidden filter available");
+        hiddenFilter!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        hiddenFilter.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        ExecuteBoundButton(presenter, audit.SearchCommand);
+        await WaitForAsync(() => audit.IsDataConnected && !audit.IsLoading && audit.Rows.Count == 1);
+        var hidden = audit.Rows.Single();
+        Require(hidden.AuditEventId == original.AuditEventId && hidden.IsTombstoned &&
+            hidden.OverlayVersion == updated.OverlayVersion + 1 && hidden.Description == description,
+            "audit hide explicit filter reveals retained identity and description");
+        await OpenDetailAsync();
+        Require(audit.Detail!.EventHash == originalHash && audit.Detail.RawDescription == raw &&
+            audit.Detail.ChainValid && !audit.CanOpenEdit && !audit.CanOpenHide,
+            "audit hide original evidence verified and further mutations denied");
+        ExecuteBoundButton(presenter, audit.OpenEntryHistoryCommand);
+        var history = audit.History;
+        await WaitForAsync(() => history.IsOpen && !history.IsLoading);
+        Require(string.IsNullOrWhiteSpace(history.Error) && history.Rows.Count == 2 &&
+            history.ScopeLabel.Contains(original.AuditEventId, StringComparison.Ordinal),
+            "audit history exact scoped two-version archive");
+        var editVersion = history.Rows.Single(x => x.After.Version == updated.OverlayVersion);
+        var hideVersion = history.Rows.Single(x => x.After.Version == hidden.OverlayVersion);
+        Require(editVersion.AuditEventId == original.AuditEventId && hideVersion.AuditEventId == original.AuditEventId &&
+            editVersion.RawDescription == raw && hideVersion.RawDescription == raw &&
+            editVersion.Before.Description == original.Description && editVersion.After.Description == description &&
+            editVersion.Reason == reason && !editVersion.After.IsTombstoned &&
+            hideVersion.Before == editVersion.After && hideVersion.After.IsTombstoned &&
+            hideVersion.After.Description == description && hideVersion.Reason == hideReason &&
+            hideVersion.CorrectedDescription is null && !history.NextCommand.CanExecute(null) &&
+            !history.PreviousCommand.CanExecute(null),
+            "audit history original edit and hide evidence preserved in sequence");
+        var historyGrid = FindVisible<DataGrid>(presenter, g => ReferenceEquals(g.ItemsSource, history.Rows));
+        Require(historyGrid is { IsReadOnly: true, CanUserAddRows: false, CanUserDeleteRows: false } &&
+            historyGrid.Items.Count == 2 && historyGrid.Columns.Count == 13,
+            "audit history real read-only archive grid");
+        ExecuteBoundButton(presenter, history.CloseCommand);
+        Require(!history.IsOpen && history.Rows.Count == 0 && !history.RefreshCommand.CanExecute(null) &&
+            audit.IsDetailOpen, "audit history close clears archive without changing event");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == overlays + 2 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 2,
+            "audit history read and close preserve all durable evidence");
+        Console.WriteLine("NATIVE AUDIT HIDE HISTORY ACCEPTANCE PASS");
     }
 
     private static T? FindVisible<T>(DependencyObject root, Func<T, bool> predicate) where T : FrameworkElement
