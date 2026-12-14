@@ -262,18 +262,42 @@ def check(files: dict[str, str]) -> list[str]:
         "audit edit independent operation evidence exists",
         "audit edit refreshed display rejects stale row",
         "audit edit original description hash and chain preserved",
+        "audit hide available only for verified visible event",
+        "audit hide cannot change description or bypass reason",
+        "audit hide missing reason rejects preview",
+        "audit hide exact reviewed overlay and mandatory reason",
+        "audit hide cancellation preserves edited overlay and evidence",
+        "audit hide confirmation must return verified receipt:",
+        "audit hide verified receipt changes visibility only",
+        "audit hide exactly one additional overlay audit and receipt",
+        "audit hide ordinary list excludes hidden event",
+        "audit hide founder explicit hidden filter available",
+        "audit hide explicit filter reveals retained identity and description",
+        "audit hide original evidence verified and further mutations denied",
+        "audit history exact scoped two-version archive",
+        "audit history original edit and hide evidence preserved in sequence",
+        "audit history real read-only archive grid",
+        "audit history close clears archive without changing event",
+        "audit history read and close preserve all durable evidence",
         "logout scrubs administrative account and audit data",
         "logout denies administrative navigation",
     ):
         require("windows_probe", token, "Native administrative acceptance removed: "+token)
     # Audit confirmation uses ICommand, unlike password-bearing Click handlers.
     audit_edit_region = probe.split("private static async Task ProbeAuditDescriptionAcceptanceAsync", 1)[-1].split("private static T? FindVisible", 1)[0]
+    audit_description_region, _, audit_hide_region = audit_edit_region.partition('Console.WriteLine("NATIVE AUDIT DESCRIPTION ACCEPTANCE PASS");')
     for token in ("ExecuteBoundButton(presenter, edit.ConfirmCommand);",
                   "audit edit confirmation must return verified receipt:",
                   "!edit.ConfirmCommand.CanExecute(submit.CommandParameter)",
                   "edit.ConfirmCommand.Execute(submit.CommandParameter);"):
-        if token not in audit_edit_region:
+        if token not in audit_description_region:
             problems.append("Audit confirmation must dispatch the bound command and verify its receipt: "+token)
+    for token in ("ExecuteBoundButton(presenter, edit.ConfirmCommand);",
+                  "audit hide confirmation must return verified receipt:",
+                  "ExecuteBoundButton(presenter, audit.OpenEntryHistoryCommand);",
+                  "audit history original edit and hide evidence preserved in sequence"):
+        if token not in audit_hide_region:
+            problems.append("Audit hide/history must verify canonical evidence: "+token)
     if "RaiseEvent(" in audit_edit_region:
         problems.append("Audit ICommand confirmation cannot be simulated with a bare routed Click event")
     admin=probe.find("await ProbeAdministrationAsync(window, vm);")
@@ -285,6 +309,7 @@ def check(files: dict[str, str]) -> list[str]:
         "NATIVE PROBE CHECKPOINT: audit template and canonical login event verified",
         "NATIVE AUDIT DETAIL ACCEPTANCE PASS",
         "NATIVE AUDIT DESCRIPTION ACCEPTANCE PASS",
+        "NATIVE AUDIT HIDE HISTORY ACCEPTANCE PASS",
     ):
         require("windows_probe", marker, "Missing administrative runtime marker")
         require("release", marker, "Release must require administrative runtime marker")
@@ -3272,6 +3297,11 @@ if __name__ == "__main__":
         ("release", "NATIVE PROBE CHECKPOINT: audit template and canonical login event verified"),
         ("release", "NATIVE AUDIT DETAIL ACCEPTANCE PASS"),
         ("release", "NATIVE AUDIT DESCRIPTION ACCEPTANCE PASS"),
+        ("release", "NATIVE AUDIT HIDE HISTORY ACCEPTANCE PASS"),
+        ("windows_probe", "audit hide exactly one additional overlay audit and receipt"),
+        ("windows_probe", "audit hide ordinary list excludes hidden event"),
+        ("windows_probe", "audit history original edit and hide evidence preserved in sequence"),
+        ("windows_probe", "audit history read and close preserve all durable evidence"),
         ("windows_probe", "audit edit preview and cancellation preserve durable evidence"),
         ("windows_probe", "audit edit exactly one overlay audit and receipt"),
         ("windows_probe", "ExecuteBoundButton(presenter, edit.ConfirmCommand);"),
