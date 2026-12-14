@@ -1126,7 +1126,8 @@ jobs:
               Write-Host $output
               if ($process.ExitCode -ne 0 -or -not $output -or
                   -not $output.Contains('NATIVE ACCOUNT ROLES PROBE PASS: constrained creation and durable logout') -or
-                  -not $output.Contains('NATIVE ORDINARY ADMIN ACCOUNT ACCEPTANCE PASS')) {
+                  -not $output.Contains('NATIVE ORDINARY ADMIN ACCOUNT ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE AUDIT ROLE BOUNDARIES ACCEPTANCE PASS')) {
                 throw "Native isolated account roles probe failed: $errors"
               }
             }

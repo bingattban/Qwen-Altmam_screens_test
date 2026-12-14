@@ -3797,11 +3797,144 @@ internal static class Program
                 ("SELECT COUNT(*) FROM Persons;", 3),
                 ("SELECT COUNT(*) FROM AttendanceRecords;", 0)),
             "account roles exactly two account commits and no attendance mutation");
+        // Phase 12L.4: reuse the real ordinary-admin and supervisor sessions.
+        // The account-only count assertions above remain unchanged.
+        var audit = vm.Audit;
+        const string auditGridName = "كشف سجل العمليات للقراءة فقط";
+        async Task OpenLoginAuditAsync(string actorName)
+        {
+            await RecordProbeOperatorActionAsync(vm, "audit role boundary read");
+            Require(vm.NavigateCommand.CanExecute(NativeScreen.AuditLog), "audit roles authorized ordinary read");
+            vm.NavigateCommand.Execute(NativeScreen.AuditLog);
+            await WaitForAsync(() => audit.IsDataConnected && !audit.IsLoading &&
+                FindNamedGrid(presenter, auditGridName) is { IsLoaded: true, IsVisible: true });
+            EnterText(presenter, "رمز العملية", "AUTH_LOGIN_SUCCESS");
+            EnterText(presenter, "منفذ العملية", actorName);
+            ExecuteBoundButton(presenter, audit.SearchCommand);
+            await WaitForAsync(() => audit.IsDataConnected && !audit.IsLoading);
+        }
+
+        async Task OpenSingleAuditDetailAsync()
+        {
+            var grid = FindNamedGrid(presenter, auditGridName)!;
+            var current = audit.Rows.Single();
+            grid.ScrollIntoView(current, grid.Columns.Last());
+            grid.UpdateLayout();
+            await WaitForAsync(() => FindVisible<Button>(grid, b =>
+                ReferenceEquals(b.Command, audit.OpenDetailCommand) &&
+                ReferenceEquals(b.CommandParameter, current)) is { IsEnabled: true });
+            ExecuteBoundButton(grid, audit.OpenDetailCommand);
+            await WaitForAsync(() => audit.IsDetailOpen && !audit.IsDetailLoading);
+            Require(audit.Detail is { ChainValid: true } && audit.Detail.AuditEventId == current.AuditEventId,
+                "audit roles real canonical detail");
+        }
+
+        await OpenLoginAuditAsync(admin.Username);
+        Require(audit.Rows.Count == 1 && audit.CanIncludeTombstoned,
+            "audit roles ordinary admin reads own login and hidden scope");
+        await OpenSingleAuditDetailAsync();
+        var target = audit.Rows.Single();
+        string originalAuditHash = audit.Detail!.EventHash;
+        Require(audit.CanOpenEdit && audit.CanOpenHide && audit.CanOpenEntryHistory,
+            "audit roles ordinary admin edit hide and history authorized");
+        long roleAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long roleOverlays = await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;");
+        long roleReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        ExecuteBoundButton(presenter, audit.OpenHideCommand);
+        var auditEdit = audit.Edit;
+        await WaitForAsync(() => auditEdit.IsOpen && auditEdit.IsHide &&
+            FindVisible<TextBox>(presenter, t =>
+                t.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "Edit.Reason") is { IsEnabled: true });
+        var reasonField = FindVisible<TextBox>(presenter, t =>
+            t.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "Edit.Reason")!;
+        reasonField.SetCurrentValue(TextBox.TextProperty, "اختبار صلاحية الإدارة العادية");
+        reasonField.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+        ExecuteBoundButton(presenter, auditEdit.PreviewCommand);
+        await WaitForAsync(() => auditEdit.CanConfirm &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, auditEdit.ConfirmCommand)) is { IsEnabled: true });
+        ExecuteBoundButton(presenter, auditEdit.ConfirmCommand);
+        await WaitForAsync(() => !auditEdit.IsBusy);
+        Require(auditEdit.Receipt is { RawEvidenceUntouched: true } adminReceipt &&
+            adminReceipt.AuditEventId == target.AuditEventId && adminReceipt.After.IsTombstoned &&
+            adminReceipt.After.Version == target.OverlayVersion + 1 && !auditEdit.HasUnverifiedCommit,
+            "audit roles ordinary admin real verified hide commit: " + auditEdit.Error);
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == roleAudits + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == roleOverlays + 1 &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == roleReceipts + 1,
+            "audit roles ordinary admin exactly one durable overlay audit and receipt");
+        ExecuteBoundButton(presenter, audit.CloseEditCommand);
+        await WaitForAsync(() => !auditEdit.IsOpen && audit.IsDataConnected && !audit.IsLoading);
+        Require(audit.Rows.Count == 0, "audit roles ordinary admin default hides target");
+        var includeHidden = FindVisible<CheckBox>(presenter, b => Equals(b.Content, "إظهار القيود المخفية"));
+        Require(includeHidden is { IsEnabled: true }, "audit roles ordinary admin hidden checkbox available");
+        includeHidden!.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        includeHidden.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+        ExecuteBoundButton(presenter, audit.SearchCommand);
+        await WaitForAsync(() => audit.IsDataConnected && !audit.IsLoading && audit.Rows.Count == 1);
+        var hiddenTarget = audit.Rows.Single();
+        await OpenSingleAuditDetailAsync();
+        Require(hiddenTarget.IsTombstoned && hiddenTarget.AuditEventId == target.AuditEventId &&
+            audit.Detail!.EventHash == originalAuditHash, "audit roles ordinary admin reads intact hidden evidence");
+        ExecuteBoundButton(presenter, audit.OpenEntryHistoryCommand);
+        await WaitForAsync(() => audit.History.IsOpen && !audit.History.IsLoading);
+        Require(audit.History.Error.Length == 0 && audit.History.Rows.Count == 1 &&
+            audit.History.Rows.Single().EditedByUserId == admin.UserId &&
+            audit.History.Rows.Single().After.IsTombstoned, "audit roles ordinary admin reads attributed history");
         await LogoutAndVerifyAsync();
+        Require(!audit.IsDataConnected && !audit.IsDetailOpen && !audit.History.IsOpen &&
+            audit.Rows.Count == 0 && audit.History.Rows.Count == 0 && !audit.IncludeTombstoned,
+            "audit roles logout scrubs privileged history and hidden scope");
         Require(await vm.LoginAsync(supervisor.Username, supervisorPassword) &&
             vm.ActiveRole == UserRole.Supervisor && !vm.CanManageAccounts &&
             !vm.NavigateCommand.CanExecute(NativeScreen.Accounts) && !accounts.CanRead,
             "account roles created supervisor cannot manage users");
+        await OpenLoginAuditAsync(admin.Username);
+        Require(audit.Rows.Count == 0 && !audit.CanIncludeTombstoned &&
+            !audit.CanOpenHistory && !audit.OpenHistoryCommand.CanExecute(null) &&
+            !audit.OpenDetailCommand.CanExecute(hiddenTarget),
+            "audit roles supervisor cannot discover hidden event or reuse privileged row");
+        audit.IncludeTombstoned = true;
+        Require(!audit.IncludeTombstoned, "audit roles supervisor forced hidden scope denied");
+        EnterText(presenter, "منفذ العملية", supervisor.Username);
+        ExecuteBoundButton(presenter, audit.SearchCommand);
+        await WaitForAsync(() => audit.IsDataConnected && !audit.IsLoading && audit.Rows.Count == 1);
+        await OpenSingleAuditDetailAsync();
+        Require(!audit.CanOpenEdit && !audit.CanOpenHide && !audit.CanOpenEntryHistory &&
+            !audit.OpenEditCommand.CanExecute(null) && !audit.OpenHideCommand.CanExecute(null) &&
+            !audit.OpenEntryHistoryCommand.CanExecute(null) &&
+            FindVisible<Button>(presenter, b => ReferenceEquals(b.Command, audit.OpenEditCommand) ||
+                ReferenceEquals(b.Command, audit.OpenHideCommand) ||
+                ReferenceEquals(b.Command, audit.OpenEntryHistoryCommand)) is null,
+            "audit roles supervisor visible detail read only without privileged buttons");
+        var supervisorPrincipal = await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce);
+        Require(supervisorPrincipal is not null && supervisorPrincipal.Role == UserRole.Supervisor,
+            "audit roles real supervisor principal");
+        long deniedAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+        long deniedOverlays = await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;");
+        long deniedReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        var overlayService = new AuditOverlayService(db);
+        System.Text.Json.Nodes.JsonObject DeniedPayload() => new()
+        {
+            ["auditEventId"] = audit.Rows.Single().AuditEventId,
+            ["expectedOverlayVersion"] = audit.Rows.Single().OverlayVersion,
+            ["correctedDescription"] = "تعديل غير مصرح به",
+            ["reason"] = "اختبار رفض الصلاحية",
+            ["operationId"] = Guid.NewGuid().ToString("N")
+        };
+        var deniedEdit = await overlayService.UpdateAuditPresentationAsync(DeniedPayload(), supervisorPrincipal!, CancellationToken.None);
+        var deniedHide = await overlayService.DeleteAuditPresentationAsync(DeniedPayload(), supervisorPrincipal!, CancellationToken.None);
+        var deniedHistory = await overlayService.QueryAuditPresentationChangesAsync(new System.Text.Json.Nodes.JsonObject
+        { ["auditEventId"] = target.AuditEventId }, CancellationToken.None, supervisorPrincipal);
+        var deniedHidden = await overlayService.QueryAuditLogAsync(new System.Text.Json.Nodes.JsonObject
+        { ["includeTombstoned"] = true }, CancellationToken.None, supervisorPrincipal);
+        Require(new[] { deniedEdit, deniedHide, deniedHistory, deniedHidden }.All(x =>
+                !x.Success && x.Code == BridgeErrorCodes.Unauthorized),
+            "audit roles supervisor canonical service denies edit hide history and hidden query");
+        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == deniedAudits &&
+            await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == deniedOverlays &&
+            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == deniedReceipts,
+            "audit roles supervisor denied operations preserve durable evidence");
+        Console.WriteLine("NATIVE AUDIT ROLE BOUNDARIES ACCEPTANCE PASS");
         await LogoutAndVerifyAsync();
         Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTH_LOGOUT';") == 3,
             "account roles three canonical logouts");
