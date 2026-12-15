@@ -1130,7 +1130,8 @@ jobs:
                   -not $output.Contains('NATIVE AUDIT ROLE BOUNDARIES ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE SETTINGS ROLE BOUNDARIES ACCEPTANCE PASS') -or
                   -not $output.Contains('NATIVE ATTENDANCE CLOCK COMMITS ACCEPTANCE PASS') -or
-                  -not $output.Contains('NATIVE DEFAULT STATUS COMMIT ACCEPTANCE PASS')) {
+                  -not $output.Contains('NATIVE DEFAULT STATUS COMMIT ACCEPTANCE PASS') -or
+                  -not $output.Contains('NATIVE BACKUP SCHEDULE COMMIT ACCEPTANCE PASS')) {
                 throw "Native isolated account roles probe failed: $errors"
               }
             }
