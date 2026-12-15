@@ -746,6 +746,21 @@ internal static class Program
     // Test-only independent readback. Open one fresh encrypted connection per
     // logical assertion instead of repeating SQLCipher key setup for each count.
     // No pooling, cached results, application changes, or skipped SQL checks.
+    // Independently open one read-only connection for adjacent baseline counts.
+    // No pooling/security change and no reuse across operator mutations.
+    private static async Task<long[]> ReadProbeCountsAsync(AlTamamDbContext db, params string[] queries)
+    {
+        using var connection = db.CreateOpenConnection();
+        using var command = connection.CreateCommand();
+        var counts = new long[queries.Length];
+        for (int i = 0; i < queries.Length; i++)
+        {
+            command.CommandText = queries[i];
+            counts[i] = Convert.ToInt64(await command.ExecuteScalarAsync());
+        }
+        return counts;
+    }
+
     private static async Task<bool> CountsMatchAsync(AlTamamDbContext db,
         params (string Sql, long Expected)[] checks)
     {
@@ -3637,8 +3652,11 @@ internal static class Program
         var accounts = vm.Accounts;
         string adminPassword = "AaZ123" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
         string supervisorPassword = "BbY456" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
-        long initialUsers = await CountAsync(db, "SELECT COUNT(*) FROM Users;");
-        long initialReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        var initialUsersSnapshot = await ReadProbeCountsAsync(db,
+            "SELECT COUNT(*) FROM Users;",
+            "SELECT COUNT(*) FROM MutationReceipts;");
+        long initialUsers = initialUsersSnapshot[0];
+        long initialReceipts = initialUsersSnapshot[1];
         Require(initialUsers == 1 && await CountAsync(db, "SELECT COUNT(*) FROM Persons;") == 3,
             "account roles isolated founder and three persons");
 
@@ -3687,9 +3705,13 @@ internal static class Program
                 var actor = await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce);
                 Require(actor is not null && actor.Role == UserRole.OrdinaryAdministration,
                     "account roles real restricted principal");
-                long users = await CountAsync(db, "SELECT COUNT(*) FROM Users;");
-                long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
-                long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                var usersSnapshot = await ReadProbeCountsAsync(db,
+                    "SELECT COUNT(*) FROM Users;",
+                    "SELECT COUNT(*) FROM MutationReceipts;",
+                    "SELECT COUNT(*) FROM AuditEvents;");
+                long users = usersSnapshot[0];
+                long receipts = usersSnapshot[1];
+                long audits = usersSnapshot[2];
                 var rejected = await new UserAccountManagementService(db).CreateAsync(new System.Text.Json.Nodes.JsonObject
                 {
                     ["personId"] = person.PersonId, ["username"] = name,
@@ -3815,8 +3837,11 @@ internal static class Program
                 return rows;
             }
             var before = await ReadSettingsRowsAsync();
-            long beforeAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
-            long beforeReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+            var beforeAuditsSnapshot = await ReadProbeCountsAsync(db,
+                "SELECT COUNT(*) FROM AuditEvents;",
+                "SELECT COUNT(*) FROM MutationReceipts;");
+            long beforeAudits = beforeAuditsSnapshot[0];
+            long beforeReceipts = beforeAuditsSnapshot[1];
             Require(vm.NavigateCommand.CanExecute(NativeScreen.Settings), "settings roles authorized navigation");
             vm.NavigateCommand.Execute(NativeScreen.Settings);
             await WaitForAsync(() => ReferenceEquals(presenter.Content, settings) &&
@@ -3850,8 +3875,9 @@ internal static class Program
                     "settings roles direct supervisor attempts open no review");
             }
             Require(before.SequenceEqual(await ReadSettingsRowsAsync()) &&
-                await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == beforeAudits &&
-                await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == beforeReceipts,
+                await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", beforeAudits),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", beforeReceipts)),
                 "settings roles reads and denied attempts preserve durable state");
             if (ordinary)
             {
@@ -3866,10 +3892,15 @@ internal static class Program
                     string first = old == "06:10" ? "06:20" : "06:10";
                     string second = old == "07:15" ? "07:25" : "07:15";
                     var rows = await ReadSettingsRowsAsync();
-                    long audits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
-                    long receipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
-                    long clockAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_CLOCK_SET';");
-                    long clockReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='SetAttendanceSchedule';");
+                    var auditsSnapshot = await ReadProbeCountsAsync(db,
+                        "SELECT COUNT(*) FROM AuditEvents;",
+                        "SELECT COUNT(*) FROM MutationReceipts;",
+                        "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_CLOCK_SET';",
+                        "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='SetAttendanceSchedule';");
+                    long audits = auditsSnapshot[0];
+                    long receipts = auditsSnapshot[1];
+                    long clockAudits = auditsSnapshot[2];
+                    long clockReceipts = auditsSnapshot[3];
                     await WaitForAsync(() => FindVisible<Button>(presenter, b =>
                         ReferenceEquals(b.Command, open)) is { IsEnabled: true });
                     ExecuteBoundButton(presenter, open);
@@ -3900,14 +3931,16 @@ internal static class Program
                     ExecuteBoundButton(presenter, clock.PreviewCommand);
                     Require(clock.CanConfirm && clock.Prepared?.Time == second &&
                         rows.SequenceEqual(await ReadSettingsRowsAsync()) &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+                        await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", audits),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", receipts)),
                         "clock commit preview performs no durable write");
                     ExecuteBoundButton(presenter, settings.CloseClockCommand);
                     await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading);
                     Require(rows.SequenceEqual(await ReadSettingsRowsAsync()) &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts,
+                        await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", audits),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", receipts)),
                         "clock commit cancel preserves durable state");
                     ExecuteBoundButton(presenter, open);
                     await WaitForAsync(() => clock.IsOpen && FindVisible<TextBox>(presenter, t =>
@@ -3924,10 +3957,11 @@ internal static class Program
                     var saved = await ReadSettingsRowsAsync();
                     Require(saved.Single(x => x.Key == key).Value == second &&
                         rows.Where(x => x.Key != key).SequenceEqual(saved.Where(x => x.Key != key)) &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == audits + 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == receipts + 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_CLOCK_SET';") == clockAudits + 1 &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='SetAttendanceSchedule';") == clockReceipts + 1,
+                        await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", audits + 1),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", receipts + 1),
+                        ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='ATTENDANCE_CLOCK_SET';", clockAudits + 1),
+                        ("SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='SetAttendanceSchedule';", clockReceipts + 1)),
                         "clock commit exact independent SQLCipher row audit and receipt");
                     ExecuteBoundButton(presenter, settings.CloseClockCommand);
                     await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading &&
@@ -3944,11 +3978,17 @@ internal static class Program
                 var status = settings.DefaultStatus;
                 var policyBefore = settings.Overview.Snapshot!.AttendanceSettings!;
                 var statusRows = await ReadSettingsRowsAsync();
-                long statusAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
-                long statusReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
-                long defaultAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_ATTENDANCE_DEFAULT_STATUS_SET';");
-                long defaultReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='SetAutoAttendanceDefaultStatus';");
-                long attendanceRows = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
+                var statusAuditsSnapshot = await ReadProbeCountsAsync(db,
+                    "SELECT COUNT(*) FROM AuditEvents;",
+                    "SELECT COUNT(*) FROM MutationReceipts;",
+                    "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_ATTENDANCE_DEFAULT_STATUS_SET';",
+                    "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='SetAutoAttendanceDefaultStatus';",
+                    "SELECT COUNT(*) FROM AttendanceRecords;");
+                long statusAudits = statusAuditsSnapshot[0];
+                long statusReceipts = statusAuditsSnapshot[1];
+                long defaultAudits = statusAuditsSnapshot[2];
+                long defaultReceipts = statusAuditsSnapshot[3];
+                long attendanceRows = statusAuditsSnapshot[4];
                 async Task OpenDefaultReviewAsync()
                 {
                     await RecordProbeOperatorActionAsync(vm, "open default attendance status review");
@@ -3971,9 +4011,10 @@ internal static class Program
                 async Task AssertDefaultUnchangedAsync()
                 {
                     Require(statusRows.SequenceEqual(await ReadSettingsRowsAsync()) &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == statusAudits &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == statusReceipts &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendanceRows,
+                        await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", statusAudits),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", statusReceipts),
+                        ("SELECT COUNT(*) FROM AttendanceRecords;", attendanceRows)),
                         "default status preview and cancellation preserve durable state");
                 }
                 await OpenDefaultReviewAsync();
@@ -4015,11 +4056,12 @@ internal static class Program
                 const string defaultKey = "AutoAttendanceDefaultStatusId";
                 Require(statusSaved.Single(x => x.Key == defaultKey).Value == choice.Id &&
                     statusRows.Where(x => x.Key != defaultKey).SequenceEqual(statusSaved.Where(x => x.Key != defaultKey)) &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == statusAudits + 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == statusReceipts + 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_ATTENDANCE_DEFAULT_STATUS_SET';") == defaultAudits + 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='SetAutoAttendanceDefaultStatus';") == defaultReceipts + 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendanceRows,
+                    await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", statusAudits + 1),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", statusReceipts + 1),
+                        ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_ATTENDANCE_DEFAULT_STATUS_SET';", defaultAudits + 1),
+                        ("SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='SetAutoAttendanceDefaultStatus';", defaultReceipts + 1),
+                        ("SELECT COUNT(*) FROM AttendanceRecords;", attendanceRows)),
                     "default status exact independent SQLCipher row audit and receipt");
                 ExecuteBoundButton(presenter, settings.CloseDefaultStatusCommand);
                 await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading &&
@@ -4031,11 +4073,17 @@ internal static class Program
                 var schedule = settings.Schedule;
                 var backupBefore = settings.Overview.Snapshot!;
                 var backupRows = await ReadSettingsRowsAsync();
-                long backupAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
-                long backupReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
-                long backupScheduleAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_BACKUP_SCHEDULE_CHANGED';");
-                long backupScheduleReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='UpdateBackupSchedule';");
-                long backupHistory = await CountAsync(db, "SELECT COUNT(*) FROM BackupHistory;");
+                var backupAuditsSnapshot = await ReadProbeCountsAsync(db,
+                    "SELECT COUNT(*) FROM AuditEvents;",
+                    "SELECT COUNT(*) FROM MutationReceipts;",
+                    "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_BACKUP_SCHEDULE_CHANGED';",
+                    "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='UpdateBackupSchedule';",
+                    "SELECT COUNT(*) FROM BackupHistory;");
+                long backupAudits = backupAuditsSnapshot[0];
+                long backupReceipts = backupAuditsSnapshot[1];
+                long backupScheduleAudits = backupAuditsSnapshot[2];
+                long backupScheduleReceipts = backupAuditsSnapshot[3];
+                long backupHistory = backupAuditsSnapshot[4];
                 string backupTime = backupBefore.BackupTime == "16:35" ? "17:35" : "16:35";
                 async Task OpenBackupScheduleAsync()
                 {
@@ -4067,9 +4115,10 @@ internal static class Program
                 async Task AssertBackupUnchangedAsync()
                 {
                     Require(backupRows.SequenceEqual(await ReadSettingsRowsAsync()) &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == backupAudits &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == backupReceipts &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM BackupHistory;") == backupHistory,
+                        await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", backupAudits),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", backupReceipts),
+                        ("SELECT COUNT(*) FROM BackupHistory;", backupHistory)),
                         "backup schedule preview and cancel preserve durable state");
                 }
                 await OpenBackupScheduleAsync();
@@ -4125,11 +4174,12 @@ internal static class Program
                     backupSaved.Single(x => x.Key == "AutoBackupTimeLocal").Value == backupTime &&
                     backupSaved.Single(x => x.Key == "AutoBackupRetentionCount").Value == "7" &&
                     backupRows.Where(x => !IsScheduleKey(x.Key)).SequenceEqual(backupSaved.Where(x => !IsScheduleKey(x.Key))) &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == backupAudits + 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == backupReceipts + 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_BACKUP_SCHEDULE_CHANGED';") == backupScheduleAudits + 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='UpdateBackupSchedule';") == backupScheduleReceipts + 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM BackupHistory;") == backupHistory,
+                    await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", backupAudits + 1),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", backupReceipts + 1),
+                        ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_BACKUP_SCHEDULE_CHANGED';", backupScheduleAudits + 1),
+                        ("SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='UpdateBackupSchedule';", backupScheduleReceipts + 1),
+                        ("SELECT COUNT(*) FROM BackupHistory;", backupHistory)),
                     "backup schedule exact independent SQLCipher rows audit and receipt");
                 ExecuteBoundButton(presenter, settings.CloseScheduleCommand);
                 await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading &&
@@ -4147,11 +4197,17 @@ internal static class Program
                 var monthlyOverview = settings.Overview.Snapshot!;
                 var monthlyBefore = monthlyOverview.MonthlyExport!;
                 var monthlyRows = await ReadSettingsRowsAsync();
-                long monthlyAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
-                long monthlyReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
-                long monthlyConfigAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_MONTHLY_EXCEL_CONFIGURED';");
-                long monthlyConfigReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ConfigureAutoMonthlyExcel';");
-                long monthlyAttendance = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
+                var monthlyAuditsSnapshot = await ReadProbeCountsAsync(db,
+                    "SELECT COUNT(*) FROM AuditEvents;",
+                    "SELECT COUNT(*) FROM MutationReceipts;",
+                    "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_MONTHLY_EXCEL_CONFIGURED';",
+                    "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ConfigureAutoMonthlyExcel';",
+                    "SELECT COUNT(*) FROM AttendanceRecords;");
+                long monthlyAudits = monthlyAuditsSnapshot[0];
+                long monthlyReceipts = monthlyAuditsSnapshot[1];
+                long monthlyConfigAudits = monthlyAuditsSnapshot[2];
+                long monthlyConfigReceipts = monthlyAuditsSnapshot[3];
+                long monthlyAttendance = monthlyAuditsSnapshot[4];
                 string monthlyFolder = Directory.CreateDirectory(Path.Combine(outputFolder, "monthly-schedule")).FullName;
                 string sentinel = Path.Combine(monthlyFolder, "manual-output.xlsx");
                 byte[] sentinelBytes = [17, 41, 93, 12];
@@ -4189,9 +4245,10 @@ internal static class Program
                 async Task AssertMonthlyUnchangedAsync()
                 {
                     Require(monthlyRows.SequenceEqual(await ReadSettingsRowsAsync()) && FilesUnchanged() &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == monthlyAudits &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == monthlyReceipts &&
-                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == monthlyAttendance,
+                        await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", monthlyAudits),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", monthlyReceipts),
+                        ("SELECT COUNT(*) FROM AttendanceRecords;", monthlyAttendance)),
                         "monthly schedule preview and cancel preserve durable state and files");
                 }
                 await OpenMonthlyScheduleAsync();
@@ -4251,11 +4308,12 @@ internal static class Program
                 Require(expectedSettings.All(kv => monthlySaved.Single(x => x.Key == kv.Key).Value == kv.Value) &&
                     monthlyRows.Where(x => !expectedSettings.ContainsKey(x.Key)).SequenceEqual(
                         monthlySaved.Where(x => !expectedSettings.ContainsKey(x.Key))) &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == monthlyAudits + 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == monthlyReceipts + 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_MONTHLY_EXCEL_CONFIGURED';") == monthlyConfigAudits + 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ConfigureAutoMonthlyExcel';") == monthlyConfigReceipts + 1 &&
-                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == monthlyAttendance && FilesUnchanged(),
+                    await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", monthlyAudits + 1),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", monthlyReceipts + 1),
+                        ("SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_MONTHLY_EXCEL_CONFIGURED';", monthlyConfigAudits + 1),
+                        ("SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ConfigureAutoMonthlyExcel';", monthlyConfigReceipts + 1),
+                        ("SELECT COUNT(*) FROM AttendanceRecords;", monthlyAttendance)) && FilesUnchanged(),
                     "monthly schedule exact independent SQLCipher settings audit receipt and files");
                 // Bound-button probes do not generate host mouse/keyboard activity.
                 // Model the operator's explicit close action, never a background heartbeat.
@@ -4317,9 +4375,13 @@ internal static class Program
         string originalAuditHash = audit.Detail!.EventHash;
         Require(audit.CanOpenEdit && audit.CanOpenHide && audit.CanOpenEntryHistory,
             "audit roles ordinary admin edit hide and history authorized");
-        long roleAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
-        long roleOverlays = await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;");
-        long roleReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        var roleAuditsSnapshot = await ReadProbeCountsAsync(db,
+            "SELECT COUNT(*) FROM AuditEvents;",
+            "SELECT COUNT(*) FROM AuditLogPresentationEdits;",
+            "SELECT COUNT(*) FROM MutationReceipts;");
+        long roleAudits = roleAuditsSnapshot[0];
+        long roleOverlays = roleAuditsSnapshot[1];
+        long roleReceipts = roleAuditsSnapshot[2];
         ExecuteBoundButton(presenter, audit.OpenHideCommand);
         var auditEdit = audit.Edit;
         await WaitForAsync(() => auditEdit.IsOpen && auditEdit.IsHide &&
@@ -4338,9 +4400,10 @@ internal static class Program
             adminReceipt.AuditEventId == target.AuditEventId && adminReceipt.After.IsTombstoned &&
             adminReceipt.After.Version == target.OverlayVersion + 1 && !auditEdit.HasUnverifiedCommit,
             "audit roles ordinary admin real verified hide commit: " + auditEdit.Error);
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == roleAudits + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == roleOverlays + 1 &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == roleReceipts + 1,
+        Require(await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", roleAudits + 1),
+                        ("SELECT COUNT(*) FROM AuditLogPresentationEdits;", roleOverlays + 1),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", roleReceipts + 1)),
             "audit roles ordinary admin exactly one durable overlay audit and receipt");
         ExecuteBoundButton(presenter, audit.CloseEditCommand);
         await WaitForAsync(() => !auditEdit.IsOpen && audit.IsDataConnected && !audit.IsLoading);
@@ -4391,9 +4454,13 @@ internal static class Program
         var supervisorPrincipal = await services.ResolveSessionAsync(backend.LastIssued!.SessionNonce);
         Require(supervisorPrincipal is not null && supervisorPrincipal.Role == UserRole.Supervisor,
             "audit roles real supervisor principal");
-        long deniedAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
-        long deniedOverlays = await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;");
-        long deniedReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+        var deniedAuditsSnapshot = await ReadProbeCountsAsync(db,
+            "SELECT COUNT(*) FROM AuditEvents;",
+            "SELECT COUNT(*) FROM AuditLogPresentationEdits;",
+            "SELECT COUNT(*) FROM MutationReceipts;");
+        long deniedAudits = deniedAuditsSnapshot[0];
+        long deniedOverlays = deniedAuditsSnapshot[1];
+        long deniedReceipts = deniedAuditsSnapshot[2];
         var deniedClock = await new AutoAttendancePolicyService(db).SetScheduleAsync(new System.Text.Json.Nodes.JsonObject
         { ["dueTimeLocal"] = "09:42", ["operationId"] = Guid.NewGuid().ToString("N") }, supervisorPrincipal!, CancellationToken.None);
         Require(!deniedClock.Success && deniedClock.Code == BridgeErrorCodes.Unauthorized,
@@ -4428,9 +4495,10 @@ internal static class Program
         Require(new[] { deniedEdit, deniedHide, deniedHistory, deniedHidden }.All(x =>
                 !x.Success && x.Code == BridgeErrorCodes.Unauthorized),
             "audit roles supervisor canonical service denies edit hide history and hidden query");
-        Require(await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == deniedAudits &&
-            await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == deniedOverlays &&
-            await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == deniedReceipts,
+        Require(await CountsMatchAsync(db,
+                        ("SELECT COUNT(*) FROM AuditEvents;", deniedAudits),
+                        ("SELECT COUNT(*) FROM AuditLogPresentationEdits;", deniedOverlays),
+                        ("SELECT COUNT(*) FROM MutationReceipts;", deniedReceipts)),
             "audit roles supervisor denied operations preserve durable evidence");
         Console.WriteLine("NATIVE MONTHLY EXPORT SCHEDULE COMMIT ACCEPTANCE PASS");
         Console.WriteLine("NATIVE BACKUP SCHEDULE COMMIT ACCEPTANCE PASS");

@@ -1213,7 +1213,7 @@ def check(files: dict[str, str]) -> list[str]:
     bulk_region, _, _ = remainder.partition("private static async Task RunArchivedReturnAsync")
     for region, groups, checks, label in (
         (primary_region, 30, 99, "primary"),
-        (bulk_region, 101, 386, "bulk"),
+        (bulk_region, 113, 426, "bulk"),
     ):
         if region.count("await CountsMatchAsync(db,") != groups:
             problems.append(f"{label}: grouped readback count changed")
@@ -1223,9 +1223,15 @@ def check(files: dict[str, str]) -> list[str]:
         if len(re.findall(r'(?<!\w)\("SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
             problems.append(f"{label}: grouped SQL assertion count changed")
     # Include interpolated SQL in the preserved grouped readback inventory.
-    for region, checks, label in ((primary_region, 105, "primary"), (bulk_region, 418, "bulk")):
+    for region, checks, label in ((primary_region, 105, "primary"), (bulk_region, 458, "bulk")):
         if len(re.findall(r'(?<!\w)\(\$?"SELECT COUNT\(\*\)[^"\n]*", (?:\d+|[A-Za-z_]\w*(?: \+ \d+)?)\)', region)) != checks:
             problems.append(f"{label}: total grouped SQL assertion count changed")
+    # Preserve all account-role baseline queries after grouping adjacent reads.
+    account_roles_region = probe.split("private static async Task ProbeAccountRolesAsync", 1)[-1].split('Console.WriteLine("NATIVE MONTHLY EXPORT SCHEDULE COMMIT ACCEPTANCE PASS")', 1)[0]
+    baseline_calls = re.findall(r'await ReadProbeCountsAsync\(db,\s*(.*?)\);', account_roles_region, re.S)
+    if len(baseline_calls) != 9 or sum(call.count('"SELECT COUNT(*)') for call in baseline_calls) != 32:
+        problems.append("Account roles: grouped baseline query inventory changed")
+    require("windows_probe", "counts[i] = Convert.ToInt64(await command.ExecuteScalarAsync());", "Independent baseline readback removed")
     status_region = primary_region.split("private static async Task ProbeStatusCatalogueCommitsAsync", 1)[-1].split("private static async Task ProbePersonnelWritesAsync", 1)[0]
     # Keep independent scalar checks mandatory without counting them as grouped tuples.
     status_checks = re.findall(r'await CountForStatusAsync\("(SELECT COUNT\(\*\)[^"\n]*\$id[^"\n]*)", (createdId|original\.StatusId|protectedRow\.StatusId)\) == ([01])\b', status_region)
