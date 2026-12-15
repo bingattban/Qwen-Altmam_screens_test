@@ -4024,6 +4024,119 @@ internal static class Program
                     settings.Overview.Snapshot?.AttendanceSettings == expectedPolicy);
                 Require(status.Receipt is null && status.Selected is null && status.Choices.Count == 0,
                     "default status canonical refresh clears review");
+                // Phase 12L.8: review and persist a disabled schedule without
+                // creating or pruning any backup files in the disposable fixture.
+                var schedule = settings.Schedule;
+                var backupBefore = settings.Overview.Snapshot!;
+                var backupRows = await ReadSettingsRowsAsync();
+                long backupAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                long backupReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+                long backupScheduleAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_BACKUP_SCHEDULE_CHANGED';");
+                long backupScheduleReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='UpdateBackupSchedule';");
+                long backupHistory = await CountAsync(db, "SELECT COUNT(*) FROM BackupHistory;");
+                string backupTime = backupBefore.BackupTime == "16:35" ? "17:35" : "16:35";
+                async Task OpenBackupScheduleAsync()
+                {
+                    await WaitForAsync(() => FindVisible<Button>(presenter, b =>
+                        ReferenceEquals(b.Command, settings.OpenScheduleCommand)) is { IsEnabled: true });
+                    ExecuteBoundButton(presenter, settings.OpenScheduleCommand);
+                    await WaitForAsync(() => schedule.IsOpen && FindVisible<TextBox>(presenter, b =>
+                        b.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "Schedule.Time")
+                        is { IsEnabled: true });
+                }
+                void SetBackupField(string path, string value)
+                {
+                    var field = FindVisible<TextBox>(presenter, b =>
+                        b.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == path);
+                    Require(field is { IsEnabled: true, IsReadOnly: false }, "backup schedule bound field");
+                    field!.SetCurrentValue(TextBox.TextProperty, value);
+                    field.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+                }
+                void SetBackupEnabled(bool value)
+                {
+                    var field = FindVisible<CheckBox>(presenter, b =>
+                        b.GetBindingExpression(CheckBox.IsCheckedProperty)?.ParentBinding.Path.Path == "Schedule.Enabled");
+                    Require(field is { IsEnabled: true }, "backup schedule bound checkbox");
+                    field!.SetCurrentValue(CheckBox.IsCheckedProperty, value);
+                    field.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+                    Require(schedule.Enabled == value, "backup schedule actual checkbox updates draft");
+                }
+                async Task AssertBackupUnchangedAsync()
+                {
+                    Require(backupRows.SequenceEqual(await ReadSettingsRowsAsync()) &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == backupAudits &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == backupReceipts &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM BackupHistory;") == backupHistory,
+                        "backup schedule preview and cancel preserve durable state");
+                }
+                await OpenBackupScheduleAsync();
+                Require(ReferenceEquals(schedule.Before, backupBefore) &&
+                    schedule.Time == backupBefore.BackupTime &&
+                    schedule.Enabled == backupBefore.BackupEnabled &&
+                    schedule.RetentionText == backupBefore.RetentionCount.ToString(CultureInfo.InvariantCulture) &&
+                    !schedule.CanConfirm, "backup schedule exact saved initial state");
+                SetBackupEnabled(false);
+                SetBackupField("Schedule.Time", "24:00");
+                SetBackupField("Schedule.RetentionText", "0");
+                ExecuteBoundButton(presenter, schedule.PreviewCommand);
+                Require(!schedule.CanConfirm && !schedule.HasPreview, "backup schedule invalid clock denied");
+                SetBackupField("Schedule.Time", backupTime);
+                SetBackupField("Schedule.RetentionText", "1");
+                ExecuteBoundButton(presenter, schedule.PreviewCommand);
+                Require(!schedule.CanConfirm && !schedule.HasPreview, "backup schedule invalid retention denied");
+                SetBackupField("Schedule.RetentionText", "366");
+                ExecuteBoundButton(presenter, schedule.PreviewCommand);
+                Require(!schedule.CanConfirm && !schedule.HasPreview, "backup schedule excessive retention denied");
+                SetBackupField("Schedule.RetentionText", "0");
+                SetBackupEnabled(true);
+                ExecuteBoundButton(presenter, schedule.PreviewCommand);
+                Require(schedule.CanConfirm == backupBefore.DirectoryAvailable,
+                    "backup schedule enable requires available directory");
+                SetBackupEnabled(false);
+                Require(!schedule.HasPreview && !schedule.CanConfirm, "backup schedule toggle revokes approval");
+                ExecuteBoundButton(presenter, schedule.PreviewCommand);
+                Require(schedule.Prepared is { Enabled: false, RetentionCount: 0 } && schedule.CanConfirm,
+                    "backup schedule explicit retain all preview");
+                SetBackupField("Schedule.RetentionText", "7");
+                Require(!schedule.HasPreview && !schedule.CanConfirm, "backup schedule retention edit revokes approval");
+                ExecuteBoundButton(presenter, schedule.PreviewCommand);
+                Require(schedule.Prepared is { Enabled: false, RetentionCount: 7 } &&
+                    schedule.Prepared.Time == backupTime, "backup schedule reviewed exact settings");
+                await AssertBackupUnchangedAsync();
+                ExecuteBoundButton(presenter, settings.CloseScheduleCommand);
+                await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading);
+                await AssertBackupUnchangedAsync();
+                await OpenBackupScheduleAsync();
+                SetBackupEnabled(false);
+                SetBackupField("Schedule.Time", backupTime);
+                SetBackupField("Schedule.RetentionText", "7");
+                ExecuteBoundButton(presenter, schedule.PreviewCommand);
+                ExecuteBoundButton(presenter, schedule.ConfirmCommand);
+                await WaitForAsync(() => !schedule.IsBusy);
+                Require(schedule.Receipt == new NativeBackupScheduleReceipt(false, backupTime, 7) &&
+                    !schedule.CanConfirm && !schedule.HasUnverifiedCommit,
+                    "backup schedule verified receipt and no repeat: " + schedule.Error);
+                var backupSaved = await ReadSettingsRowsAsync();
+                bool IsScheduleKey(string key) => key is "AutoBackupEnabled" or "AutoBackupTimeLocal" or "AutoBackupRetentionCount";
+                Require(backupSaved.Single(x => x.Key == "AutoBackupEnabled").Value == "false" &&
+                    backupSaved.Single(x => x.Key == "AutoBackupTimeLocal").Value == backupTime &&
+                    backupSaved.Single(x => x.Key == "AutoBackupRetentionCount").Value == "7" &&
+                    backupRows.Where(x => !IsScheduleKey(x.Key)).SequenceEqual(backupSaved.Where(x => !IsScheduleKey(x.Key))) &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == backupAudits + 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == backupReceipts + 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_BACKUP_SCHEDULE_CHANGED';") == backupScheduleAudits + 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='UpdateBackupSchedule';") == backupScheduleReceipts + 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM BackupHistory;") == backupHistory,
+                    "backup schedule exact independent SQLCipher rows audit and receipt");
+                ExecuteBoundButton(presenter, settings.CloseScheduleCommand);
+                await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading &&
+                    settings.Overview.Snapshot is { BackupEnabled: false, RetentionCount: 7 } savedSchedule &&
+                    savedSchedule.BackupTime == backupTime);
+                Require(schedule.Receipt is null && schedule.Prepared is null && !schedule.IsOpen &&
+                    settings.Overview.Snapshot!.AttendanceSettings == backupBefore.AttendanceSettings &&
+                    settings.Overview.Snapshot.BackupDirectory == backupBefore.BackupDirectory &&
+                    settings.Overview.Snapshot.LastBackupDate == backupBefore.LastBackupDate,
+                    "backup schedule canonical refresh preserves unrelated settings and last success");
 
             }
         }
@@ -4155,6 +4268,10 @@ internal static class Program
         { ["statusId"] = "STS-ABSENT", ["operationId"] = Guid.NewGuid().ToString("N") }, supervisorPrincipal!, CancellationToken.None);
         Require(!deniedDefault.Success && deniedDefault.Code == BridgeErrorCodes.Unauthorized,
             "default status canonical supervisor write denied");
+        var deniedBackupSchedule = await new AutomaticBackupService(db).ConfigureAsync(new System.Text.Json.Nodes.JsonObject
+        { ["enabled"] = false, ["backupTime"] = "10:25", ["retentionCount"] = 0, ["operationId"] = Guid.NewGuid().ToString("N") }, supervisorPrincipal!, CancellationToken.None);
+        Require(!deniedBackupSchedule.Success && deniedBackupSchedule.Code == BridgeErrorCodes.Unauthorized,
+            "backup schedule canonical supervisor write denied");
         var overlayService = new AuditOverlayService(db);
         System.Text.Json.Nodes.JsonObject DeniedPayload() => new()
         {
@@ -4177,6 +4294,7 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == deniedOverlays &&
             await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == deniedReceipts,
             "audit roles supervisor denied operations preserve durable evidence");
+        Console.WriteLine("NATIVE BACKUP SCHEDULE COMMIT ACCEPTANCE PASS");
         Console.WriteLine("NATIVE DEFAULT STATUS COMMIT ACCEPTANCE PASS");
         Console.WriteLine("NATIVE ATTENDANCE CLOCK COMMITS ACCEPTANCE PASS");
         Console.WriteLine("NATIVE AUDIT ROLE BOUNDARIES ACCEPTANCE PASS");
