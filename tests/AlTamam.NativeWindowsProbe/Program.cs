@@ -3860,6 +3860,7 @@ internal static class Program
                 async Task ProbeClockCommitAsync(NativeAttendanceClockKind kind,
                     System.Windows.Input.ICommand open, string key)
                 {
+                    await RecordProbeOperatorActionAsync(vm, "open attendance clock review " + key);
                     var previous = settings.Overview.Snapshot!.AttendanceSettings!;
                     string old = kind == NativeAttendanceClockKind.Due ? previous.DueTime : previous.LockTime;
                     string first = old == "06:10" ? "06:20" : "06:10";
@@ -3950,6 +3951,7 @@ internal static class Program
                 long attendanceRows = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
                 async Task OpenDefaultReviewAsync()
                 {
+                    await RecordProbeOperatorActionAsync(vm, "open default attendance status review");
                     await WaitForAsync(() => FindVisible<Button>(presenter, b =>
                         ReferenceEquals(b.Command, settings.OpenDefaultStatusCommand)) is { IsEnabled: true });
                     ExecuteBoundButton(presenter, settings.OpenDefaultStatusCommand);
@@ -4037,6 +4039,7 @@ internal static class Program
                 string backupTime = backupBefore.BackupTime == "16:35" ? "17:35" : "16:35";
                 async Task OpenBackupScheduleAsync()
                 {
+                    await RecordProbeOperatorActionAsync(vm, "open backup schedule review");
                     await WaitForAsync(() => FindVisible<Button>(presenter, b =>
                         ReferenceEquals(b.Command, settings.OpenScheduleCommand)) is { IsEnabled: true });
                     ExecuteBoundButton(presenter, settings.OpenScheduleCommand);
@@ -4158,6 +4161,7 @@ internal static class Program
                 string monthlyTime = monthlyBefore.ExportTime == "20:45" ? "21:45" : "20:45";
                 async Task OpenMonthlyScheduleAsync()
                 {
+                    await RecordProbeOperatorActionAsync(vm, "open monthly export schedule review");
                     await WaitForAsync(() => FindVisible<Button>(presenter, b =>
                         ReferenceEquals(b.Command, settings.OpenMonthlyExportCommand)) is { IsEnabled: true });
                     ExecuteBoundButton(presenter, settings.OpenMonthlyExportCommand);
@@ -4253,9 +4257,13 @@ internal static class Program
                     await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ConfigureAutoMonthlyExcel';") == monthlyConfigReceipts + 1 &&
                     await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == monthlyAttendance && FilesUnchanged(),
                     "monthly schedule exact independent SQLCipher settings audit receipt and files");
+                // Bound-button probes do not generate host mouse/keyboard activity.
+                // Model the operator's explicit close action, never a background heartbeat.
+                await RecordProbeOperatorActionAsync(vm, "close committed monthly export schedule review");
                 ExecuteBoundButton(presenter, settings.CloseMonthlyExportCommand);
-                await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading &&
-                    settings.Overview.Snapshot?.MonthlyExport == expectedMonthly);
+                await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading);
+                Require(vm.IsAuthenticated && settings.Overview.Snapshot?.MonthlyExport == expectedMonthly,
+                    "monthly schedule refreshed exact receipt: " + settings.Overview.Error);
                 Require(monthly.Receipt is null && monthly.Prepared is null && !monthly.IsOpen &&
                     settings.Overview.Snapshot!.AttendanceSettings == monthlyOverview.AttendanceSettings &&
                     settings.Overview.Snapshot.BackupDirectory == monthlyOverview.BackupDirectory &&

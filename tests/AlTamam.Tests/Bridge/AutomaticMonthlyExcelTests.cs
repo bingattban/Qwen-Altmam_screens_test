@@ -264,12 +264,14 @@ public sealed class AutomaticMonthlyExcelTests : IAsyncLifetime, IDisposable
         Assert.False(await monthly.RunIfDueAsync());
         string firstBackup=Assert.Single(Directory.GetFiles(backupFolder,"*.dbbackup"));
         byte[] firstBackupHash=System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(firstBackup));
-        using(var copy=new AlTamamDbContext(firstBackup,SyntheticFixtures.TestKeyHex))
+        // Never pool an inspection connection to a temporary backup file.
+        using(var copy=new AlTamamDbContext(firstBackup,SyntheticFixtures.TestKeyHex,useConnectionPooling:false))
             Assert.True(copy.HasValidIntegrity());
         Assert.Equal("2026-11-05",await backup.LastSuccessfulDateAsync());
 
         async Task ReopenAsync()
         {
+            _db.ClearConnectionPool();
             _db.Dispose();
             _db=new AlTamamDbContext(_dbPath,SyntheticFixtures.TestKeyHex);
             await _db.InitializeAsync();
