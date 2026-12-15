@@ -3938,6 +3938,93 @@ internal static class Program
                     "AutoAttendanceDueTimeLocal");
                 await ProbeClockCommitAsync(NativeAttendanceClockKind.Lock, settings.OpenLockClockCommand,
                     "DailyAttendanceLockTimeLocal");
+                // Phase 12L.7: verify the independent default-status setting through
+                // the bound WPF picker and canonical SQLCipher mutation, not fixture writes.
+                var status = settings.DefaultStatus;
+                var policyBefore = settings.Overview.Snapshot!.AttendanceSettings!;
+                var statusRows = await ReadSettingsRowsAsync();
+                long statusAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                long statusReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+                long defaultAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_ATTENDANCE_DEFAULT_STATUS_SET';");
+                long defaultReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='SetAutoAttendanceDefaultStatus';");
+                long attendanceRows = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
+                async Task OpenDefaultReviewAsync()
+                {
+                    await WaitForAsync(() => FindVisible<Button>(presenter, b =>
+                        ReferenceEquals(b.Command, settings.OpenDefaultStatusCommand)) is { IsEnabled: true });
+                    ExecuteBoundButton(presenter, settings.OpenDefaultStatusCommand);
+                    await WaitForAsync(() => status.IsOpen && FindVisible<ComboBox>(presenter, b =>
+                        b.GetBindingExpression(ComboBox.SelectedItemProperty)?.ParentBinding.Path.Path == "DefaultStatus.Selected")
+                        is { IsEnabled: true });
+                }
+                ComboBox DefaultPicker() => FindVisible<ComboBox>(presenter, b =>
+                    b.GetBindingExpression(ComboBox.SelectedItemProperty)?.ParentBinding.Path.Path == "DefaultStatus.Selected")!;
+                void SelectDefault(NativeDefaultStatusChoice? choice)
+                {
+                    var picker = DefaultPicker();
+                    picker.SetCurrentValue(ComboBox.SelectedItemProperty, choice);
+                    picker.GetBindingExpression(ComboBox.SelectedItemProperty)!.UpdateSource();
+                    Require(ReferenceEquals(status.Selected, choice), "default status actual picker updates draft");
+                }
+                async Task AssertDefaultUnchangedAsync()
+                {
+                    Require(statusRows.SequenceEqual(await ReadSettingsRowsAsync()) &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == statusAudits &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == statusReceipts &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendanceRows,
+                        "default status preview and cancellation preserve durable state");
+                }
+                await OpenDefaultReviewAsync();
+                Require(!status.CanConfirm && status.Before == policyBefore &&
+                    DefaultPicker().Items.Count == status.Choices.Count &&
+                    status.Choices.Count >= 2 && status.Choices.All(x => x.IsValid &&
+                        x.Id is not ("STS-LEAVE" or "STS-PERMISSION")),
+                    "default status bound catalogue excludes ranged choices");
+                string desiredId = policyBefore.DefaultStatusId == "STS-PRESENT" ? "STS-ABSENT" : "STS-PRESENT";
+                var choice = status.Choices.Single(x => x.Id == desiredId);
+                SelectDefault(null);
+                ExecuteBoundButton(presenter, status.PreviewCommand);
+                Require(!status.HasPreview && !status.CanConfirm, "default status empty choice denied");
+                status.Selected = new NativeDefaultStatusChoice(choice.Id, choice.Name);
+                Require(status.Selected is null && !status.CanConfirm, "default status forged choice denied");
+                SelectDefault(choice);
+                ExecuteBoundButton(presenter, status.PreviewCommand);
+                Require(status.CanConfirm && ReferenceEquals(status.Prepared?.Choice, choice),
+                    "default status explicit canonical preview");
+                SelectDefault(null);
+                Require(!status.HasPreview && !status.CanConfirm, "default status selection revokes approval");
+                SelectDefault(choice);
+                ExecuteBoundButton(presenter, status.PreviewCommand);
+                await AssertDefaultUnchangedAsync();
+                ExecuteBoundButton(presenter, settings.CloseDefaultStatusCommand);
+                await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading);
+                await AssertDefaultUnchangedAsync();
+                await OpenDefaultReviewAsync();
+                choice = status.Choices.Single(x => x.Id == desiredId);
+                SelectDefault(choice);
+                ExecuteBoundButton(presenter, status.PreviewCommand);
+                ExecuteBoundButton(presenter, status.ConfirmCommand);
+                await WaitForAsync(() => !status.IsBusy);
+                var expectedPolicy = policyBefore with
+                { DefaultStatusId = choice.Id, DefaultStatusName = choice.Name, Configured = true };
+                Require(status.Receipt == expectedPolicy && !status.CanConfirm && !status.HasUnverifiedCommit,
+                    "default status verified receipt preserves clocks: " + status.Error);
+                var statusSaved = await ReadSettingsRowsAsync();
+                const string defaultKey = "AutoAttendanceDefaultStatusId";
+                Require(statusSaved.Single(x => x.Key == defaultKey).Value == choice.Id &&
+                    statusRows.Where(x => x.Key != defaultKey).SequenceEqual(statusSaved.Where(x => x.Key != defaultKey)) &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == statusAudits + 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == statusReceipts + 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_ATTENDANCE_DEFAULT_STATUS_SET';") == defaultAudits + 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='SetAutoAttendanceDefaultStatus';") == defaultReceipts + 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == attendanceRows,
+                    "default status exact independent SQLCipher row audit and receipt");
+                ExecuteBoundButton(presenter, settings.CloseDefaultStatusCommand);
+                await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading &&
+                    settings.Overview.Snapshot?.AttendanceSettings == expectedPolicy);
+                Require(status.Receipt is null && status.Selected is null && status.Choices.Count == 0,
+                    "default status canonical refresh clears review");
+
             }
         }
         await ProbeSettingsRoleAsync(admin.Username, UserRole.OrdinaryAdministration);
@@ -4064,6 +4151,10 @@ internal static class Program
         { ["dueTimeLocal"] = "09:42", ["operationId"] = Guid.NewGuid().ToString("N") }, supervisorPrincipal!, CancellationToken.None);
         Require(!deniedClock.Success && deniedClock.Code == BridgeErrorCodes.Unauthorized,
             "clock commit canonical supervisor write denied");
+        var deniedDefault = await new AutoAttendancePolicyService(db).SetAsync(new System.Text.Json.Nodes.JsonObject
+        { ["statusId"] = "STS-ABSENT", ["operationId"] = Guid.NewGuid().ToString("N") }, supervisorPrincipal!, CancellationToken.None);
+        Require(!deniedDefault.Success && deniedDefault.Code == BridgeErrorCodes.Unauthorized,
+            "default status canonical supervisor write denied");
         var overlayService = new AuditOverlayService(db);
         System.Text.Json.Nodes.JsonObject DeniedPayload() => new()
         {
@@ -4086,6 +4177,7 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == deniedOverlays &&
             await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == deniedReceipts,
             "audit roles supervisor denied operations preserve durable evidence");
+        Console.WriteLine("NATIVE DEFAULT STATUS COMMIT ACCEPTANCE PASS");
         Console.WriteLine("NATIVE ATTENDANCE CLOCK COMMITS ACCEPTANCE PASS");
         Console.WriteLine("NATIVE AUDIT ROLE BOUNDARIES ACCEPTANCE PASS");
         await LogoutAndVerifyAsync();
