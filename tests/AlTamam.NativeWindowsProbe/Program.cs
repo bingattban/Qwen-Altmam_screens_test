@@ -2195,7 +2195,7 @@ internal static class Program
                 }
                 if (accountRolesOnly)
                 {
-                    await ProbeAccountRolesAsync(presenter, bulkVm, db, services, backend);
+                    await ProbeAccountRolesAsync(presenter, bulkVm, db, services, backend, outputFolder);
                     return;
                 }
                 if (accountReviewOnly)
@@ -3631,7 +3631,7 @@ internal static class Program
     }
 
     private static async Task ProbeAccountRolesAsync(ContentControl presenter, NativeShellViewModel vm,
-        AlTamamDbContext db, BridgeSharedServices services, FixtureBackend backend)
+        AlTamamDbContext db, BridgeSharedServices services, FixtureBackend backend, string outputFolder)
     {
         const string gridName = "كشف حسابات المستخدمين للقراءة فقط";
         var accounts = vm.Accounts;
@@ -4137,6 +4137,132 @@ internal static class Program
                     settings.Overview.Snapshot.BackupDirectory == backupBefore.BackupDirectory &&
                     settings.Overview.Snapshot.LastBackupDate == backupBefore.LastBackupDate,
                     "backup schedule canonical refresh preserves unrelated settings and last success");
+                // Phase 12L.9: save a disabled independent monthly export schedule.
+                // A synthetic sentinel stands for an existing manual output; no actual
+                // scheduled generation or modal folder dialog is claimed here.
+                var monthly = settings.MonthlyExportSchedule;
+                var monthlyOverview = settings.Overview.Snapshot!;
+                var monthlyBefore = monthlyOverview.MonthlyExport!;
+                var monthlyRows = await ReadSettingsRowsAsync();
+                long monthlyAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;");
+                long monthlyReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;");
+                long monthlyConfigAudits = await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_MONTHLY_EXCEL_CONFIGURED';");
+                long monthlyConfigReceipts = await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ConfigureAutoMonthlyExcel';");
+                long monthlyAttendance = await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;");
+                string monthlyFolder = Directory.CreateDirectory(Path.Combine(outputFolder, "monthly-schedule")).FullName;
+                string sentinel = Path.Combine(monthlyFolder, "manual-output.xlsx");
+                byte[] sentinelBytes = [17, 41, 93, 12];
+                File.WriteAllBytes(sentinel, sentinelBytes);
+                bool FilesUnchanged() => Directory.EnumerateFileSystemEntries(monthlyFolder).SequenceEqual(new[] { sentinel }) &&
+                    File.ReadAllBytes(sentinel).SequenceEqual(sentinelBytes);
+                string monthlyTime = monthlyBefore.ExportTime == "20:45" ? "21:45" : "20:45";
+                async Task OpenMonthlyScheduleAsync()
+                {
+                    await WaitForAsync(() => FindVisible<Button>(presenter, b =>
+                        ReferenceEquals(b.Command, settings.OpenMonthlyExportCommand)) is { IsEnabled: true });
+                    ExecuteBoundButton(presenter, settings.OpenMonthlyExportCommand);
+                    await WaitForAsync(() => monthly.IsOpen && FindVisible<TextBox>(presenter, b =>
+                        b.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == "MonthlyExportSchedule.Time")
+                        is { IsEnabled: true });
+                }
+                void SetMonthlyField(string path, string value)
+                {
+                    var field = FindVisible<TextBox>(presenter, b =>
+                        b.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path.Path == path);
+                    Require(field is { IsEnabled: true, IsReadOnly: false }, "monthly schedule bound field");
+                    field!.SetCurrentValue(TextBox.TextProperty, value);
+                    field.GetBindingExpression(TextBox.TextProperty)!.UpdateSource();
+                }
+                void SetMonthlyEnabled(bool value)
+                {
+                    var field = FindVisible<CheckBox>(presenter, b =>
+                        b.GetBindingExpression(CheckBox.IsCheckedProperty)?.ParentBinding.Path.Path == "MonthlyExportSchedule.Enabled");
+                    Require(field is { IsEnabled: true }, "monthly schedule bound checkbox");
+                    field!.SetCurrentValue(CheckBox.IsCheckedProperty, value);
+                    field.GetBindingExpression(CheckBox.IsCheckedProperty)!.UpdateSource();
+                    Require(monthly.Enabled == value, "monthly schedule actual checkbox updates draft");
+                }
+                async Task AssertMonthlyUnchangedAsync()
+                {
+                    Require(monthlyRows.SequenceEqual(await ReadSettingsRowsAsync()) && FilesUnchanged() &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == monthlyAudits &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == monthlyReceipts &&
+                        await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == monthlyAttendance,
+                        "monthly schedule preview and cancel preserve durable state and files");
+                }
+                await OpenMonthlyScheduleAsync();
+                Require(monthly.Before == monthlyBefore && monthly.Enabled == monthlyBefore.Enabled &&
+                    monthly.Time == monthlyBefore.ExportTime && monthly.Directory == monthlyBefore.Directory &&
+                    !monthly.CanConfirm, "monthly schedule exact saved initial state");
+                ExecuteBoundButton(presenter, monthly.PreviewCommand);
+                Require(!monthly.HasPreview && !monthly.CanConfirm, "monthly schedule unchanged review denied");
+                SetMonthlyEnabled(false);
+                SetMonthlyField("MonthlyExportSchedule.Time", "24:00");
+                ExecuteBoundButton(presenter, monthly.PreviewCommand);
+                Require(!monthly.HasPreview && !monthly.CanConfirm, "monthly schedule invalid clock denied");
+                var staleSelection = monthly.CaptureDirectorySelection();
+                Require(staleSelection is not null, "monthly schedule actor scoped picker capture");
+                SetMonthlyField("MonthlyExportSchedule.Time", monthlyTime);
+                Require(!staleSelection!(monthlyFolder), "monthly schedule stale folder selection denied");
+                SetMonthlyEnabled(true);
+                SetMonthlyField("MonthlyExportSchedule.Directory", "");
+                ExecuteBoundButton(presenter, monthly.PreviewCommand);
+                Require(!monthly.HasPreview && !monthly.CanConfirm, "monthly schedule enable without directory denied");
+                var currentSelection = monthly.CaptureDirectorySelection();
+                Require(currentSelection is not null && currentSelection(monthlyFolder) &&
+                    monthly.Directory == monthlyFolder && !currentSelection(monthlyFolder),
+                    "monthly schedule current folder selection single use");
+                ExecuteBoundButton(presenter, monthly.PreviewCommand);
+                Require(monthly.CanConfirm && monthly.Prepared is { Enabled: true },
+                    "monthly schedule explicit enabled preview");
+                SetMonthlyEnabled(false);
+                Require(!monthly.HasPreview && !monthly.CanConfirm, "monthly schedule toggle revokes approval");
+                ExecuteBoundButton(presenter, monthly.PreviewCommand);
+                Require(monthly.Prepared is { Enabled: false } && monthly.Prepared.Time == monthlyTime &&
+                    monthly.Prepared.Directory == monthlyFolder && monthly.CanConfirm,
+                    "monthly schedule reviewed exact disabled settings");
+                await AssertMonthlyUnchangedAsync();
+                ExecuteBoundButton(presenter, settings.CloseMonthlyExportCommand);
+                await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading);
+                await AssertMonthlyUnchangedAsync();
+                await OpenMonthlyScheduleAsync();
+                SetMonthlyEnabled(false);
+                SetMonthlyField("MonthlyExportSchedule.Time", monthlyTime);
+                SetMonthlyField("MonthlyExportSchedule.Directory", monthlyFolder);
+                ExecuteBoundButton(presenter, monthly.PreviewCommand);
+                ExecuteBoundButton(presenter, monthly.ConfirmCommand);
+                await WaitForAsync(() => !monthly.IsBusy);
+                var expectedMonthly = monthlyBefore with { Enabled = false, ExportTime = monthlyTime, Directory = monthlyFolder };
+                Require(monthly.Receipt == expectedMonthly && !monthly.CanConfirm && !monthly.HasUnverifiedCommit,
+                    "monthly schedule verified receipt and no repeat: " + monthly.Error);
+                var monthlySaved = await ReadSettingsRowsAsync();
+                var expectedSettings = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["AutoMonthlyExcelEnabled"] = "false",
+                    ["AutoMonthlyExcelTime"] = monthlyTime,
+                    ["AutoMonthlyExcelDirectory"] = monthlyFolder,
+                    ["AutoMonthlyExcelLastSuccess"] = monthlyBefore.LastSuccessDate,
+                    ["AutoMonthlyExcelLastFailure"] = monthlyBefore.LastFailure
+                };
+                Require(expectedSettings.All(kv => monthlySaved.Single(x => x.Key == kv.Key).Value == kv.Value) &&
+                    monthlyRows.Where(x => !expectedSettings.ContainsKey(x.Key)).SequenceEqual(
+                        monthlySaved.Where(x => !expectedSettings.ContainsKey(x.Key))) &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents;") == monthlyAudits + 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == monthlyReceipts + 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_MONTHLY_EXCEL_CONFIGURED';") == monthlyConfigAudits + 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts WHERE ActionName='ConfigureAutoMonthlyExcel';") == monthlyConfigReceipts + 1 &&
+                    await CountAsync(db, "SELECT COUNT(*) FROM AttendanceRecords;") == monthlyAttendance && FilesUnchanged(),
+                    "monthly schedule exact independent SQLCipher settings audit receipt and files");
+                ExecuteBoundButton(presenter, settings.CloseMonthlyExportCommand);
+                await WaitForAsync(() => !settings.IsReviewOpen && !settings.Overview.IsLoading &&
+                    settings.Overview.Snapshot?.MonthlyExport == expectedMonthly);
+                Require(monthly.Receipt is null && monthly.Prepared is null && !monthly.IsOpen &&
+                    settings.Overview.Snapshot!.AttendanceSettings == monthlyOverview.AttendanceSettings &&
+                    settings.Overview.Snapshot.BackupDirectory == monthlyOverview.BackupDirectory &&
+                    settings.Overview.Snapshot.BackupTime == monthlyOverview.BackupTime &&
+                    settings.Overview.Snapshot.BackupEnabled == monthlyOverview.BackupEnabled &&
+                    settings.Overview.Snapshot.RetentionCount == monthlyOverview.RetentionCount && FilesUnchanged(),
+                    "monthly schedule canonical refresh preserves backup and attendance settings");
 
             }
         }
@@ -4272,6 +4398,10 @@ internal static class Program
         { ["enabled"] = false, ["backupTime"] = "10:25", ["retentionCount"] = 0, ["operationId"] = Guid.NewGuid().ToString("N") }, supervisorPrincipal!, CancellationToken.None);
         Require(!deniedBackupSchedule.Success && deniedBackupSchedule.Code == BridgeErrorCodes.Unauthorized,
             "backup schedule canonical supervisor write denied");
+        var deniedMonthlySchedule = await new AutomaticMonthlyExcelService(db).ConfigureAsync(new System.Text.Json.Nodes.JsonObject
+        { ["enabled"] = false, ["exportTime"] = "10:25", ["directory"] = "", ["operationId"] = Guid.NewGuid().ToString("N") }, supervisorPrincipal!, CancellationToken.None);
+        Require(!deniedMonthlySchedule.Success && deniedMonthlySchedule.Code == BridgeErrorCodes.Unauthorized,
+            "monthly schedule canonical supervisor write denied");
         var overlayService = new AuditOverlayService(db);
         System.Text.Json.Nodes.JsonObject DeniedPayload() => new()
         {
@@ -4294,6 +4424,7 @@ internal static class Program
             await CountAsync(db, "SELECT COUNT(*) FROM AuditLogPresentationEdits;") == deniedOverlays &&
             await CountAsync(db, "SELECT COUNT(*) FROM MutationReceipts;") == deniedReceipts,
             "audit roles supervisor denied operations preserve durable evidence");
+        Console.WriteLine("NATIVE MONTHLY EXPORT SCHEDULE COMMIT ACCEPTANCE PASS");
         Console.WriteLine("NATIVE BACKUP SCHEDULE COMMIT ACCEPTANCE PASS");
         Console.WriteLine("NATIVE DEFAULT STATUS COMMIT ACCEPTANCE PASS");
         Console.WriteLine("NATIVE ATTENDANCE CLOCK COMMITS ACCEPTANCE PASS");
