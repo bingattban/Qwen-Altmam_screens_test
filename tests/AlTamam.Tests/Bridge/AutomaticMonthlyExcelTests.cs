@@ -234,6 +234,106 @@ public sealed class AutomaticMonthlyExcelTests : IAsyncLifetime, IDisposable
         Assert.Equal(before,Directory.GetFiles(_folder,"*.xlsx",SearchOption.AllDirectories).Length);
     }
 
+    [Fact]
+    public async Task EnabledSchedules_PersistAcrossDatabaseReopen_AndExecuteIndependentlyWithoutDuplicates()
+    {
+        // Separate temporary local destinations, real SQLCipher and XLSX files.
+        string backupFolder=Directory.CreateDirectory(Path.Combine(_folder,"backups")).FullName;
+        string excelFolder=Directory.CreateDirectory(Path.Combine(_folder,"monthly")).FullName;
+        string manual=Path.Combine(excelFolder,"manual-output.xlsx");
+        byte[] manualBytes=[17,41,93,12];
+        await File.WriteAllBytesAsync(manual,manualBytes);
+        _clock.At=new DateTimeOffset(2026,11,5,19,30,0,TimeSpan.Zero);
+        Assert.True((await new OutputDirectorySettings(_db).SaveAsync(backupFolder,Admin,default)).Success);
+        var backup=new AutomaticBackupService(_db,_clock);
+        var monthly=new AutomaticMonthlyExcelService(_db,_clock);
+        Assert.True((await backup.ConfigureAsync(new JsonObject
+        {
+            ["enabled"]=true,["backupTime"]="20:00",["retentionCount"]=0,
+            ["operationId"]="dual-schedule-backup-001"
+        },Admin,default)).Success);
+        Assert.True((await monthly.ConfigureAsync(Configuration(true,excelFolder,
+            "dual-schedule-monthly-001"),Admin,default)).Success);
+        Assert.False(await backup.RunIfDueAsync());
+        Assert.False(await monthly.RunIfDueAsync());
+        Assert.Empty(Directory.GetFiles(backupFolder,"*.dbbackup"));
+        Assert.Single(Directory.GetFiles(excelFolder,"*.xlsx",SearchOption.AllDirectories));
+
+        _clock.At=new DateTimeOffset(2026,11,5,20,30,0,TimeSpan.Zero);
+        Assert.True(await backup.RunIfDueAsync());
+        Assert.False(await monthly.RunIfDueAsync());
+        string firstBackup=Assert.Single(Directory.GetFiles(backupFolder,"*.dbbackup"));
+        byte[] firstBackupHash=System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(firstBackup));
+        using(var copy=new AlTamamDbContext(firstBackup,SyntheticFixtures.TestKeyHex))
+            Assert.True(copy.HasValidIntegrity());
+        Assert.Equal("2026-11-05",await backup.LastSuccessfulDateAsync());
+
+        async Task ReopenAsync()
+        {
+            _db.Dispose();
+            _db=new AlTamamDbContext(_dbPath,SyntheticFixtures.TestKeyHex);
+            await _db.InitializeAsync();
+            backup=new AutomaticBackupService(_db,_clock);
+            monthly=new AutomaticMonthlyExcelService(_db,_clock);
+            Assert.True(_db.HasValidIntegrity());
+        }
+        await ReopenAsync();
+        Assert.Equal((true,"20:00"),await backup.ReadSettingsAsync());
+        Assert.Equal(backupFolder,await new OutputDirectorySettings(_db).GetAsync());
+        Assert.Equal(new AutomaticMonthlyExcelService.Options(true,"21:00",excelFolder,"",""),
+            await monthly.ReadAsync());
+        Assert.False(await backup.RunIfDueAsync());
+
+        _clock.At=new DateTimeOffset(2026,11,5,21,30,0,TimeSpan.Zero);
+        Assert.True(await monthly.RunIfDueAsync());
+        string[] workbooks=Directory.GetFiles(excelFolder,"*.xlsx",SearchOption.AllDirectories)
+            .Where(path=>path!=manual).OrderBy(path=>path,StringComparer.Ordinal).ToArray();
+        Assert.Equal(2,workbooks.Length);
+        foreach(string path in workbooks)
+        {
+            using var workbook=ZipFile.OpenRead(path);
+            ExcelLayoutAssertions.Verify(workbook,3);
+        }
+        Assert.Contains("فرد الجدولة",ReadStrings(workbooks.Single(path=>
+            Path.GetFileName(path).StartsWith("التمام الكلي للقوة",StringComparison.Ordinal))));
+        var workbookHashes=workbooks.ToDictionary(path=>path,path=>
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))));
+
+        await ReopenAsync();
+        Assert.Equal("2026-11-05",(await monthly.ReadAsync()).LastSuccessDate);
+        Assert.False(await backup.RunIfDueAsync());
+        Assert.False(await monthly.RunIfDueAsync());
+        Assert.Single(Directory.GetFiles(backupFolder,"*.dbbackup"));
+        Assert.Equal(3,Directory.GetFiles(excelFolder,"*.xlsx",SearchOption.AllDirectories).Length);
+        foreach(var entry in workbookHashes)
+            Assert.Equal(entry.Value,Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(entry.Key))));
+
+        // Turning off export preserves its files and date; backup remains enabled.
+        Assert.True((await monthly.ConfigureAsync(Configuration(false,excelFolder,
+            "dual-schedule-monthly-stop-002"),Admin,default)).Success);
+        await ReopenAsync();
+        _clock.At=new DateTimeOffset(2026,11,6,21,30,0,TimeSpan.Zero);
+        Assert.False((await monthly.ReadAsync()).Enabled);
+        Assert.Equal((true,"20:00"),await backup.ReadSettingsAsync());
+        Assert.True(await backup.RunIfDueAsync());
+        Assert.False(await backup.RunIfDueAsync());
+        Assert.False(await monthly.RunIfDueAsync());
+        Assert.Equal("2026-11-06",await backup.LastSuccessfulDateAsync());
+        Assert.Equal("2026-11-05",(await monthly.ReadAsync()).LastSuccessDate);
+        Assert.Equal(2,Directory.GetFiles(backupFolder,"*.dbbackup").Length);
+        Assert.Equal(firstBackupHash,System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(firstBackup)));
+        Assert.Equal(manualBytes,await File.ReadAllBytesAsync(manual));
+        foreach(var entry in workbookHashes)
+            Assert.Equal(entry.Value,Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(entry.Key))));
+        using var c=_db.CreateOpenConnection();
+        using var q=c.CreateCommand();
+        q.CommandText="SELECT COUNT(*) FROM BackupHistory WHERE IsAutomatic=1 AND VerificationPassed=1;";
+        Assert.Equal(2L,Convert.ToInt64(await q.ExecuteScalarAsync()));
+        q.CommandText="SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_BACKUP_CREATE';";
+        Assert.Equal(2L,Convert.ToInt64(await q.ExecuteScalarAsync()));
+        Assert.True(_db.HasValidIntegrity());
+    }
+
     public Task DisposeAsync() => Task.CompletedTask;
 
     public void Dispose()

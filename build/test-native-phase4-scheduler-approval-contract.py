@@ -557,6 +557,11 @@ def problems(contents):
                   "return await ConfigureCoreAsync(payload,actor,ct).ConfigureAwait(false);"):
         need("monthly_config",token)
     need("monthly_sql_tests","OriginalHostMonthlyScheduler_StartsDueExportAndDrainsBeforeDatabaseDisposal")
+    for token in ("EnabledSchedules_PersistAcrossDatabaseReopen_AndExecuteIndependentlyWithoutDuplicates", "await ReopenAsync();",
+                  "Assert.False(await backup.RunIfDueAsync());", "Assert.False(await monthly.RunIfDueAsync());",
+                  "Assert.Equal(manualBytes,await File.ReadAllBytesAsync(manual));",
+                  "SELECT COUNT(*) FROM AuditEvents WHERE OperationCode='AUTO_BACKUP_CREATE';"):
+        need("monthly_sql_tests",token)
     for token in ("ObjectDisposedException.ThrowIf(_stopping,this)", "_stopping=true",
                   "if(_stopping && _active==0) _drained.TrySetResult()", "Interlocked.Exchange(ref _gate,null)"):
         need("operation_gate", token)
@@ -1173,6 +1178,8 @@ if __name__=="__main__":
         ("monthly_adapter","new AutomaticMonthlyExcelSchedulerService(new AutomaticMonthlyExcelService(database))"),
         ("monthly_config","DatabaseGates.GetValue(db,static _=>new SemaphoreSlim(1,1))"),
         ("monthly_sql_tests","OriginalHostMonthlyScheduler_StartsDueExportAndDrainsBeforeDatabaseDisposal"),
+        ("monthly_sql_tests","EnabledSchedules_PersistAcrossDatabaseReopen_AndExecuteIndependentlyWithoutDuplicates"),
+        ("monthly_sql_tests","Assert.Equal(manualBytes,await File.ReadAllBytesAsync(manual));"),
         ("gate","_stopTask ??= StopCoreAsync()"),
         ("backup_adapter","new AutomaticBackupService(database)"),
         ("backup_tests","OriginalHostScheduler_StartsDueBackupAndDrainsBeforeDatabaseDisposal"),
