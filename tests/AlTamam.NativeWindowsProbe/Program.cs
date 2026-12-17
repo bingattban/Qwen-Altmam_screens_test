@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Globalization;
 using System.Windows.Threading;
@@ -2670,9 +2671,17 @@ internal static class Program
                         autoReview.PreviewPersons[0].PreviousStatusId == "STS-PRESENT" &&
                         autoReview.ConfirmCommand.CanExecute(null),
                         "automatic revision preview shows original automatic status");
-                    ExecuteBoundButton(populatedView, autoReview.CancelCommand);
+                    // Exercise the actual WPF routed Escape from the nested
+                    // review, rather than bypassing its parent with a command.
+                    var nestedReview = FindVisual<NativeAttendanceReviewView>(populatedView)!;
+                    var source = PresentationSource.FromVisual(nestedReview)
+                        ?? throw new InvalidOperationException("Attendance review must be attached to a window");
+                    nestedReview.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Escape)
+                    {
+                        RoutedEvent = Keyboard.PreviewKeyDownEvent
+                    });
                     await WaitForAsync(() => !autoReview.IsOpen && !autoReview.IsBusy);
-                    Require(!autoReview.HasPreview && !autoReview.ConfirmCommand.CanExecute(null) &&
+                    Require(populatedRegister.IsOpen && !autoReview.HasPreview && !autoReview.ConfirmCommand.CanExecute(null) &&
                         await CountsMatchAsync(db,
                             ("SELECT COUNT(*) FROM AttendanceRecords WHERE Source='08h-auto' AND StatusId='STS-PRESENT' AND RevisionNumber=1;", 1),
                             ("SELECT COUNT(*) FROM AttendanceRevisions;", 2),
