@@ -32,10 +32,16 @@ public partial class NativeAutoPreparedRegisterView : UserControl
         };
         PreviewKeyDown += (_, args) =>
         {
-            if (args.Key == Key.Escape && _model is { IsOpen: true })
+            if (args.Key == Key.Escape && _model is { IsOpen: true } model)
             {
+                // PreviewKeyDown tunnels through this parent before the
+                // attendance review sees it. Cancel only the active review;
+                // never force-close a confirmed or uncertain operation.
                 args.Handled = true;
-                _model.Close();
+                if (model.Review.IsOpen)
+                    model.Review.Cancel();
+                else
+                    model.RequestClose();
             }
         };
     }
