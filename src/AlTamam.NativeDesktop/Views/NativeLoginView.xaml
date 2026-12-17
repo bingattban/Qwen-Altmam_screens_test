@@ -2,7 +2,8 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FlowDirection="RightToLeft" FontFamily="Segoe UI"
-             Background="{DynamicResource NativeCanvas}">
+             Background="{DynamicResource NativeCanvas}"
+             IsVisibleChanged="OnViewVisibilityChanged" Unloaded="OnViewUnloaded">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
         <Style x:Key="AuthCaption" TargetType="TextBlock">
@@ -69,9 +70,19 @@
                                  FlowDirection="LeftToRight" TextAlignment="Left"
                                  AutomationProperties.Name="اسم المستخدم" Margin="0,0,0,15"/>
                         <TextBlock Text="كلمة المرور" Style="{StaticResource AuthCaption}"/>
-                        <PasswordBox x:Name="PasswordInput" Style="{StaticResource AuthPassword}"
-                                     FlowDirection="LeftToRight"
-                                     AutomationProperties.Name="كلمة المرور" Margin="0,0,0,14"/>
+                        <Grid Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <PasswordBox x:Name="PasswordInput" Style="{StaticResource AuthPassword}"
+                                         FlowDirection="LeftToRight" AutomationProperties.Name="كلمة المرور"
+                                         PasswordChanged="OnCredentialChanged"/>
+                            <TextBox x:Name="PasswordRevealInput" Style="{StaticResource AuthField}"
+                                     FlowDirection="LeftToRight" TextAlignment="Left" Visibility="Collapsed"
+                                     IsUndoEnabled="False" SpellCheck.IsEnabled="False"
+                                     AutomationProperties.Name="كلمة المرور الظاهرة" TextChanged="OnCredentialChanged"/>
+                            <Button x:Name="PasswordRevealButton" Grid.Column="1" Margin="6,0,0,0"
+                                    Padding="10,0" Content="إظهار" Click="OnPasswordRevealClick"
+                                    ToolTip="إظهار كلمة المرور" AutomationProperties.Name="إظهار كلمة المرور"/>
+                        </Grid>
 
                         <StackPanel Visibility="{Binding IsFirstRun, Converter={StaticResource BoolToVisibility}}">
                             <Border Background="{DynamicResource NativeInfoSurface}" BorderBrush="{DynamicResource NativeInfoBorder}" BorderThickness="1"
@@ -82,10 +93,27 @@
                             <TextBlock Text="الاسم الكامل (اختياري)" Style="{StaticResource AuthCaption}"/>
                             <TextBox x:Name="FullNameInput" Style="{StaticResource AuthField}"
                                      MaxLength="200" Margin="0,0,0,14"/>
+                            <WrapPanel Margin="0,0,0,12" AutomationProperties.Name="متطلبات كلمة المرور">
+                                <TextBlock x:Name="PasswordPolicyLength" Text="○ 6 خانات فأكثر" Margin="0,0,12,6"/>
+                                <TextBlock x:Name="PasswordPolicyLetters" Text="○ 3 أحرف إنجليزية" Margin="0,0,12,6"/>
+                                <TextBlock x:Name="PasswordPolicyDigits" Text="○ 3 أرقام" Margin="0,0,12,6"/>
+                                <TextBlock x:Name="PasswordPolicyCharacters" Text="○ دون مسافات أو محارف تحكم" Margin="0,0,12,6"/>
+                                <TextBlock x:Name="PasswordPolicyMatch" Text="○ تطابق كلمتي المرور" Margin="0,0,12,6"/>
+                            </WrapPanel>
                             <TextBlock Text="تأكيد كلمة المرور" Style="{StaticResource AuthCaption}"/>
-                            <PasswordBox x:Name="ConfirmPasswordInput"
-                                         Style="{StaticResource AuthPassword}" FlowDirection="LeftToRight"
-                                         AutomationProperties.Name="تأكيد كلمة المرور" Margin="0,0,0,16"/>
+                            <Grid Margin="0,0,0,16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <PasswordBox x:Name="ConfirmPasswordInput" Style="{StaticResource AuthPassword}"
+                                             FlowDirection="LeftToRight" AutomationProperties.Name="تأكيد كلمة المرور"
+                                             PasswordChanged="OnCredentialChanged"/>
+                                <TextBox x:Name="ConfirmRevealInput" Style="{StaticResource AuthField}"
+                                         FlowDirection="LeftToRight" TextAlignment="Left" Visibility="Collapsed"
+                                         IsUndoEnabled="False" SpellCheck.IsEnabled="False"
+                                         AutomationProperties.Name="تأكيد كلمة المرور الظاهرة" TextChanged="OnCredentialChanged"/>
+                                <Button x:Name="ConfirmRevealButton" Grid.Column="1" Margin="6,0,0,0"
+                                        Padding="10,0" Content="إظهار" Click="OnConfirmRevealClick"
+                                        ToolTip="إظهار تأكيد كلمة المرور" AutomationProperties.Name="إظهار تأكيد كلمة المرور"/>
+                            </Grid>
                         </StackPanel>
 
                         <TextBlock Text="يعمل البرنامج على هذا الجهاز دون اتصال بالإنترنت."
