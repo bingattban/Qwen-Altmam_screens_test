@@ -534,16 +534,6 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// The native presentation deadline never renews a session. Clear local
-    /// authority before durable nonce cleanup, even if a read is in flight.
-    /// </summary>
-    public async Task ExpireIdleSessionAsync()
-    {
-        if (_active is { } prior && IdleTimeRemaining == TimeSpan.Zero)
-            await InvalidateSessionAsync(prior, "انتهت صلاحية الجلسة بسبب عدم النشاط؛ يرجى تسجيل الدخول من جديد.");
-    }
-
-    /// <summary>
     /// Called ONLY by real WPF input, not navigation timers or background
     /// updates. Expired tokens cannot revive.
     /// </summary>
@@ -679,6 +669,16 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
         Reminders.NotifyEntry();
         foreach (string property in properties)
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+    }
+
+    /// <summary>
+    /// The native presentation deadline never renews a session. Clear local
+    /// authority before durable nonce cleanup, even if a read is in flight.
+    /// </summary>
+    public async Task ExpireIdleSessionAsync()
+    {
+        if (_active is { } prior && IdleTimeRemaining == TimeSpan.Zero)
+            await InvalidateSessionAsync(prior, "انتهت صلاحية الجلسة بسبب عدم النشاط؛ يرجى تسجيل الدخول من جديد.");
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
