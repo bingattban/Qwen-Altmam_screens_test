@@ -9,7 +9,8 @@
         FontFamily="Segoe UI" FlowDirection="RightToLeft"
         Background="{DynamicResource NativeCanvas}" Foreground="{DynamicResource NativeText}"
         Loaded="OnWindowLoaded" Closing="OnWindowClosing" Closed="OnWindowClosed"
-        PreviewMouseDown="OnNativePointerInput" PreviewKeyDown="OnNativeKeyboardInput">
+        PreviewMouseDown="OnNativePointerInput" PreviewKeyDown="OnNativeKeyboardInput"
+        PreviewMouseWheel="OnNativeWheelInput" Activated="OnWindowActivated">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="ReminderVisible"/>
         <Style x:Key="NavButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">

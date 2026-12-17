@@ -29,10 +29,16 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     private bool _isBusy;
     private bool _isFirstRun;
     private string _loginError = "";
+    private static readonly TimeSpan NativeIdleLimit = TimeSpan.FromMinutes(5);
+    private readonly TimeProvider _time;
     private DateTimeOffset _lastNativeInputRefresh = DateTimeOffset.MinValue;
+    private DateTimeOffset? _lastNativeActivity;
 
-    public NativeShellViewModel()
+    public NativeShellViewModel() : this(TimeProvider.System) { }
+
+    public NativeShellViewModel(TimeProvider time)
     {
+        _time = time ?? throw new ArgumentNullException(nameof(time));
         Dashboard = new DashboardPageViewModel();
         DailyAttendance = new DailyAttendancePageViewModel();
         MonthlyAttendance = new MonthlyAttendancePageViewModel();
@@ -243,6 +249,18 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     }
 
     public bool IsAuthenticated => _active is not null;
+    // Local presentation deadline only. Durable SQLCipher authority can
+    // expire sooner (e.g. throttled input or a revoked account).
+    public TimeSpan? IdleTimeRemaining
+    {
+        get
+        {
+            if (_active is null || _lastNativeActivity is not { } last) return null;
+            var elapsed = _time.GetUtcNow() - last;
+            return elapsed < TimeSpan.Zero || elapsed >= NativeIdleLimit
+                ? TimeSpan.Zero : NativeIdleLimit - elapsed;
+        }
+    }
     public bool IsReady => _isReady;
     public bool IsBusy => _isBusy;
     public bool IsFirstRun => _isFirstRun;
@@ -416,6 +434,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
             }
 
             _active = confirmed;
+            _lastNativeActivity = _time.GetUtcNow();
             admitted = true;
             Accounts.Clear();
             Audit.Clear();
@@ -423,7 +442,7 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
             _isFirstRun = false;
             CurrentPage = _pages[NativeScreen.Dashboard];
             Changed(nameof(IsAuthenticated), nameof(Username), nameof(ActiveRole),
-                nameof(RoleLabel), nameof(CanManageAccounts), nameof(IsFirstRun));
+                nameof(RoleLabel), nameof(CanManageAccounts), nameof(IsFirstRun), nameof(IdleTimeRemaining));
             _navigateCommand.NotifyAvailabilityChanged();
             _logoutCommand.NotifyAvailabilityChanged();
             // A dashboard failure displays a safe read-only error, but never
@@ -492,6 +511,11 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     public async Task VerifyCurrentSessionAsync(CancellationToken ct = default)
     {
         if (_active is not { } prior || _backend is null) return;
+        if (IdleTimeRemaining == TimeSpan.Zero)
+        {
+            await ExpireIdleSessionAsync();
+            return;
+        }
         try
         {
             var current = await _backend.ResolveSessionAsync(prior.SessionNonce, ct);
@@ -510,13 +534,30 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Called ONLY by the real WPF mouse/keyboard input handler, not by
-    /// navigation timers or background updates. Expired tokens cannot revive.
+    /// The native presentation deadline never renews a session. Clear local
+    /// authority before durable nonce cleanup, even if a read is in flight.
+    /// </summary>
+    public async Task ExpireIdleSessionAsync()
+    {
+        if (_active is { } prior && IdleTimeRemaining == TimeSpan.Zero)
+            await InvalidateSessionAsync(prior, "انتهت صلاحية الجلسة بسبب عدم النشاط؛ يرجى تسجيل الدخول من جديد.");
+    }
+
+    /// <summary>
+    /// Called ONLY by real WPF input, not navigation timers or background
+    /// updates. Expired tokens cannot revive.
     /// </summary>
     public async Task RecordGenuineUserActivityAsync(CancellationToken ct = default)
     {
         if (_active is not { } session || _backend is null) return;
-        var now = DateTimeOffset.UtcNow;
+        if (IdleTimeRemaining == TimeSpan.Zero)
+        {
+            await ExpireIdleSessionAsync();
+            return;
+        }
+        var now = _time.GetUtcNow();
+        _lastNativeActivity = now;
+        Changed(nameof(IdleTimeRemaining));
         if (now - _lastNativeInputRefresh < TimeSpan.FromSeconds(10)) return;
         _lastNativeInputRefresh = now;
         try
@@ -605,10 +646,11 @@ public sealed class NativeShellViewModel : INotifyPropertyChanged
         Settings.Clear();
         Settings.NotifySessionChanged();
         _lastNativeInputRefresh = DateTimeOffset.MinValue;
+        _lastNativeActivity = null;
         _loginError = message;
         CurrentPage = _pages[NativeScreen.Dashboard];
         Changed(nameof(IsAuthenticated), nameof(Username), nameof(ActiveRole),
-            nameof(RoleLabel), nameof(CanManageAccounts), nameof(LoginError));
+            nameof(RoleLabel), nameof(CanManageAccounts), nameof(LoginError), nameof(IdleTimeRemaining));
         _navigateCommand.NotifyAvailabilityChanged();
         _logoutCommand.NotifyAvailabilityChanged();
     }
