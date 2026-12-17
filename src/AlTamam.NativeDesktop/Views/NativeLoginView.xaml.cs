@@ -87,13 +87,13 @@ public partial class NativeLoginView : UserControl
     private static void SetPolicy(TextBlock indicator, string label, bool valid)
     {
         indicator.Text = (valid ? "✓ " : "○ ") + label;
-        indicator.SetResourceReference(TextBlock.ForegroundProperty, valid ? "NativeDeepText" : "NativeMuted");
+        indicator.SetResourceReference(TextBlock.ForegroundProperty, valid ? "NativeSuccessText" : "NativeMuted");
         AutomationProperties.SetName(indicator, label + (valid ? " — مستوفى" : " — غير مستوفى"));
     }
 
     private async void OnSubmitClick(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not NativeShellViewModel vm || !vm.IsReady || vm.IsBusy)
+        if (DataContext is not NativeShellViewModel vm || !vm.IsReady || vm.IsBusy || vm.IsAuthenticated)
             return;
         string username = UsernameInput.Text;
         string password = PasswordRevealInput.Visibility == Visibility.Visible
