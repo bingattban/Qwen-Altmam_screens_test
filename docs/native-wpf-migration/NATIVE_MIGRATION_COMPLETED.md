@@ -1,0 +1,23 @@
+# Native migration completion and evidence log
+
+History-preserving record; candidate, implemented, accepted, merged and physically verified are distinct. This first entry records the verified historical baseline, not a newly accepted route or future CI result.
+
+## 2026-12-17 — baseline observation / 12M.1 pending
+
+- Integrated baseline: `f24685563de7c926dcaa26d8d8f31af69b23b6b5` ([PR #315](https://github.com/bingattban/Qwen-Altmam_screens_test/pull/315), merge SHA same). Phase 12L.10 durable backup and monthly export restart independence preserved. Post-merge Core [49856392297](https://github.com/bingattban/Qwen-Altmam_screens_test/actions/runs/49856392297) and Release [49856392137](https://github.com/bingattban/Qwen-Altmam_screens_test/actions/runs/49856392137) completed successfully. Core manifest guard and core-tests successful. Release deterministic shards, x86/x64 native acceptance scenarios, legacy WPF/WebView2 E2E, development x86 Portable and independent SHA-256 audit successful; clean-machine manual evidence job skipped. No physical acceptance asserted. Historical note/run references in PHASE12_ROUTE_REVIEW.json are retained; exact per-route acceptance still needs reconciliation.
+- All 69 manifest IDs/keys/paths reconciled with SCREEN_MIGRATION_MATRIX.json; all 69 review keys mapped to candidate evidence; every listed evidence path exists. 69 HTML, 15 JS, 3 CSS and 22 build/test-*.js files remain. No retired route, no new test, no removed source or test in this documentation-only increment. No new code, business service, scheduler, data or configuration changes; no performance claim.
+- Current candidate is AlTamam.NativeDesktop.Pilot; actual distribution still AlTamam.DesktopHost. Existing SQLCipher, application/domain services, auth, audit and scheduler remain untouched. Appearance: existing RTL candidate evidence only; physical review not performed.
+- New required documents: NATIVE_MIGRATION_PLAN.md, NATIVE_MIGRATION_COMPLETED.md, NATIVE_MIGRATION_PROGRESS.md. Existing matrices kept as evidence; their false parity/production-switch flags remain unchanged. This branch's commit SHA, PR/run links, merge and post-merge evidence must be appended after they exist. 12M.1 is in progress; no route unit accepted.
+
+## Initial test replacement inventory (not deletion approval)
+
+| Legacy test files / scenarios | Meaningful behavior to preserve | Candidate native evidence to reconcile | Disposition / reason | CI evidence |
+|---|---|---|---|---|
+| test-login-gate-singleflight.js, test-session-idle.js | Login, concurrency, session expiry/revocation | NativeAuthenticationPhase1Tests, WPF auth/session scenarios | DEFER until host/behavior equivalence; KEEP canonical security tests | Baseline suite green, per-assertion mapping pending |
+| test-dashboard-counter-filters.js, test-dashboard-route-navigation.js, test-attendance-ui.js, test-attendance-drafts.js, test-monthly-cell-details.js | Real roster, filters, approval, drafts and historical grid | Native dashboard, attendance review, monthly and draft tests/probes | DEFER active host; replace only equivalent browser assertions | Same |
+| test-personnel-movements.js, test-personnel-separation.js, test-operation-dialogs.js | Reviewed movement, separation, confirmations | Native movement, bulk, return and roster commit scenarios | DEFER shared dialogs/host; preserve real writes/denials | Same |
+| test-excel-import-ui.js, test-monthly-excel-export.js, test-personnel-report-ui.js, test-roster-columns-global.js | Import/export/readback, layout, reports | Native import, report, roster/export scenarios | DEFER shared host; preserve output/authorization checks | Same |
+| test-admin-settings-navigation.js, test-audit-route-visibility.js | Navigation, roles, settings and audit | Native shell/settings, account/audit scenarios | DEFER; preserve security and durable evidence | Same |
+| test-bridge-operation-intents.js, test-phase04-bridge-schema.js, test-modal-first-design.js, test-readonly-route-states.js, test-route-return-link-honesty.js, test-table-experience.js | Action contract, approval, read-only behavior, navigation, table usability | Native commands, role checks, Windows probes; exact scenario mapping pending | DEFER while bridge/host active; remove obsolete selector assumptions only after parity | Same |
+
+No browser test deleted merely because it is old. The above lists all 22 scripts identified by path and is preliminary classification, not verified assertion-level replacement. Update this log with actual removed files, replacement tests, original service calls and exact CI evidence in the corresponding implementation PR.
