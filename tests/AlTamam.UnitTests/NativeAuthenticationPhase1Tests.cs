@@ -94,13 +94,27 @@ public sealed class NativeAuthenticationPhase1Tests
     public async Task Only_explicit_native_input_may_refresh_session_idle_deadline()
     {
         var backend = new FakeBackend();
-        var vm = new NativeShellViewModel();
+        var clock = new IdleTestClock();
+        var vm = new NativeShellViewModel(clock);
         await vm.InitializeAuthenticationAsync(backend);
         Assert.True(await vm.LoginAsync("founder", "Abc123"));
+        clock.Advance(TimeSpan.FromSeconds(299));
         await vm.VerifyCurrentSessionAsync();
         Assert.Equal(0, backend.Refreshes);
+        Assert.Equal(TimeSpan.FromSeconds(1), vm.IdleTimeRemaining);
         await vm.RecordGenuineUserActivityAsync();
         Assert.Equal(1, backend.Refreshes);
+        Assert.Equal(TimeSpan.FromMinutes(5), vm.IdleTimeRemaining);
+        clock.Advance(TimeSpan.FromMilliseconds(299_999));
+        await vm.ExpireIdleSessionAsync();
+        Assert.True(vm.IsAuthenticated);
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        // Simulates the first input after the UI was suspended at the deadline.
+        await vm.RecordGenuineUserActivityAsync();
+        Assert.False(vm.IsAuthenticated);
+        Assert.Equal(1, backend.Refreshes);
+        Assert.Equal("NATIVE_NONCE", backend.LastRevokedNonce);
+        Assert.False(vm.NavigateCommand.CanExecute(NativeScreen.Dashboard));
     }
 
     [Fact]
@@ -460,6 +474,13 @@ public sealed class NativeAuthenticationPhase1Tests
             Assert.True(await vm.LoginAsync("second", "Abc123"));
             Assert.Equal("second", vm.Username);
         }
+    }
+
+    private sealed class IdleTestClock : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan elapsed) => _now += elapsed;
     }
 
     private sealed class FakeBackend : INativeAuthenticationBackend

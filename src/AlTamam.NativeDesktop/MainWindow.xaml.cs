@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private readonly NativeShellViewModel _viewModel = new();
     private readonly DispatcherTimer _reminderTimer = new() { Interval = TimeSpan.FromSeconds(10) };
     private readonly DispatcherTimer _sessionTimer = new() { Interval = TimeSpan.FromSeconds(25) };
+    private readonly DispatcherTimer _idleDeadlineTimer = new();
     private NativeSqlCipherAuthenticationBackend? _backend;
     private Task<NativeSqlCipherAuthenticationBackend>? _openingTask;
     private bool _sessionCheckRunning;
@@ -43,6 +44,12 @@ public partial class MainWindow : Window
                 ApplySavedTheme(saved.Theme);
         };
         _sessionTimer.Tick += OnSessionTimerTick;
+        _idleDeadlineTimer.Tick += OnIdleDeadlineTick;
+        _viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(NativeShellViewModel.IdleTimeRemaining))
+                ArmIdleDeadline();
+        };
         _reminderTimer.Tick += OnReminderTimerTick;
     }
 
@@ -112,12 +119,49 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool CanCheckSession => !_resetInProgress && !_resetQuiescing &&
+        !_recoveryExportInProgress && !_restoreInProgress && !_restoreQuiescing &&
+        !_closeInProgress && !_mayClose && _viewModel.IsAuthenticated;
+
+    private void ArmIdleDeadline()
+    {
+        _idleDeadlineTimer.Stop();
+        if (!CanCheckSession || _viewModel.IdleTimeRemaining is not { } remaining) return;
+        // Dispatcher timers cannot run during suspension. Focus/real input
+        // also checks the elapsed deadline before any renewal.
+        _idleDeadlineTimer.Interval = remaining > TimeSpan.Zero
+            ? remaining : TimeSpan.FromMilliseconds(1);
+        _idleDeadlineTimer.Start();
+    }
+
+    private async void OnIdleDeadlineTick(object? sender, EventArgs e)
+    {
+        _idleDeadlineTimer.Stop();
+        if (!CanCheckSession) return;
+        await _viewModel.ExpireIdleSessionAsync();
+        ArmIdleDeadline();
+    }
+
     private async void OnSessionTimerTick(object? sender, EventArgs e)
     {
-        if (_resetInProgress || _resetQuiescing || _recoveryExportInProgress || _restoreInProgress || _restoreQuiescing || _closeInProgress || _sessionCheckRunning || !_viewModel.IsAuthenticated) return;
+        if (!CanCheckSession) return;
+        // A stalled periodic read must not block the local idle deadline.
+        await _viewModel.ExpireIdleSessionAsync();
+        if (!CanCheckSession || _sessionCheckRunning) return;
         _sessionCheckRunning = true;
         try { await _viewModel.VerifyCurrentSessionAsync(); }
-        finally { _sessionCheckRunning = false; }
+        finally
+        {
+            _sessionCheckRunning = false;
+            ArmIdleDeadline();
+        }
+    }
+
+    private void OnWindowActivated(object? sender, EventArgs e) => OnSessionTimerTick(sender, e);
+
+    private void OnNativeWheelInput(object sender, MouseWheelEventArgs e)
+    {
+        if (CanCheckSession) _ = _viewModel.RecordGenuineUserActivityAsync();
     }
 
     private async void OnReminderTimerTick(object? sender,EventArgs e)
@@ -189,6 +233,7 @@ public partial class MainWindow : Window
                         return Dispatcher.InvokeAsync(()=>
                         {
                             _sessionTimer.Stop();
+                            _idleDeadlineTimer.Stop();
                             _reminderTimer.Stop();
                             _viewModel.ReminderDelivery.Clear();
                             DataContext=null;
@@ -368,6 +413,7 @@ public partial class MainWindow : Window
             // verified drain/disposal finishes. No old session may resume.
             _resetQuiescing=true;
             _sessionTimer.Stop();
+            _idleDeadlineTimer.Stop();
                             _reminderTimer.Stop();
                             _viewModel.ReminderDelivery.Clear();
             DataContext=null;
@@ -507,6 +553,7 @@ public partial class MainWindow : Window
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _sessionTimer.Stop();
+        _idleDeadlineTimer.Stop();
                             _reminderTimer.Stop();
                             _viewModel.ReminderDelivery.Clear();
         _backend?.Dispose();
