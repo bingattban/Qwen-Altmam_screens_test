@@ -1994,11 +1994,30 @@ internal static class Program
                 username.Text = "probe-founder";
                 password.Password = secret;
                 confirmation.Password = "Mismatch123";
+                var reveal = (TextBox)login.FindName("PasswordRevealInput");
+                var revealButton = (Button)login.FindName("PasswordRevealButton");
+                var confirmReveal = (TextBox)login.FindName("ConfirmRevealInput");
+                var confirmRevealButton = (Button)login.FindName("ConfirmRevealButton");
+                var match = (TextBlock)login.FindName("PasswordPolicyMatch");
+                Require(reveal.Visibility == Visibility.Collapsed && reveal.Text.Length == 0 &&
+                    match.Text.StartsWith("○", StringComparison.Ordinal), "masked credentials and mismatch policy");
+                revealButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, revealButton));
+                Require(reveal.Visibility == Visibility.Visible && reveal.Text == secret &&
+                    password.Password.Length == 0, "explicit reveal transfers only active credential");
+                revealButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, revealButton));
+                Require(reveal.Visibility == Visibility.Collapsed && reveal.Text.Length == 0 &&
+                    password.Password == secret, "mask clears revealed credential");
+                confirmRevealButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, confirmRevealButton));
+                Require(confirmReveal.Visibility == Visibility.Visible && confirmation.Password.Length == 0,
+                    "explicit confirmation reveal");
                 submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
                 await WaitForAsync(() => !vm.IsBusy && password.Password.Length == 0 && confirmation.Password.Length == 0);
                 Require(!vm.IsAuthenticated && !await services.IsProvisionedAsync(), "mismatched first-run confirmation must not create account");
+                Require(reveal.Text.Length == 0 && confirmReveal.Text.Length == 0 &&
+                    confirmReveal.Visibility == Visibility.Collapsed, "failed submit scrubs revealed credentials");
                 password.Password = secret;
                 confirmation.Password = secret;
+                Require(match.Text.StartsWith("✓", StringComparison.Ordinal), "matching first-run policy");
                 submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, submit));
                 await WaitForAsync(() => !vm.IsBusy && password.Password.Length == 0 && confirmation.Password.Length == 0);
                 Require(vm.IsAuthenticated && vm.ActiveRole == UserRole.GeneralAdministration && !vm.IsFirstRun, "real founder login");

@@ -1,11 +1,11 @@
 # Native migration progress — 2026-12-17
 
-Verified main: `f24685563de7c926dcaa26d8d8f31af69b23b6b5` ([PR #315](https://github.com/bingattban/Qwen-Altmam_screens_test/pull/315)); baseline same. This is branch-only 12M.1 inventory work awaiting exact-head CI/merge and detailed reconciliation. [Plan](NATIVE_MIGRATION_PLAN.md) · [Completion log](NATIVE_MIGRATION_COMPLETED.md) · [Canonical matrix](SCREEN_MIGRATION_MATRIX.json) · [Candidate evidence](PHASE12_ROUTE_REVIEW.json).
+Verified main: `0e83ed5d4cb3a536d19f0ac886cbb1525832017a` ([PR #316](https://github.com/bingattban/Qwen-Altmam_screens_test/pull/316)); baseline documentation merged after both exact-head workflows passed. Detailed operation/consumer reconciliation remains open. This branch proposes the first G01 login and founder UI parity increment; not yet accepted. [Plan](NATIVE_MIGRATION_PLAN.md) · [Completion log](NATIVE_MIGRATION_COMPLETED.md) · [Canonical matrix](SCREEN_MIGRATION_MATRIX.json) · [Candidate evidence](PHASE12_ROUTE_REVIEW.json).
 
 | Phase | Planned | Accepted | % | Status | Blocker / next action |
 |---|---:|---:|---:|---|---|
-| 12M.1 Baseline | 1 | 0 | 0% | In progress | Complete operation/consumer/test mapping and accept merged inventory |
-| 12M.2 Native functionality | 69 | 0 | 0% | 69 source candidates | Reuse prior evidence; resolve demonstrated gaps and retirement prerequisites per dependency groups |
+| 12M.1 Baseline | 1 | 0 | 0% | Inventory merged; detailed review open | #316 merged; complete operation/consumer/test mapping before accepting unit |
+| 12M.2 Native functionality | 69 | 0 | 0% | G01 first implementation increment proposed | Restore original password reveal and founder feedback; verify existing native runtime probe, then reconcile remaining session timing and shared confirmations |
 | 12M.3 Native host | 1 | 0 | 0% | Candidate only | Move six linked shared C# sources and icon ownership, verify identity and lifecycle |
 | 12M.4 Real package cutover | 1 | 0 | 0% | Not switched | Distribution still DesktopHost/WebView2; atomic native packaging and legacy retirement |
 | 12M.5 Field readiness | 1 | 0 | 0% | Pending | Actual Windows visual, cross-route and clean-machine evidence |
@@ -19,10 +19,10 @@ Verified main: `f24685563de7c926dcaa26d8d8f31af69b23b6b5` ([PR #315](https://git
 | Native host | WPF .NET 10 pilot; six linked C# sources and icon from old host |
 | Native distribution | Not cut over; temporary native candidate audited then removed, actual DesktopHost published |
 | Legacy dependency cleanup | 87 legacy UI source files, WebView2 dependency still present |
-| Test replacement | Preliminary 22 JS script inventory in completion log, zero retired in this increment; no added tests |
-| Core | [49856392297](https://github.com/bingattban/Qwen-Altmam_screens_test/actions/runs/49856392297) successful on exact main SHA |
-| Release | [49856392137](https://github.com/bingattban/Qwen-Altmam_screens_test/actions/runs/49856392137) successful on exact main SHA; x86/x64 WPF jobs successful; actual development x86 Portable and independent hash successful |
+| Test replacement | Existing primary native runtime login scenario extended only for restored controls; no new test file or job. 22 legacy JS scripts retained pending actual dependency retirement. |
+| Core | [50110979392](https://github.com/bingattban/Qwen-Altmam_screens_test/actions/runs/50110979392) passed on #316 exact head; [50120049972](https://github.com/bingattban/Qwen-Altmam_screens_test/actions/runs/50120049972) post-merge main started, result not yet asserted |
+| Release | [50110979417](https://github.com/bingattban/Qwen-Altmam_screens_test/actions/runs/50110979417) passed on #316 exact head, development x86 Portable and SHA-256 audit; [50120050013](https://github.com/bingattban/Qwen-Altmam_screens_test/actions/runs/50120050013) post-merge main started, result not yet asserted |
 | Physical acceptance | Clean-machine manual job skipped; no field-ready claim |
-| Current PR | 12M.1 review branch phase12m1-native-migration-baseline; exact PR/head/runs to be recorded once available |
+| Current branch | phase12m2-g01-login-ui-parity; G01 implementation PR / exact-head run evidence pending |
 
-Next: finish the baseline operation/legacy-consumer and test replacement reconciliation, starting with G01 shared auth/navigation, retaining prior verified evidence. Do not start new tests solely for the documentation or for previously established operations. No change to actual packaging until prerequisites and owner gates are respected.
+Next: validate the G01 login/first-run increment on the existing Windows workflows; finish G01 session timing/input and feature-owned confirmation reconciliation. Continue baseline operation/legacy-consumer mapping in parallel without duplicate CI runs. Do not merge before exact-head checks and applicable main gates pass; do not retire active legacy assets or change production packaging before prerequisites and owner gates.
